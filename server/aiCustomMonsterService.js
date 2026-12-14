@@ -2,7 +2,7 @@ const storage = require("./storage");
 const {
 	coerceAiText: asText,
 	sanitizeAiName: sanitizeMonsterName,
-} = require("./ai/textUtils");
+} = require("./ai/textUtils.ts");
 const { stripMentionBrackets } = require("../shared/bestiaryUtils.cjs");
 
 function hasOwn(value, key) {

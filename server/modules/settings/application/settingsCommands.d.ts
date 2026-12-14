@@ -1,7 +1,7 @@
 import type {
 	SettingsRecord,
 	SettingsRepository,
-} from "./ports/settingsRepository";
+} from "./ports/settingsRepository.ts";
 
 export interface SettingsCommands {
 	get(): Promise<SettingsRecord>;

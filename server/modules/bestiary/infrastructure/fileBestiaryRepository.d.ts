@@ -2,7 +2,7 @@ import type {
 	BestiaryRepository,
 	FavoriteMonsterRef,
 	MonsterRecord,
-} from "../application/ports/bestiaryRepository";
+} from "../application/ports/bestiaryRepository.ts";
 
 export interface BestiaryStorageAdapter {
 	BESTIARY_DIR: string;

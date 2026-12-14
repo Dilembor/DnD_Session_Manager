@@ -1,7 +1,7 @@
 import type {
 	SessionRecord,
 	SessionRepository,
-} from "./ports/sessionRepository";
+} from "./ports/sessionRepository.ts";
 
 export interface SessionCommands {
 	list(input: { campaignSlug: string }): Promise<SessionRecord[]>;

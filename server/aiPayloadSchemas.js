@@ -1,1 +1,1 @@
-module.exports = require("./modules/ai/domain/aiPayloadSchemas");
+module.exports = require("./modules/ai/domain/aiPayloadSchemas.ts");

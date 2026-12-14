@@ -6,7 +6,7 @@ const { runChatToolTurn } = require("./chatToolTurn");
 const {
 	stripMonsterOnlyTags,
 	stripMonsterOnlyTagsFromOperations,
-} = require("../domain/creatureTextTags");
+} = require("../domain/creatureTextTags.ts");
 const {
 	parseChatCommands,
 	extractMentionedEntityNames,

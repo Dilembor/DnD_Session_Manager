@@ -1,6 +1,6 @@
 const {
 	createCampaignEntityRepositoryPort,
-} = require("../application/ports/campaignEntityRepository");
+} = require("../application/ports/campaignEntityRepository.ts");
 
 function createFileCampaignEntityRepository(storage) {
 	return createCampaignEntityRepositoryPort({

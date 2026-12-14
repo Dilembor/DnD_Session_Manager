@@ -13,7 +13,7 @@ const { CampaignAiFlow } = require("../../../ai/CampaignAiFlow");
 const {
 	assertAiGeneratedContentContract,
 	validateAiGeneratedContent,
-} = require("../domain/aiPayloadSchemas");
+} = require("../domain/aiPayloadSchemas.ts");
 const {
 	buildCustomMonsterChangeResources,
 	restoreAiResponseSnapshot,
@@ -22,7 +22,7 @@ const {
 const { applyAiOperations } = require("../../../aiPatchService");
 const {
 	buildAiChangeSummary,
-} = require("../../../ai/aiChangeSummary");
+} = require("../../../ai/aiChangeSummary.ts");
 const {
 	getGenerateRequestPath,
 	isBestiaryImagePromptRequestPayload,

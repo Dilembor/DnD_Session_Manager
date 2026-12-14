@@ -15,11 +15,11 @@ const { normalizeCustomMonster } = require("./aiCustomMonsterService");
 const {
 	coerceAiText: asText,
 	sanitizeAiName: sanitizeEntityName,
-} = require("./ai/textUtils");
+} = require("./ai/textUtils.ts");
 const {
 	getCharacterDisplayName,
 	getLocationDisplayName,
-} = require("./ai/entityDisplayUtils");
+} = require("./ai/entityDisplayUtils.ts");
 
 function makeId() {
 	return storage.createId();

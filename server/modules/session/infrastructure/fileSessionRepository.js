@@ -1,6 +1,6 @@
 const {
 	createSessionRepositoryPort,
-} = require("../application/ports/sessionRepository");
+} = require("../application/ports/sessionRepository.ts");
 const fs = require("fs/promises");
 
 function createFileSessionRepository(storage) {

@@ -2,7 +2,7 @@ const { asText } = require("../../../ai/AiHistoryWriter");
 const {
 	getCharacterDisplayName,
 	getLocationDisplayName,
-} = require("../../../ai/entityDisplayUtils");
+} = require("../../../ai/entityDisplayUtils.ts");
 
 function getContextEntityIdentity(entity, getDisplayName) {
 	const slug = entity.slug;

@@ -1,5 +1,5 @@
-const { getChatToolDeclarations, resolveChatToolCall } = require("../domain/chatToolContracts");
-const { stripMonsterOnlyTags } = require("../domain/creatureTextTags");
+const { getChatToolDeclarations, resolveChatToolCall } = require("../domain/chatToolContracts.ts");
+const { stripMonsterOnlyTags } = require("../domain/creatureTextTags.ts");
 
 const MAX_TOOL_ROUNDS = 8;
 const MAX_PLAN_STEPS = 64;

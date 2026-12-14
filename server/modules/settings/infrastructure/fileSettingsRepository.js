@@ -1,6 +1,6 @@
 const {
 	createSettingsRepositoryPort,
-} = require("../application/ports/settingsRepository");
+} = require("../application/ports/settingsRepository.ts");
 
 function createFileSettingsRepository(storage) {
 	return createSettingsRepositoryPort({

@@ -2,7 +2,7 @@ import type {
 	SessionId,
 	SessionRecord,
 	SessionRepository,
-} from "../application/ports/sessionRepository";
+} from "../application/ports/sessionRepository.ts";
 
 export interface SessionStorageAdapter {
 	sessionPath(campaignSlug: string, fileName: string): string;

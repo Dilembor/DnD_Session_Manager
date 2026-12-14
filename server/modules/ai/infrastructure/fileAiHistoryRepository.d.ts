@@ -4,7 +4,7 @@ import type {
 	AiHistoryPatch,
 	AiHistoryRepository,
 	AiHistoryStats,
-} from "../application/ports/aiHistoryRepository";
+} from "../application/ports/aiHistoryRepository.ts";
 
 export interface AiHistoryStorageAdapter {
 	readAiResponses(campaignSlug: string): Promise<AiHistoryEntry[]>;

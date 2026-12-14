@@ -1,6 +1,6 @@
 const {
 	createAiHistoryRepositoryPort,
-} = require("../application/ports/aiHistoryRepository");
+} = require("../application/ports/aiHistoryRepository.ts");
 
 function createFileAiHistoryRepository(storage) {
 	return createAiHistoryRepositoryPort({

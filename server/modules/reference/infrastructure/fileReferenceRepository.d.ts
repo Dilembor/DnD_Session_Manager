@@ -1,7 +1,7 @@
 import type {
 	ReferenceRecord,
 	ReferenceRepository,
-} from "../application/ports/referenceRepository";
+} from "../application/ports/referenceRepository.ts";
 
 export interface ReferenceStorageAdapter {
 	SPELLS_DIR: string;

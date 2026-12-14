@@ -1,7 +1,7 @@
 const path = require("path");
 const {
 	createCampaignRepositoryPort,
-} = require("../application/ports/campaignRepository");
+} = require("../application/ports/campaignRepository.ts");
 
 function createFileCampaignRepository(storage) {
 	return createCampaignRepositoryPort({

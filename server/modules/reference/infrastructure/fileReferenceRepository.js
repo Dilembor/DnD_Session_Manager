@@ -1,7 +1,7 @@
 const path = require("path");
 const {
 	createReferenceRepositoryPort,
-} = require("../application/ports/referenceRepository");
+} = require("../application/ports/referenceRepository.ts");
 
 function getSpellRecords(data) {
 	return Array.isArray(data)

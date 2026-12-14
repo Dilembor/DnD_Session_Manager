@@ -2,7 +2,7 @@ const express = require("express");
 const storage = require("../storage");
 const {
 	createStaticAssetDirectories,
-} = require("../modules/assets/infrastructure/staticAssetDirectories");
+} = require("../modules/assets/infrastructure/staticAssetDirectories.ts");
 
 const router = express.Router();
 const assetDirectories = createStaticAssetDirectories(storage);

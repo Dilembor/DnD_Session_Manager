@@ -1,4 +1,4 @@
-import type { SettingsRepository } from "../application/ports/settingsRepository";
+import type { SettingsRepository } from "../application/ports/settingsRepository.ts";
 
 export interface SettingsStorageAdapter {
 	readSettings(): Promise<Record<string, unknown>>;

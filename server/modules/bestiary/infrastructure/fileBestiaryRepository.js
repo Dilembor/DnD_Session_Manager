@@ -1,6 +1,6 @@
 const {
 	createBestiaryRepositoryPort,
-} = require("../application/ports/bestiaryRepository");
+} = require("../application/ports/bestiaryRepository.ts");
 const fs = require("fs/promises");
 const path = require("path");
 

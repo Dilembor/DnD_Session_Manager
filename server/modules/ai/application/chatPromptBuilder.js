@@ -14,7 +14,7 @@ const TONE_GUIDANCE = Object.freeze({
 const {
 	creatureTextInstruction,
 	nonCreatureTextInstruction,
-} = require("../domain/creatureTextTags");
+} = require("../domain/creatureTextTags.ts");
 
 const ENTITY_MENTION_INSTRUCTION = `Campaign and session entity links in replies and generated content, including note text in tool arguments:
 - Copy the exact display name from the workspace into square brackets. For people, use the full first and last name when both are present. Preserve spelling and capitalization. If the target is ambiguous, ask which entity the user means.

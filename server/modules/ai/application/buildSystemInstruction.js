@@ -1,7 +1,7 @@
 const {
 	creatureTextInstruction,
 	nonCreatureTextInstruction,
-} = require("../domain/creatureTextTags");
+} = require("../domain/creatureTextTags.ts");
 
 const systemInstructions = {
 	campaign: `You are an experienced Dungeon Master for Dungeons & Dragons.

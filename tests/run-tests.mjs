@@ -1051,7 +1051,7 @@ const {
 } = require("../server/modules/history/application/resourcePatches.js");
 const {
 	validateHistoryRestoreRequest,
-} = require("../server/modules/history/http/historyRequestSchemas.js");
+} = require("../server/modules/history/http/historyRequestSchemas.ts");
 const historyTracking = require("../server/modules/history/http/historyTrackingMiddleware.js");
 const bestiaryUtils = require("../shared/bestiaryUtils.cjs");
 const searchResults = require("../server/modules/search/application/searchResults.ts");
@@ -1117,7 +1117,7 @@ const {
 } = require("../server/modules/ai/application/campaignContext.js");
 const {
 	createAiHistoryRepositoryPort,
-} = require("../server/modules/ai/application/ports/aiHistoryRepository.js");
+} = require("../server/modules/ai/application/ports/aiHistoryRepository.ts");
 const {
 	createFileAiHistoryRepository,
 } = require("../server/modules/ai/infrastructure/fileAiHistoryRepository.js");
@@ -1229,7 +1229,7 @@ const {
 	parseArchivePayload,
 } = require("../server/modules/backups/application/backupCommands.js");
 const archiveRequestSchemas = require(
-	"../server/modules/backups/http/archiveRequestSchemas.js",
+	"../server/modules/backups/http/archiveRequestSchemas.ts",
 );
 const {
 	validateCampaignArchiveEnvelope,
@@ -1241,15 +1241,15 @@ const {
 	validateCampaignPatch,
 	validateEntityMove,
 	validateReorderRequest,
-} = require("../server/modules/campaign/http/campaignRequestSchemas.js");
+} = require("../server/modules/campaign/http/campaignRequestSchemas.ts");
 const {
 	validateSessionMutation,
 	validateSessionReorder,
-} = require("../server/modules/session/http/sessionRequestSchemas.js");
+} = require("../server/modules/session/http/sessionRequestSchemas.ts");
 const {
 	RequestValidationError,
 	assertValidRequest,
-} = require("../server/http/requestValidation.js");
+} = require("../server/http/requestValidation.ts");
 const archiveImageRestoration = require("../server/modules/backups/infrastructure/archiveImageRestoration.js");
 const {
 	createCampaignEntityScopeCommands,
@@ -1279,7 +1279,7 @@ const {
 	normalizeCustomMonster,
 } = require("../server/aiCustomMonsterService.js");
 const aiPatchService = require("../server/aiPatchService.js");
-const { buildAiChangeSummary } = require("../server/ai/aiChangeSummary.js");
+const { buildAiChangeSummary } = require("../server/ai/aiChangeSummary.ts");
 const { AiHistoryWriter } = require("../server/ai/AiHistoryWriter.js");
 const aiPayloadSchemas = require("../server/aiPayloadSchemas.js");
 const {
@@ -26482,7 +26482,7 @@ await run("demo campaign bundle is localized, linked, and valid for import", asy
 		"../src/features/campaign-create/model/campaignCreation.ts"
 	);
 	const { validateCampaignBundleCollection } = await import(
-		"../server/modules/backups/http/archiveRequestSchemas.js"
+		"../server/modules/backups/http/archiveRequestSchemas.ts"
 	);
 
 	for (const language of ["en", "uk", "fr"]) {
@@ -74886,7 +74886,7 @@ await run("AI chat plan journal rolls back only written resources on mid-apply c
 });
 
 await run("AI chat typed plan custom-monster batch handles external collisions and same-plan name reuse", async () => {
-	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.js");
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.js");
 	await withTestSlug("ai-custom-monster-batch", async (slug) => {
 		await storage.writeJson(storage.campaignMetaPath(slug), { id: "c1", slug, name: "Бестіарій тест" });
@@ -74983,8 +74983,8 @@ await run("AI chat typed plan custom-monster batch handles external collisions a
 });
 
 await run("AI creature tag examples match the renderer and reject unsupported saving throws", async () => {
-	const { creatureTextInstruction, validateCreatureText } = require("../server/modules/ai/domain/creatureTextTags");
-	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts");
+	const { creatureTextInstruction, validateCreatureText } = require("../server/modules/ai/domain/creatureTextTags.ts");
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	for (const [tag] of creatureTextInstruction.matchAll(/\{@[^}]+}/g)) {
 		validateCreatureText(tag, "example");
 		assert.ok(preprocessTags(tag) !== tag || extractContentTokens(tag).length, tag);
@@ -75001,7 +75001,7 @@ await run("AI creature tag examples match the renderer and reject unsupported sa
 });
 
 await run("AI chat typed tools validate arguments and stage dependent commands as one plan", async () => {
-	const { getChatToolDeclarations, resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.js");
+	const { getChatToolDeclarations, resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn.js");
 	const declarations = getChatToolDeclarations();
 	assert.equal(new Set(declarations.map(({ name }) => name)).size, declarations.length);
@@ -75251,7 +75251,7 @@ await run("AI Gemini tool streams retain call metadata and reject incomplete tur
 });
 
 await run("AI chat mutation contracts prepare, apply and undo every registered tool", async () => {
-	const { getChatToolDeclarations, resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.js");
+	const { getChatToolDeclarations, resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.js");
 	const readTools = new Set(["read_workspace", "search_notes", "select_plan_session"]);
 	const note = { id: 0, title: "Початкова нотатка", text: "Старий текст" };
@@ -75484,7 +75484,7 @@ await run("AI chat HTTP tools search and rename a note through a saved plan", as
 });
 
 await run("AI chat typed encounter NPC links and custom monster stat-block fields are preserved and validated", async () => {
-	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.js");
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	await withTestSlug("ai-typed-npc-statblock", async (slug) => {
 		const sessionFile = "encounter-npc.json";
 		await storage.writeJson(storage.campaignMetaPath(slug), { id: "c1", slug, name: "Кампанія" });
@@ -79440,7 +79440,7 @@ await run(
 await run(
 	"AI chat disambiguates multi-source Bestiary monsters, supports CUSTOM bestiaryId, hydrates context, and guards preview",
 	async () => {
-		const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.js");
+		const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 		const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn.js");
 		const { hydrateEncounterContext } = require("../server/modules/ai/application/encounterBestiaryContext.js");
 		const { buildPromptContext } = require("../server/modules/ai/application/buildPromptContext.js");
@@ -80223,8 +80223,8 @@ await run(
 			stripMonsterOnlyTags,
 			stripMonsterOnlyTagsFromOperations,
 			validateNonCreatureText,
-		} = require("../server/modules/ai/domain/creatureTextTags");
-		const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts");
+		} = require("../server/modules/ai/domain/creatureTextTags.ts");
+		const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 		const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn");
 		const { buildChatSystemInstruction } = require("../server/modules/ai/application/chatPromptBuilder");
 		const { buildSystemInstruction } = require("../server/modules/ai/application/buildSystemInstruction");

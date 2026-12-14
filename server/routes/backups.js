@@ -15,13 +15,13 @@ const {
 	validateCampaignArchiveEnvelope,
 	validateCampaignBundleCollection,
 	validatePartialArchiveBundle,
-} = require("../modules/backups/http/archiveRequestSchemas");
+} = require("../modules/backups/http/archiveRequestSchemas.ts");
 const {
 	assertValidRequest,
 	createRequestValidationError,
 	validateBody,
 	validationIssue,
-} = require("../http/requestValidation");
+} = require("../http/requestValidation.ts");
 
 const router = express.Router();
 const backupCommands = createBackupCommands(createFileBackupRepository(storage));

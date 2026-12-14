@@ -25,10 +25,10 @@ const {
 const {
 	validateSessionMutation,
 	validateSessionReorder,
-} = require("../modules/session/http/sessionRequestSchemas");
+} = require("../modules/session/http/sessionRequestSchemas.ts");
 const {
 	validateBody,
-} = require("../http/requestValidation");
+} = require("../http/requestValidation.ts");
 
 const entityScopeCommands = createCampaignEntityScopeCommands(
 	createFileCampaignEntityScopeRepository(storage),

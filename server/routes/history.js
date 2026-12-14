@@ -1,9 +1,9 @@
 const express = require("express");
 const { historyService } = require("../modules/history/runtime");
-const { validateBody } = require("../http/requestValidation");
+const { validateBody } = require("../http/requestValidation.ts");
 const {
 	validateHistoryRestoreRequest,
-} = require("../modules/history/http/historyRequestSchemas");
+} = require("../modules/history/http/historyRequestSchemas.ts");
 
 const router = express.Router();
 

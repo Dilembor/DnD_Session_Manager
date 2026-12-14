@@ -2,7 +2,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const {
 	createImageRepositoryPort,
-} = require("../application/ports/imageRepository");
+} = require("../application/ports/imageRepository.ts");
 
 function createFileImageRepository(storage) {
 	const imageDirectory = ({ slug, category, subcategory = "" }) =>

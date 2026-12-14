@@ -7,7 +7,7 @@ const {
 	saveDraftParsedAiResponse,
 	saveParsedAiResponse,
 } = require("../aiResponseHistoryService");
-const { coerceAiText: asText } = require("./textUtils");
+const { coerceAiText: asText } = require("./textUtils.ts");
 
 function getFailedErrorValue(error) {
 	if (!error) return undefined;

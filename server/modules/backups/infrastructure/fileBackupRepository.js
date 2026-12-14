@@ -1,6 +1,6 @@
 const {
 	createBackupRepositoryPort,
-} = require("../application/ports/backupRepository");
+} = require("../application/ports/backupRepository.ts");
 
 function createFileBackupRepository(storage) {
 	return createBackupRepositoryPort({

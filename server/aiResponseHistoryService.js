@@ -6,7 +6,7 @@ const { createChatPlanJournal } = require("./modules/ai/infrastructure/chatPlanJ
 const { formatGeneratedContentForHistory } = require("./aiHistoryService");
 const {
 	buildAiChangeSummary,
-} = require("./ai/aiChangeSummary");
+} = require("./ai/aiChangeSummary.ts");
 
 function cloneSnapshotValue(value) {
 	if (value === undefined) return null;

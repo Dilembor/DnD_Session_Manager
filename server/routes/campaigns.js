@@ -22,13 +22,13 @@ const {
 	validateCampaignPatch,
 	validateEntityMove,
 	validateReorderRequest,
-} = require("../modules/campaign/http/campaignRequestSchemas");
+} = require("../modules/campaign/http/campaignRequestSchemas.ts");
 const {
 	validateBody,
-} = require("../http/requestValidation");
+} = require("../http/requestValidation.ts");
 const {
 	validateHistoryRestoreRequest,
-} = require("../modules/history/http/historyRequestSchemas");
+} = require("../modules/history/http/historyRequestSchemas.ts");
 
 const campaignEntityRepository = createFileCampaignEntityRepository(storage);
 const campaignEntityCommands = createCampaignEntityCommands(

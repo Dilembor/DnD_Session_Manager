@@ -2,7 +2,7 @@ const { asText } = require("../../../ai/AiHistoryWriter");
 const {
 	getCharacterDisplayName,
 	getLocationDisplayName,
-} = require("../../../ai/entityDisplayUtils");
+} = require("../../../ai/entityDisplayUtils.ts");
 
 function escapeRegExp(value) {
 	return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
