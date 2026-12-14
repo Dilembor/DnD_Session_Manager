@@ -78,7 +78,7 @@ app.use((err, _req, res, _next) => {
 storage
 	.initializeStorage()
 	.then(() => storage.ensureDir(storage.IMAGES_DIR))
-	.then(() => require("./aiResponseHistoryService").recoverPendingChatPlans((error) => console.error(error.message)))
+	.then(() => require("./aiResponseHistoryService.ts").recoverPendingChatPlans((error) => console.error(error.message)))
 	.then(() => {
 		const server = http.createServer(app);
 		setupRealtime(server);

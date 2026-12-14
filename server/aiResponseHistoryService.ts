@@ -1,0 +1,1445 @@
+import path from "node:path";
+import storage from "./storage.ts";
+import { createChatPlanJournal } from "./modules/ai/infrastructure/chatPlanJournal.ts";
+import { formatGeneratedContentForHistory } from "./aiHistoryService.ts";
+import { buildAiChangeSummary } from "./ai/aiChangeSummary.ts";
+
+type JsonRecord = Record<string, unknown>;
+
+export interface AiChangeResource {
+	id: string;
+	kind: string;
+	campaign?: string;
+	fileName?: string;
+	type?: string;
+	slug?: string;
+	name?: string;
+	label: string;
+	before: unknown;
+	after: unknown;
+	ids?: string[];
+	names?: string[];
+	applyState?: string;
+	appliedAt?: string | null;
+}
+
+interface CampaignBundleSession {
+	fileName: string;
+	content: JsonRecord;
+}
+
+interface CampaignBundle {
+	meta?: JsonRecord | null;
+	sessions?: CampaignBundleSession[];
+	entities?: Record<string, JsonRecord[]>;
+}
+
+interface AiResponsePath {
+	campaign?: string;
+	session?: string;
+	encounter?: unknown;
+}
+
+interface AiResponseEntry extends JsonRecord {
+	id: string | number;
+	path?: AiResponsePath;
+	applyState?: string;
+	retryPayload?: JsonRecord | null;
+	changes?: {
+		resources?: AiChangeResource[];
+		summary?: unknown;
+	};
+}
+
+interface StatusError extends Error {
+	status?: number;
+	code?: string;
+}
+
+function cloneSnapshotValue<T>(value: T): T | null {
+	if (value === undefined) return null;
+	return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function snapshotValueChanged(before: unknown, after: unknown): boolean {
+	return JSON.stringify(before ?? null) !== JSON.stringify(after ?? null);
+}
+
+function getEntityResourceLabel(
+	campaignSlug: string,
+	type: string,
+	slug: string,
+): string {
+	return `${campaignSlug}/${type}/${slug}/info.json`;
+}
+
+function getCustomMonsterId(monster: JsonRecord | null | undefined): string {
+	return String(monster?.id || "").trim();
+}
+
+function getCustomMonsterNameKey(
+	monster: JsonRecord | null | undefined,
+): string {
+	return String(monster?.name || "")
+		.trim()
+		.toLowerCase();
+}
+
+function getCustomMonsterLabel(
+	monster: JsonRecord | null | undefined,
+	fallbackName = "",
+): string {
+	return String(monster?.name || fallbackName || "custom-monster").trim();
+}
+
+function isCustomMonsterRecord(monster: unknown): monster is JsonRecord {
+	return Boolean(monster && typeof monster === "object");
+}
+
+function getCustomMonsterRecordList(monsters: unknown): JsonRecord[] {
+	return (Array.isArray(monsters) ? monsters : []).filter(
+		isCustomMonsterRecord,
+	);
+}
+
+function createCustomMonsterIndex(
+	monsters: JsonRecord[],
+	getKey: (monster: JsonRecord) => string,
+): Map<string, JsonRecord> {
+	return new Map(
+		monsters
+			.filter((monster) => getKey(monster))
+			.map((monster) => [getKey(monster), monster]),
+	);
+}
+
+function createUnmatchedCustomMonsterNameIndex(
+	monsters: JsonRecord[],
+	matched: Set<JsonRecord>,
+): Map<string, JsonRecord> {
+	return new Map(
+		monsters
+			.filter(
+				(monster) =>
+					!matched.has(monster) && getCustomMonsterNameKey(monster),
+			)
+			.map((monster) => [getCustomMonsterNameKey(monster), monster]),
+	);
+}
+
+function getOrderedCustomMonsterKeys(
+	beforeIndex: Map<string, JsonRecord>,
+	afterIndex: Map<string, JsonRecord>,
+): Set<string> {
+	return new Set([...beforeIndex.keys(), ...afterIndex.keys()]);
+}
+
+function getIndexedCustomMonster(
+	index: Map<string, JsonRecord>,
+	key: string,
+): JsonRecord | null {
+	return index.get(key) || null;
+}
+
+function addMatchedCustomMonster(
+	matched: Set<JsonRecord>,
+	monster: JsonRecord | null,
+): void {
+	if (monster) matched.add(monster);
+}
+
+function getCustomMonsterChangeId(
+	before: JsonRecord | null,
+	after: JsonRecord | null,
+	fallbackKey: string,
+): string {
+	return (
+		getCustomMonsterId(after) ||
+		getCustomMonsterId(before) ||
+		getCustomMonsterNameKey(after || before) ||
+		fallbackKey
+	);
+}
+
+function createCustomMonsterChangeResource(
+	before: JsonRecord | null,
+	after: JsonRecord | null,
+	fallbackKey: string,
+): AiChangeResource {
+	const monsterId = getCustomMonsterChangeId(before, after, fallbackKey);
+	const name = getCustomMonsterLabel(after || before, fallbackKey);
+	return {
+		id: `custom-monster:${monsterId}`,
+		kind: "custom-monster",
+		campaign: "bestiary",
+		name,
+		label: `data/custom-bestiary.json / ${name}`,
+		before: cloneSnapshotValue(before),
+		after: cloneSnapshotValue(after),
+	};
+}
+
+function pushCustomMonsterChangeResource(
+	resources: AiChangeResource[],
+	before: JsonRecord | null,
+	after: JsonRecord | null,
+	fallbackKey: string,
+): void {
+	if (!snapshotValueChanged(before, after)) return;
+	resources.push(
+		createCustomMonsterChangeResource(before, after, fallbackKey),
+	);
+}
+
+function collectIdMatchedCustomMonsterChanges({
+	beforeIndex,
+	afterIndex,
+	matchedBefore,
+	matchedAfter,
+	resources,
+}: {
+	beforeIndex: Map<string, JsonRecord>;
+	afterIndex: Map<string, JsonRecord>;
+	matchedBefore: Set<JsonRecord>;
+	matchedAfter: Set<JsonRecord>;
+	resources: AiChangeResource[];
+}): void {
+	for (const key of getOrderedCustomMonsterKeys(beforeIndex, afterIndex)) {
+		const before = getIndexedCustomMonster(beforeIndex, key);
+		const after = getIndexedCustomMonster(afterIndex, key);
+		addMatchedCustomMonster(matchedBefore, before);
+		addMatchedCustomMonster(matchedAfter, after);
+		pushCustomMonsterChangeResource(resources, before, after, key);
+	}
+}
+
+function collectNameMatchedCustomMonsterChanges(
+	beforeIndex: Map<string, JsonRecord>,
+	afterIndex: Map<string, JsonRecord>,
+	resources: AiChangeResource[],
+): void {
+	for (const key of getOrderedCustomMonsterKeys(beforeIndex, afterIndex)) {
+		pushCustomMonsterChangeResource(
+			resources,
+			getIndexedCustomMonster(beforeIndex, key),
+			getIndexedCustomMonster(afterIndex, key),
+			key,
+		);
+	}
+}
+
+function getCustomMonsterResourceSortKey(resource: AiChangeResource): string {
+	return String(resource.label || resource.id || "");
+}
+
+function compareCustomMonsterResources(
+	first: AiChangeResource,
+	second: AiChangeResource,
+): number {
+	return getCustomMonsterResourceSortKey(first).localeCompare(
+		getCustomMonsterResourceSortKey(second),
+	);
+}
+
+function buildCustomMonsterChangeResources(
+	beforeMonsters: unknown = [],
+	afterMonsters: unknown = [],
+): AiChangeResource[] {
+	const beforeList = getCustomMonsterRecordList(beforeMonsters);
+	const afterList = getCustomMonsterRecordList(afterMonsters);
+	const beforeById = createCustomMonsterIndex(beforeList, getCustomMonsterId);
+	const afterById = createCustomMonsterIndex(afterList, getCustomMonsterId);
+	const matchedBefore = new Set<JsonRecord>();
+	const matchedAfter = new Set<JsonRecord>();
+	const resources: AiChangeResource[] = [];
+	collectIdMatchedCustomMonsterChanges({
+		beforeIndex: beforeById,
+		afterIndex: afterById,
+		matchedBefore,
+		matchedAfter,
+		resources,
+	});
+	const beforeByName = createUnmatchedCustomMonsterNameIndex(
+		beforeList,
+		matchedBefore,
+	);
+	const afterByName = createUnmatchedCustomMonsterNameIndex(
+		afterList,
+		matchedAfter,
+	);
+	collectNameMatchedCustomMonsterChanges(beforeByName, afterByName, resources);
+	resources.sort(compareCustomMonsterResources);
+	return resources;
+}
+
+function pushAiChange(
+	resources: AiChangeResource[],
+	resource: AiChangeResource,
+): void {
+	if (!snapshotValueChanged(resource.before, resource.after)) return;
+	resources.push({
+		...resource,
+		before: cloneSnapshotValue(resource.before),
+		after: cloneSnapshotValue(resource.after),
+	});
+}
+
+function createEmptyAiChangeSet(): {
+	resources: AiChangeResource[];
+	summary: unknown;
+} {
+	const resources: AiChangeResource[] = [];
+	return { resources, summary: buildAiChangeSummary(resources as never) };
+}
+
+function createCampaignChangeResource(
+	beforeBundle: CampaignBundle,
+	afterBundle: CampaignBundle,
+	campaignSlug: string,
+): AiChangeResource {
+	return {
+		id: `campaign:${campaignSlug}`,
+		kind: "campaign",
+		campaign: campaignSlug,
+		label: `${campaignSlug}/_campaign.json`,
+		before: beforeBundle.meta ?? null,
+		after: afterBundle.meta ?? null,
+	};
+}
+
+function createResourceIndex<TItem, TValue>(
+	items: TItem[],
+	getKey: (item: TItem) => string,
+	getValue: (item: TItem) => TValue,
+): Map<string, TValue> {
+	return new Map(items.map((item) => [getKey(item), getValue(item)]));
+}
+
+function createSessionIndex(bundle: CampaignBundle): Map<string, JsonRecord> {
+	return createResourceIndex(
+		bundle.sessions || [],
+		(session) => session.fileName,
+		(session) => session.content,
+	);
+}
+
+function createEntityIndex(
+	bundle: CampaignBundle,
+	type: string,
+): Map<string, JsonRecord> {
+	return createResourceIndex(
+		bundle.entities?.[type] || [],
+		(entity) => String(entity.slug || ""),
+		(entity) => entity,
+	);
+}
+
+function getCombinedResourceKeys<TValue>(
+	beforeIndex: Map<string, TValue>,
+	afterIndex: Map<string, TValue>,
+): Set<string> {
+	return new Set([...beforeIndex.keys(), ...afterIndex.keys()]);
+}
+
+function getIndexedSnapshot<TValue>(
+	index: Map<string, TValue>,
+	key: string,
+): TValue | null {
+	return index.has(key) ? (index.get(key) ?? null) : null;
+}
+
+function appendIndexedChanges<TValue>({
+	resources,
+	beforeIndex,
+	afterIndex,
+	createResource,
+}: {
+	resources: AiChangeResource[];
+	beforeIndex: Map<string, TValue>;
+	afterIndex: Map<string, TValue>;
+	createResource: (
+		key: string,
+		before: TValue | null,
+		after: TValue | null,
+	) => AiChangeResource;
+}): void {
+	for (const key of getCombinedResourceKeys(beforeIndex, afterIndex)) {
+		pushAiChange(
+			resources,
+			createResource(
+				key,
+				getIndexedSnapshot(beforeIndex, key),
+				getIndexedSnapshot(afterIndex, key),
+			),
+		);
+	}
+}
+
+function createSessionChangeResource(
+	fileName: string,
+	before: JsonRecord | null,
+	after: JsonRecord | null,
+	campaignSlug: string,
+): AiChangeResource {
+	return {
+		id: `session:${fileName}`,
+		kind: "session",
+		campaign: campaignSlug,
+		fileName,
+		label: `${campaignSlug}/sessions/${fileName}`,
+		before,
+		after,
+	};
+}
+
+function appendSessionChanges(
+	resources: AiChangeResource[],
+	beforeBundle: CampaignBundle,
+	afterBundle: CampaignBundle,
+	campaignSlug: string,
+): void {
+	appendIndexedChanges({
+		resources,
+		beforeIndex: createSessionIndex(beforeBundle),
+		afterIndex: createSessionIndex(afterBundle),
+		createResource: (fileName, before, after) =>
+			createSessionChangeResource(fileName, before, after, campaignSlug),
+	});
+}
+
+function createEntityChangeResource(
+	type: string,
+	slug: string,
+	before: JsonRecord | null,
+	after: JsonRecord | null,
+	campaignSlug: string,
+): AiChangeResource {
+	return {
+		id: `entity:${type}:${slug}`,
+		kind: "entity",
+		campaign: campaignSlug,
+		type,
+		slug,
+		label: getEntityResourceLabel(campaignSlug, type, slug),
+		before,
+		after,
+	};
+}
+
+function appendEntityTypeChanges({
+	resources,
+	beforeBundle,
+	afterBundle,
+	campaignSlug,
+	type,
+}: {
+	resources: AiChangeResource[];
+	beforeBundle: CampaignBundle;
+	afterBundle: CampaignBundle;
+	campaignSlug: string;
+	type: string;
+}): void {
+	appendIndexedChanges({
+		resources,
+		beforeIndex: createEntityIndex(beforeBundle, type),
+		afterIndex: createEntityIndex(afterBundle, type),
+		createResource: (slug, before, after) =>
+			createEntityChangeResource(type, slug, before, after, campaignSlug),
+	});
+}
+
+function appendEntityChanges(
+	resources: AiChangeResource[],
+	beforeBundle: CampaignBundle,
+	afterBundle: CampaignBundle,
+	campaignSlug: string,
+): void {
+	for (const type of storage.ENTITY_TYPES) {
+		appendEntityTypeChanges({
+			resources,
+			beforeBundle,
+			afterBundle,
+			campaignSlug,
+			type,
+		});
+	}
+}
+
+function sortAiChangeResources(resources: AiChangeResource[]): void {
+	resources.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function createAiChangeSet(resources: AiChangeResource[]): {
+	resources: AiChangeResource[];
+	summary: unknown;
+} {
+	sortAiChangeResources(resources);
+	return {
+		resources,
+		summary: buildAiChangeSummary(resources as never),
+	};
+}
+
+function buildAiChangeSet(
+	beforeBundle: CampaignBundle | null | undefined,
+	afterBundle: CampaignBundle | null | undefined,
+	campaignSlug: string,
+): { resources: AiChangeResource[]; summary: unknown } {
+	if (!beforeBundle || !afterBundle) return createEmptyAiChangeSet();
+
+	const resources: AiChangeResource[] = [];
+	pushAiChange(
+		resources,
+		createCampaignChangeResource(beforeBundle, afterBundle, campaignSlug),
+	);
+	appendSessionChanges(resources, beforeBundle, afterBundle, campaignSlug);
+	appendEntityChanges(resources, beforeBundle, afterBundle, campaignSlug);
+	return createAiChangeSet(resources);
+}
+
+async function buildParsedAiChanges(
+	beforeApplyBundle: CampaignBundle | null | undefined,
+	responsePath: AiResponsePath,
+	extraChangeResources: AiChangeResource[] = [],
+	previewBundle?: CampaignBundle,
+): Promise<{ resources: AiChangeResource[]; summary: unknown }> {
+	const campaignSlug = String(responsePath?.campaign || "");
+	const afterApplyBundle =
+		previewBundle ??
+		(responsePath?.campaign === "bestiary"
+			? beforeApplyBundle
+			: ((await storage.exportCampaignBundle(
+					campaignSlug,
+				)) as unknown as CampaignBundle));
+	const changes = buildAiChangeSet(
+		beforeApplyBundle,
+		afterApplyBundle,
+		campaignSlug,
+	);
+	if (Array.isArray(extraChangeResources) && extraChangeResources.length > 0) {
+		changes.resources.push(...extraChangeResources);
+		changes.resources.sort((a, b) =>
+			String(a.label || a.id || "").localeCompare(
+				String(b.label || b.id || ""),
+			),
+		);
+		changes.summary = buildAiChangeSummary(changes.resources as never);
+	}
+	return changes;
+}
+
+function buildParsedAiResponsePayload({
+	generatedContent,
+	path: responsePath,
+	type,
+	modelName,
+	language,
+	userInstructions,
+	requestSnapshot,
+	retryPayload,
+	changes,
+	applyState,
+	appliedAt,
+}: {
+	generatedContent: unknown;
+	path: AiResponsePath;
+	type: unknown;
+	modelName: unknown;
+	language: unknown;
+	userInstructions: unknown;
+	requestSnapshot: unknown;
+	retryPayload: unknown;
+	changes: unknown;
+	applyState: string;
+	appliedAt: string | null;
+}): JsonRecord {
+	return {
+		text: formatGeneratedContentForHistory(generatedContent),
+		path: responsePath,
+		type,
+		modelName,
+		language,
+		userInstructions,
+		request: requestSnapshot,
+		retryPayload,
+		changes,
+		applyState,
+		appliedAt,
+	};
+}
+
+async function saveParsedAiResponse({
+	beforeApplyBundle,
+	generatedContent,
+	path: responsePath,
+	type,
+	modelName,
+	language,
+	userInstructions,
+	requestSnapshot,
+	retryPayload = null,
+	extraChangeResources = [],
+}: {
+	beforeApplyBundle: CampaignBundle;
+	generatedContent: unknown;
+	path: AiResponsePath;
+	type: unknown;
+	modelName: unknown;
+	language: unknown;
+	userInstructions: unknown;
+	requestSnapshot: unknown;
+	retryPayload?: unknown;
+	extraChangeResources?: AiChangeResource[];
+}): Promise<unknown> {
+	const changes = await buildParsedAiChanges(
+		beforeApplyBundle,
+		responsePath,
+		extraChangeResources,
+	);
+	return storage.addAiResponse(
+		buildParsedAiResponsePayload({
+			generatedContent,
+			path: responsePath,
+			type,
+			modelName,
+			language,
+			userInstructions,
+			requestSnapshot,
+			retryPayload,
+			changes,
+			applyState: "applied",
+			appliedAt: new Date().toISOString(),
+		}),
+	);
+}
+
+async function saveDraftParsedAiResponse({
+	beforeApplyBundle,
+	previewBundle,
+	generatedContent,
+	path: responsePath,
+	type,
+	modelName,
+	language,
+	userInstructions,
+	requestSnapshot,
+	retryPayload = null,
+	extraChangeResources = [],
+}: {
+	beforeApplyBundle: CampaignBundle;
+	previewBundle?: CampaignBundle;
+	generatedContent: unknown;
+	path: AiResponsePath;
+	type: unknown;
+	modelName: unknown;
+	language: unknown;
+	userInstructions: unknown;
+	requestSnapshot: unknown;
+	retryPayload?: unknown;
+	extraChangeResources?: AiChangeResource[];
+}): Promise<unknown> {
+	const changes = await buildParsedAiChanges(
+		beforeApplyBundle,
+		responsePath,
+		extraChangeResources,
+		previewBundle,
+	);
+
+	const response = await storage.addAiResponse(
+		buildParsedAiResponsePayload({
+			generatedContent,
+			path: responsePath,
+			type,
+			modelName,
+			language,
+			userInstructions,
+			requestSnapshot,
+			retryPayload,
+			changes,
+			applyState: "draft",
+			appliedAt: null,
+		}),
+	);
+
+	if (previewBundle === undefined) {
+		for (const resource of changes.resources) {
+			await writeAiResourceSnapshot(resource, resource.before ?? null);
+		}
+	}
+
+	return response;
+}
+
+function normalizeSnapshotIdentityPart(value: unknown): string {
+	return String(value || "").trim();
+}
+
+function normalizeSnapshotNameKey(value: unknown): string {
+	return normalizeSnapshotIdentityPart(value).toLowerCase();
+}
+
+function getCustomMonsterResourceId(resource: AiChangeResource): string {
+	const resourceId = String(resource.id || "");
+	return resourceId.startsWith("custom-monster:")
+		? resourceId.slice("custom-monster:".length)
+		: "";
+}
+
+function compactSnapshotIdentityParts(
+	values: unknown[],
+	normalize: (value: unknown) => string,
+): string[] {
+	return values.map(normalize).filter(Boolean);
+}
+
+function getCustomMonsterSnapshotTargetIds(
+	resource: AiChangeResource,
+	snapshotValue?: JsonRecord | null,
+): string[] {
+	return compactSnapshotIdentityParts(
+		[
+			(resource.before as JsonRecord | null | undefined)?.id,
+			(resource.after as JsonRecord | null | undefined)?.id,
+			snapshotValue?.id,
+			getCustomMonsterResourceId(resource),
+		],
+		normalizeSnapshotIdentityPart,
+	);
+}
+
+function getCustomMonsterSnapshotTargetNames(
+	resource: AiChangeResource,
+	snapshotValue?: JsonRecord | null,
+): string[] {
+	return compactSnapshotIdentityParts(
+		[
+			resource.name,
+			(resource.before as JsonRecord | null | undefined)?.name,
+			(resource.after as JsonRecord | null | undefined)?.name,
+			snapshotValue?.name,
+		],
+		normalizeSnapshotNameKey,
+	);
+}
+
+function isCustomMonsterSnapshotTarget(
+	monster: JsonRecord | null | undefined,
+	targetIds: string[],
+	targetNames: string[],
+): boolean {
+	return (
+		targetIds.includes(normalizeSnapshotIdentityPart(monster?.id)) ||
+		targetNames.includes(normalizeSnapshotNameKey(monster?.name))
+	);
+}
+
+function projectCustomMonsterSnapshot(
+	current: JsonRecord[],
+	resource: AiChangeResource,
+	snapshotValue: JsonRecord | null,
+): JsonRecord[] {
+	const targetIds = getCustomMonsterSnapshotTargetIds(resource, snapshotValue);
+	const targetNames = getCustomMonsterSnapshotTargetNames(
+		resource,
+		snapshotValue,
+	);
+	const next = current.filter(
+		(monster) =>
+			!isCustomMonsterSnapshotTarget(monster, targetIds, targetNames),
+	);
+	if (snapshotValue !== null) next.push(snapshotValue);
+	return next;
+}
+
+async function restoreCustomBestiarySnapshot({
+	snapshotValue,
+}: {
+	snapshotValue: unknown;
+}): Promise<void> {
+	await storage.writeCustomBestiaryMonsters(
+		Array.isArray(snapshotValue) ? (snapshotValue as JsonRecord[]) : [],
+	);
+}
+
+async function restoreCustomMonsterSnapshot({
+	resource,
+	snapshotValue,
+}: {
+	resource: AiChangeResource;
+	snapshotValue: unknown;
+}): Promise<void> {
+	const current = await storage.readCustomBestiaryMonsters();
+	const next = projectCustomMonsterSnapshot(
+		current,
+		resource,
+		(snapshotValue ?? null) as JsonRecord | null,
+	);
+	await storage.writeCustomBestiaryMonsters(next);
+}
+
+function requireSnapshotCampaign(resource: AiChangeResource): string {
+	if (resource.campaign) return resource.campaign;
+	throw new Error("AI response change has no campaign target.");
+}
+
+async function restoreCampaignSnapshot({
+	campaignSlug,
+	snapshotValue,
+}: {
+	campaignSlug: string;
+	snapshotValue: unknown;
+}): Promise<void> {
+	if (snapshotValue === null) {
+		throw new Error("Campaign deletion cannot be restored from AI history.");
+	}
+	await storage.writeCampaign(campaignSlug, snapshotValue as JsonRecord);
+}
+
+function getSnapshotSessionFileName(resource: AiChangeResource): string {
+	const fileName = path.basename(String(resource.fileName || ""));
+	if (fileName) return fileName;
+	throw new Error("AI response change has no session target.");
+}
+
+async function restoreSessionSnapshot({
+	resource,
+	campaignSlug,
+	snapshotValue,
+}: {
+	resource: AiChangeResource;
+	campaignSlug: string;
+	snapshotValue: unknown;
+}): Promise<void> {
+	const fileName = getSnapshotSessionFileName(resource);
+	if (snapshotValue === null) {
+		await storage.deleteSession(campaignSlug, fileName);
+		return;
+	}
+	await storage.writeSession(
+		campaignSlug,
+		fileName,
+		snapshotValue as JsonRecord,
+	);
+}
+
+function getSnapshotEntityTarget(resource: AiChangeResource): {
+	type: string;
+	slug: string;
+} {
+	const type = String(resource.type || "");
+	const slug = path.basename(String(resource.slug || ""));
+	if (
+		(storage.ENTITY_TYPES as readonly string[]).includes(type) &&
+		slug
+	) {
+		return { type, slug };
+	}
+	throw new Error("AI response change has invalid entity target.");
+}
+
+async function restoreEntitySnapshot({
+	resource,
+	campaignSlug,
+	snapshotValue,
+}: {
+	resource: AiChangeResource;
+	campaignSlug: string;
+	snapshotValue: unknown;
+}): Promise<void> {
+	const { type, slug } = getSnapshotEntityTarget(resource);
+	if (snapshotValue === null) {
+		await storage.deleteEntity(campaignSlug, type, slug);
+		return;
+	}
+	await storage.writeEntity(campaignSlug, type, slug, {
+		...(snapshotValue as JsonRecord),
+		slug,
+	});
+}
+
+type CampaignFreeSnapshotCommand = (args: {
+	resource: AiChangeResource;
+	snapshotValue: unknown;
+}) => Promise<void>;
+
+type CampaignSnapshotCommand = (args: {
+	resource: AiChangeResource;
+	campaignSlug: string;
+	snapshotValue: unknown;
+}) => Promise<void>;
+
+const CAMPAIGN_FREE_SNAPSHOT_COMMANDS = new Map<
+	string,
+	CampaignFreeSnapshotCommand
+>([
+	["custom-bestiary", restoreCustomBestiarySnapshot],
+	["custom-monster", restoreCustomMonsterSnapshot],
+]);
+
+const CAMPAIGN_SNAPSHOT_COMMANDS = new Map<string, CampaignSnapshotCommand>([
+	["campaign", restoreCampaignSnapshot],
+	["session", restoreSessionSnapshot],
+	["entity", restoreEntitySnapshot],
+]);
+
+function getCampaignSnapshotCommand(kind: string): CampaignSnapshotCommand {
+	const command = CAMPAIGN_SNAPSHOT_COMMANDS.get(kind);
+	if (command) return command;
+	throw new Error("AI response change has unknown target type.");
+}
+
+async function writeAiResourceSnapshot(
+	resource: AiChangeResource,
+	snapshotValue: unknown,
+): Promise<void> {
+	const campaignFreeCommand = CAMPAIGN_FREE_SNAPSHOT_COMMANDS.get(
+		resource.kind,
+	);
+	if (campaignFreeCommand) {
+		await campaignFreeCommand({ resource, snapshotValue });
+		return;
+	}
+	const campaignSlug = requireSnapshotCampaign(resource);
+	const command = getCampaignSnapshotCommand(resource.kind);
+	await command({ resource, campaignSlug, snapshotValue });
+}
+
+function comparePlanMonsters(
+	first: JsonRecord | null | undefined,
+	second: JsonRecord | null | undefined,
+): number {
+	const firstKey = `${normalizeSnapshotIdentityPart(first?.id)}\0${normalizeSnapshotNameKey(first?.name)}`;
+	const secondKey = `${normalizeSnapshotIdentityPart(second?.id)}\0${normalizeSnapshotNameKey(second?.name)}`;
+	return firstKey.localeCompare(secondKey);
+}
+
+function buildPlanJournalResources(
+	resources: AiChangeResource[],
+): AiChangeResource[] {
+	const customMonsterResources: AiChangeResource[] = [];
+	const otherResources: AiChangeResource[] = [];
+	for (const resource of resources) {
+		if (resource?.kind === "custom-monster") customMonsterResources.push(resource);
+		else otherResources.push(resource);
+	}
+	if (customMonsterResources.length === 0) return resources;
+	const ids = Array.from(
+		new Set(
+			customMonsterResources.flatMap((resource) =>
+				getCustomMonsterSnapshotTargetIds(resource),
+			),
+		),
+	);
+	const names = Array.from(
+		new Set(
+			customMonsterResources.flatMap((resource) =>
+				getCustomMonsterSnapshotTargetNames(resource),
+			),
+		),
+	);
+	return [
+		...otherResources,
+		{
+			id: "custom-monsters:batch",
+			kind: "custom-monster-batch",
+			label:
+				customMonsterResources.length === 1
+					? customMonsterResources[0].label
+					: "data/custom-bestiary.json",
+			ids,
+			names,
+			before: customMonsterResources
+				.map((resource) => resource.before as JsonRecord | null)
+				.filter((item): item is JsonRecord => Boolean(item))
+				.sort(comparePlanMonsters),
+			after: customMonsterResources
+				.map((resource) => resource.after as JsonRecord | null)
+				.filter((item): item is JsonRecord => Boolean(item))
+				.sort(comparePlanMonsters),
+		},
+	];
+}
+
+async function readPlanResource(resource: AiChangeResource): Promise<unknown> {
+	if (resource.kind === "custom-bestiary") {
+		return storage.readCustomBestiaryMonsters();
+	}
+	if (resource.kind === "custom-monster-batch") {
+		const idSet = new Set(resource.ids || []);
+		const nameSet = new Set(resource.names || []);
+		const monsters = await storage.readCustomBestiaryMonsters();
+		return monsters
+			.filter(
+				(monster) =>
+					idSet.has(normalizeSnapshotIdentityPart(monster?.id)) ||
+					nameSet.has(normalizeSnapshotNameKey(monster?.name)),
+			)
+			.sort(comparePlanMonsters);
+	}
+	if (resource.kind === "custom-monster") {
+		const ids = getCustomMonsterSnapshotTargetIds(resource);
+		const names = getCustomMonsterSnapshotTargetNames(resource);
+		const monsters = await storage.readCustomBestiaryMonsters();
+		return (
+			monsters.find((monster) =>
+				isCustomMonsterSnapshotTarget(monster, ids, names),
+			) ?? null
+		);
+	}
+	const campaign = requireSnapshotCampaign(resource);
+	switch (resource.kind) {
+		case "campaign":
+			return (await storage.campaignExists(campaign))
+				? storage.readCampaign(campaign)
+				: null;
+		case "session": {
+			const fileName = getSnapshotSessionFileName(resource);
+			return (await storage.sessionExists(campaign, fileName))
+				? storage.readSession(campaign, fileName)
+				: null;
+		}
+		case "entity": {
+			const { type, slug } = getSnapshotEntityTarget(resource);
+			try {
+				const entity = await storage.readEntity(campaign, type, slug);
+				return { ...entity, slug };
+			} catch (error) {
+				if ((error as StatusError)?.code === "ENOENT") return null;
+				throw error;
+			}
+		}
+		default:
+			throw new Error("Unknown AI plan resource type.");
+	}
+}
+
+async function writePlanResource(
+	resource: AiChangeResource,
+	snapshotValue: unknown,
+): Promise<void> {
+	if (resource.kind === "custom-monster-batch") {
+		const idSet = new Set(resource.ids || []);
+		const current = await storage.readCustomBestiaryMonsters();
+		const next = current.filter(
+			(monster) => !idSet.has(normalizeSnapshotIdentityPart(monster?.id)),
+		);
+		if (Array.isArray(snapshotValue)) {
+			next.push(...(snapshotValue as JsonRecord[]));
+		}
+		await storage.writeCustomBestiaryMonsters(next);
+		return;
+	}
+	await writeAiResourceSnapshot(resource, snapshotValue);
+}
+
+const chatPlanJournal = createChatPlanJournal({
+	root: path.join(storage.DATA_DIR, "_ai-plan-pending"),
+	storage: storage as never,
+	readResource: readPlanResource as never,
+	writeResource: writePlanResource as never,
+	async isCommitted({ id, campaign, destination }) {
+		const entry = (await storage.getAiResponse(
+			campaign,
+			id,
+		)) as AiResponseEntry | null;
+		return entry?.applyState === getAiRestoreState(destination);
+	},
+});
+
+function recoverPendingChatPlans(
+	onConflict?: (error: StatusError) => void,
+): Promise<unknown> {
+	return chatPlanJournal.recoverAll(onConflict as never);
+}
+
+function rejectSavedChatPlan(
+	campaignSlug: string,
+	responseId: string | number,
+): Promise<unknown> {
+	return chatPlanJournal.afterRecovery(String(responseId), async () => {
+		const entry = (await storage.getAiResponse(
+			campaignSlug,
+			responseId,
+		)) as AiResponseEntry | null;
+		if (entry?.applyState === "applied") {
+			throw createRestoreSelectionError(
+				"Applied action card must be undone instead of rejected.",
+			);
+		}
+		if (
+			entry?.retryPayload?.chatPlanVersion === 1 &&
+			!entry.retryPayload.rejected
+		) {
+			await storage.updateAiResponse(campaignSlug, String(entry.id), {
+				retryPayload: { ...entry.retryPayload, rejected: true },
+			});
+		}
+	});
+}
+
+function getUpdatedObjectTargetPath(entry: AiResponseEntry | null | undefined): AiResponsePath {
+	return entry?.path || {};
+}
+
+function isBestiaryUpdatedObjectTarget(targetPath: AiResponsePath): boolean {
+	return targetPath.campaign === "bestiary";
+}
+
+async function readUpdatedBestiaryObject(): Promise<{
+	monsters: JsonRecord[];
+}> {
+	return { monsters: await storage.readCustomBestiaryMonsters() };
+}
+
+async function readExistingUpdatedSession(targetPath: AiResponsePath): Promise<{
+	found: boolean;
+	value: (JsonRecord & { fileName: string }) | null;
+}> {
+	const campaign = String(targetPath.campaign || "");
+	const sessionFile = String(targetPath.session || "");
+	if (!(await storage.sessionExists(campaign, sessionFile))) {
+		return { found: false, value: null };
+	}
+	const session = await storage.readSession(campaign, sessionFile);
+	return {
+		found: true,
+		value: { ...session, fileName: sessionFile },
+	};
+}
+
+async function readUpdatedCampaignObject(
+	targetPath: AiResponsePath,
+): Promise<JsonRecord | null> {
+	const campaign = String(targetPath.campaign || "");
+	if (await storage.campaignExists(campaign)) {
+		return storage.readCampaign(campaign);
+	}
+	return null;
+}
+
+async function readUpdatedSessionOrCampaignObject(
+	targetPath: AiResponsePath,
+): Promise<unknown> {
+	if (!targetPath.session) {
+		return readUpdatedCampaignObject(targetPath);
+	}
+	const sessionResult = await readExistingUpdatedSession(targetPath);
+	return sessionResult.found
+		? sessionResult.value
+		: readUpdatedCampaignObject(targetPath);
+}
+
+async function readUpdatedObjectForAiResponse(
+	entry: AiResponseEntry | null | undefined,
+): Promise<unknown> {
+	const targetPath = getUpdatedObjectTargetPath(entry);
+	if (!targetPath.campaign) return null;
+	if (isBestiaryUpdatedObjectTarget(targetPath)) {
+		return readUpdatedBestiaryObject();
+	}
+	return readUpdatedSessionOrCampaignObject(targetPath);
+}
+
+function createRestoreSelectionError(message: string): StatusError {
+	const error = new Error(message) as StatusError;
+	error.status = 400;
+	return error;
+}
+
+function getAiRestoreResources(entry: AiResponseEntry): AiChangeResource[] {
+	const resources = entry?.changes?.resources || [];
+	if (!resources.length) {
+		throw createRestoreSelectionError(
+			"This AI response has no saved changes.",
+		);
+	}
+	return resources;
+}
+
+function getSelectedAiResourceIds(options: {
+	resourceIds?: unknown[];
+}): Set<string> | null {
+	return Array.isArray(options.resourceIds)
+		? new Set(options.resourceIds.map((id) => String(id || "")).filter(Boolean))
+		: null;
+}
+
+function selectAiRestoreResources(
+	resources: AiChangeResource[],
+	resourceIds: Set<string> | null,
+): AiChangeResource[] {
+	const selectedResources = resourceIds
+		? resources.filter((resource) => resourceIds.has(resource.id))
+		: resources;
+	if (!selectedResources.length) {
+		throw createRestoreSelectionError(
+			"Selected AI response changes were not found.",
+		);
+	}
+	return selectedResources;
+}
+
+async function writeSelectedAiResourceSnapshots(
+	selectedResources: AiChangeResource[],
+	snapshotKey: "before" | "after",
+): Promise<void> {
+	for (const resource of selectedResources) {
+		await writeAiResourceSnapshot(resource, resource[snapshotKey] ?? null);
+	}
+}
+
+function getAiRestoreState(snapshotKey: "before" | "after"): string {
+	return snapshotKey === "after" ? "applied" : "undone";
+}
+
+function projectSelectedAiRestoreResource(
+	resource: AiChangeResource,
+	resourceIds: Set<string>,
+	applyState: string,
+	appliedAt: string,
+): AiChangeResource {
+	if (!resourceIds.has(resource.id)) return resource;
+	return {
+		...resource,
+		applyState,
+		appliedAt,
+	};
+}
+
+function projectSelectedAiRestoreResources(
+	resources: AiChangeResource[],
+	resourceIds: Set<string>,
+	applyState: string,
+	appliedAt: string,
+): AiChangeResource[] {
+	return resources.map((resource) =>
+		projectSelectedAiRestoreResource(
+			resource,
+			resourceIds,
+			applyState,
+			appliedAt,
+		),
+	);
+}
+
+function areAllAiResourcesInState(
+	resources: AiChangeResource[],
+	applyState: string,
+): boolean {
+	return resources.every((resource) => resource.applyState === applyState);
+}
+
+function getPartialAiRestoreState(
+	allApplied: boolean,
+	allUndone: boolean,
+): string {
+	if (allApplied) return "applied";
+	return allUndone ? "undone" : "draft";
+}
+
+function createPartialAiRestorePatch({
+	entry,
+	resources,
+	resourceIds,
+	snapshotKey,
+	appliedAt,
+}: {
+	entry: AiResponseEntry;
+	resources: AiChangeResource[];
+	resourceIds: Set<string>;
+	snapshotKey: "before" | "after";
+	appliedAt: string;
+}): JsonRecord {
+	const applyState = getAiRestoreState(snapshotKey);
+	const nextResources = projectSelectedAiRestoreResources(
+		resources,
+		resourceIds,
+		applyState,
+		appliedAt,
+	);
+	const allApplied = areAllAiResourcesInState(nextResources, "applied");
+	const allUndone = areAllAiResourcesInState(nextResources, "undone");
+	return {
+		changes: {
+			...(entry.changes || {}),
+			resources: nextResources,
+			summary: buildAiChangeSummary(nextResources as never),
+		},
+		applyState: getPartialAiRestoreState(allApplied, allUndone),
+		appliedAt: allApplied || allUndone ? appliedAt : null,
+	};
+}
+
+function projectFullyAppliedAiResource(
+	resource: AiChangeResource,
+	appliedAt: string,
+): AiChangeResource {
+	return {
+		...resource,
+		applyState: "applied",
+		appliedAt,
+	};
+}
+
+function createFullyAppliedAiChanges(
+	entry: AiResponseEntry,
+	resources: AiChangeResource[],
+	appliedAt: string,
+): JsonRecord {
+	return {
+		...(entry.changes || {}),
+		resources: resources.map((resource) =>
+			projectFullyAppliedAiResource(resource, appliedAt),
+		),
+		summary: buildAiChangeSummary(resources as never),
+	};
+}
+
+function createFullAiRestorePatch({
+	entry,
+	resources,
+	snapshotKey,
+	appliedAt,
+}: {
+	entry: AiResponseEntry;
+	resources: AiChangeResource[];
+	snapshotKey: "before" | "after";
+	appliedAt: string;
+}): JsonRecord {
+	const isApplied = snapshotKey === "after";
+	return {
+		changes: isApplied
+			? createFullyAppliedAiChanges(entry, resources, appliedAt)
+			: entry.changes,
+		applyState: isApplied ? "applied" : "undone",
+		appliedAt,
+	};
+}
+
+function createAiRestorePatch({
+	entry,
+	resources,
+	resourceIds,
+	snapshotKey,
+	appliedAt,
+}: {
+	entry: AiResponseEntry;
+	resources: AiChangeResource[];
+	resourceIds: Set<string> | null;
+	snapshotKey: "before" | "after";
+	appliedAt: string;
+}): JsonRecord {
+	return resourceIds
+		? createPartialAiRestorePatch({
+				entry,
+				resources,
+				resourceIds,
+				snapshotKey,
+				appliedAt,
+			})
+		: createFullAiRestorePatch({
+				entry,
+				resources,
+				snapshotKey,
+				appliedAt,
+			});
+}
+
+async function persistAiRestoreResult(
+	entry: AiResponseEntry,
+	campaignSlug: string,
+	patch: JsonRecord,
+): Promise<{
+	response: unknown;
+	responses: unknown;
+	updated: unknown;
+}> {
+	const response = (await storage.updateAiResponse(
+		campaignSlug,
+		String(entry.id),
+		patch,
+	)) as AiResponseEntry | null;
+	const responses = await storage.readAiResponses(campaignSlug);
+	const updated = await readUpdatedObjectForAiResponse(response || entry);
+	return {
+		response,
+		responses,
+		updated,
+	};
+}
+
+async function restoreAiResponseSnapshot(
+	entry: AiResponseEntry,
+	snapshotKey: "before" | "after",
+	options: { resourceIds?: unknown[] } = {},
+): Promise<unknown> {
+	const resources = getAiRestoreResources(entry);
+	const resourceIds = getSelectedAiResourceIds(options);
+	const selectedResources = selectAiRestoreResources(resources, resourceIds);
+	const campaignSlug = String(entry?.path?.campaign || "");
+	const commit = () =>
+		persistAiRestoreResult(
+			entry,
+			campaignSlug,
+			createAiRestorePatch({
+				entry,
+				resources,
+				resourceIds,
+				snapshotKey,
+				appliedAt: new Date().toISOString(),
+			}),
+		);
+	if (entry?.retryPayload?.chatPlanVersion === 1) {
+		if (resourceIds) {
+			throw createRestoreSelectionError(
+				"This AI plan must be applied or undone as a group.",
+			);
+		}
+		return chatPlanJournal.execute({
+			id: String(entry.id),
+			campaign: campaignSlug,
+			destination: snapshotKey,
+			resources: buildPlanJournalResources(selectedResources) as never,
+			async prepare() {
+				const current = (await storage.getAiResponse(
+					campaignSlug,
+					entry.id,
+				)) as AiResponseEntry | null;
+				if (!current) {
+					throw createRestoreSelectionError(
+						"AI plan history entry no longer exists.",
+					);
+				}
+				if (current.retryPayload?.rejected) {
+					throw Object.assign(new Error("This AI plan was rejected."), {
+						status: 409,
+						code: "AI_PLAN_CONFLICT",
+					});
+				}
+				if (snapshotKey === "before" && current.applyState === "draft") {
+					throw createRestoreSelectionError(
+						"Apply the AI plan before undoing it.",
+					);
+				}
+				if (current.applyState !== getAiRestoreState(snapshotKey)) return null;
+				return {
+					response: current as never,
+					responses: (await storage.readAiResponses(campaignSlug)) as never,
+					updated: await readUpdatedObjectForAiResponse(current),
+				};
+			},
+			commit,
+		});
+	}
+	await writeSelectedAiResourceSnapshots(selectedResources, snapshotKey);
+	return commit();
+}
+
+export {
+	buildCustomMonsterChangeResources,
+	restoreAiResponseSnapshot,
+	saveParsedAiResponse,
+	saveDraftParsedAiResponse,
+	recoverPendingChatPlans,
+	rejectSavedChatPlan,
+};

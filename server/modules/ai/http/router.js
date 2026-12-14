@@ -3,13 +3,13 @@ const fs = require("fs/promises");
 const path = require("path");
 const router = express.Router();
 const storage = require("../../../storage.ts").default;
-const aiService = require("../../../aiService");
-const { AiHistoryWriter, asText } = require("../../../ai/AiHistoryWriter");
+const { aiService } = require("../../../aiService.ts");
+const { AiHistoryWriter, asText } = require("../../../ai/AiHistoryWriter.ts");
 const {
 	EncounterLocalMonsterAiFlow,
-} = require("../../../ai/EncounterLocalMonsterAiFlow");
-const { CustomMonsterAiFlow } = require("../../../ai/CustomMonsterAiFlow");
-const { CampaignAiFlow } = require("../../../ai/CampaignAiFlow");
+} = require("../../../ai/EncounterLocalMonsterAiFlow.ts");
+const { CustomMonsterAiFlow } = require("../../../ai/CustomMonsterAiFlow.ts");
+const { CampaignAiFlow } = require("../../../ai/CampaignAiFlow.ts");
 const {
 	assertAiGeneratedContentContract,
 	validateAiGeneratedContent,
@@ -18,8 +18,8 @@ const {
 	buildCustomMonsterChangeResources,
 	restoreAiResponseSnapshot,
 	rejectSavedChatPlan,
-} = require("../../../aiResponseHistoryService");
-const { applyAiOperations } = require("../../../aiPatchService");
+} = require("../../../aiResponseHistoryService.ts");
+const { applyAiOperations } = require("../../../aiPatchService.ts");
 const {
 	buildAiChangeSummary,
 } = require("../../../ai/aiChangeSummary.ts");
@@ -27,48 +27,48 @@ const {
 	getGenerateRequestPath,
 	isBestiaryImagePromptRequestPayload,
 	prepareGenerateAiRequest,
-} = require("../application/prepareGenerateAiRequest");
+} = require("../application/prepareGenerateAiRequest.ts");
 const {
 	createGenerateBestiaryImagePrompt,
-} = require("../application/generateBestiaryImagePrompt");
+} = require("../application/generateBestiaryImagePrompt.ts");
 const {
 	createGenerateCustomMonster,
-} = require("../application/generateCustomMonster");
+} = require("../application/generateCustomMonster.ts");
 const {
 	createGenerateCampaignContent,
-} = require("../application/generateCampaignContent");
+} = require("../application/generateCampaignContent.ts");
 const {
 	applyMentionsToGeneratedContent,
 	collectMentionCandidates,
 	processGeneratedTextMentions,
-} = require("../application/mentionProcessing");
+} = require("../application/mentionProcessing.ts");
 const {
 	fillCurrentTargetIds,
-} = require("../application/fillCurrentTargetIds");
+} = require("../application/fillCurrentTargetIds.ts");
 const {
 	createAppendConfiguredCampaignContext,
 	filterSessionDataForAiContext,
-} = require("../application/campaignContext");
+} = require("../application/campaignContext.ts");
 const {
 	createSqliteAiHistoryRepository,
 } = require("../infrastructure/sqliteAiHistoryRepository.ts");
 const {
 	createAiHistoryCommands,
-} = require("../application/aiHistoryCommands");
+} = require("../application/aiHistoryCommands.ts");
 const {
 	createGenerateAiRequest,
-} = require("../application/generateAiRequest");
+} = require("../application/generateAiRequest.ts");
 const {
 	createSaveGeminiApiKey,
-} = require("../application/saveGeminiApiKey");
+} = require("../application/saveGeminiApiKey.ts");
 const {
 	createEnvApiKeyStore,
-} = require("../infrastructure/envApiKeyStore");
-const { geminiGateway } = require("../infrastructure/geminiGateway");
+} = require("../infrastructure/envApiKeyStore.ts");
+const { geminiGateway } = require("../infrastructure/geminiGateway.ts");
 const {
 	buildFileParts,
 	buildImageParts,
-} = require("../infrastructure/attachmentParts");
+} = require("../infrastructure/attachmentParts.ts");
 const {
 	createSqliteAiChatRepository,
 } = require("../infrastructure/sqliteAiChatRepository.ts");
@@ -77,11 +77,11 @@ const {
 } = require("../infrastructure/legacyAiHistoryChatMigration.ts");
 const {
 	createAiChatCommands,
-} = require("../application/aiChatCommands");
+} = require("../application/aiChatCommands.ts");
 const {
 	extractFirstJsonObject,
 	normalizeEscapedNewLines,
-} = require("../application/parseAiResponse");
+} = require("../application/parseAiResponse.ts");
 
 const ENV_PATH = path.join(__dirname, "..", "..", "..", "..", ".env");
 const envApiKeyStore = createEnvApiKeyStore({
