@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	CUSTOM_SOURCE,
 	buildReplacementCustomMonster,
@@ -8,11 +8,11 @@ const {
 	normalizeSource,
 } = require("../modules/bestiary/application/bestiaryCommands");
 const {
-	createFileBestiaryRepository,
-} = require("../modules/bestiary/infrastructure/fileBestiaryRepository");
+	createSqliteBestiaryRepository,
+} = require("../modules/bestiary/infrastructure/sqliteBestiaryRepository.ts");
 
 const bestiaryCommands = createBestiaryCommands(
-	createFileBestiaryRepository(storage),
+	createSqliteBestiaryRepository(storage),
 );
 
 function disableResponseCache(res) {

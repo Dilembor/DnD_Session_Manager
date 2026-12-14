@@ -25,8 +25,10 @@ export interface ImageRepository {
 	resolveUploadFileName(location: ImageLocation, originalName: string): Promise<string> | string;
 	list(slug: string, category: string, subcategory?: string): Promise<ImageRecord[]>;
 	stats(query: ImageQuery): Promise<Record<string, unknown>>;
-	listBestiaryTokens(query: ImageQuery): Promise<ImageRecord[]>;
-	search(query: ImageQuery): Promise<ImageRecord[]>;
+	listBestiaryTokens(
+		query: ImageQuery,
+	): Promise<{ subcategories: string[]; images: ImageRecord[] }>;
+	search(query: ImageQuery): Promise<{ images: ImageRecord[] }>;
 	listSubcategories(
 		slug: string,
 		category: string,

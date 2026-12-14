@@ -1,23 +1,33 @@
-const {
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
 	createBestiaryRepositoryPort,
-} = require("../application/ports/bestiaryRepository.ts");
-const fs = require("fs/promises");
-const path = require("path");
+	type BestiaryRepository,
+	type FavoriteMonsterRef,
+	type MonsterRecord,
+} from "../application/ports/bestiaryRepository.ts";
+import type { SqliteStorage } from "../../../storage.ts";
 
-function extractMonsters(data) {
-	return Array.isArray(data)
-		? data
-		: data?.monster || data?.monsters || data?.results || [];
+function extractMonsters(data: unknown): MonsterRecord[] {
+	if (Array.isArray(data)) return data as MonsterRecord[];
+	if (!data || typeof data !== "object") return [];
+	const record = data as Record<string, unknown>;
+	return (record.monster || record.monsters || record.results || []) as MonsterRecord[];
 }
 
-function createFileBestiaryRepository(storage) {
+export function createSqliteBestiaryRepository(
+	storage: SqliteStorage,
+): Readonly<BestiaryRepository> {
 	return createBestiaryRepositoryPort({
-		getIndex: () => storage.getBestiaryIndex(),
-		readCustomMonsters: () => storage.readCustomBestiaryMonsters(),
-		writeCustomMonsters: (monsters) =>
+		getIndex: () => storage.getBestiaryIndex() as Promise<Map<string, MonsterRecord>>,
+		readCustomMonsters: () =>
+			storage.readCustomBestiaryMonsters() as Promise<MonsterRecord[]>,
+		writeCustomMonsters: (monsters: MonsterRecord[]) =>
 			storage.writeCustomBestiaryMonsters(monsters),
-		readFavorites: () => storage.readFavorites(),
-		writeFavorites: (favorites) => storage.writeFavorites(favorites),
+		readFavorites: () =>
+			storage.readFavorites() as Promise<FavoriteMonsterRef[]>,
+		writeFavorites: (favorites: FavoriteMonsterRef[]) =>
+			storage.writeFavorites(favorites),
 		readAllMonsters: async () => {
 			const filePath = path.join(storage.BESTIARY_DIR, "all.json");
 			if (!(await storage.exists(filePath))) return { exists: false, monsters: [] };
@@ -47,9 +57,10 @@ function createFileBestiaryRepository(storage) {
 		readLegendaryGroups: async () => {
 			const filePath = path.join(storage.BESTIARY_DIR, "legendarygroups.json");
 			if (!(await storage.exists(filePath))) return [];
-			return (await storage.readJson(filePath)).legendaryGroup || [];
+			const doc = (await storage.readJson(filePath)) as Record<string, unknown>;
+			return (doc.legendaryGroup || []) as Record<string, unknown>[];
 		},
-		readSourceMonsters: async (source) => {
+		readSourceMonsters: async (source: string) => {
 			const safeSource = path.basename(String(source || ""));
 			const candidates = [
 				path.join(storage.BESTIARY_DIR, `${safeSource}.json`),
@@ -66,5 +77,3 @@ function createFileBestiaryRepository(storage) {
 		},
 	});
 }
-
-module.exports = { createFileBestiaryRepository };

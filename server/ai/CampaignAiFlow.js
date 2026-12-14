@@ -1,4 +1,4 @@
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const { applyAiOperations } = require("../aiPatchService");
 const {
 	buildCustomMonsterChangeResources,

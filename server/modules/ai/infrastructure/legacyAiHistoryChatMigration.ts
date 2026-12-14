@@ -1,44 +1,58 @@
-const LEGACY_ARCHIVE_CHAT_ID = "chat-legacy-archive";
-const LEGACY_ARCHIVE_CHAT_TITLE = "Архів старого асистента";
+import type { SqliteStorage } from "../../../storage.ts";
 
-function asTrimmedText(value) {
+export const LEGACY_ARCHIVE_CHAT_ID = "chat-legacy-archive";
+export const LEGACY_ARCHIVE_CHAT_TITLE = "Архів старого асистента";
+
+function asTrimmedText(value: unknown): string {
 	return String(value ?? "").trim();
 }
 
-function parseTimestampMs(rawDate, fallback) {
+function parseTimestampMs(rawDate: unknown, fallback: number): number {
 	const parsed = Date.parse(String(rawDate || ""));
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function extractLegacyAssistantError(entry) {
+function extractLegacyAssistantError(entry: Record<string, unknown> | null | undefined): string {
 	if (!entry || entry.status !== "failed") return "";
 	if (typeof entry.error === "string") return entry.error.trim();
 	if (entry.error && typeof entry.error === "object") {
-		return asTrimmedText(entry.error.message || entry.error.error || entry.text);
+		const err = entry.error as Record<string, unknown>;
+		return asTrimmedText(err.message || err.error || entry.text);
 	}
 	return asTrimmedText(entry.text);
 }
 
-function isMigratableLegacyEntry(entry) {
+function isMigratableLegacyEntry(entry: unknown): entry is Record<string, unknown> {
 	if (!entry || typeof entry !== "object") return false;
-	if (entry.type === "chat-action") return false;
-	if (entry.status === "pending") return false;
+	const rec = entry as Record<string, unknown>;
+	if (rec.type === "chat-action") return false;
+	if (rec.status === "pending") return false;
 	return Boolean(
-		asTrimmedText(entry.userInstructions) ||
-			asTrimmedText(entry.text) ||
-			asTrimmedText(entry.imageUrl) ||
-			extractLegacyAssistantError(entry),
+		asTrimmedText(rec.userInstructions) ||
+			asTrimmedText(rec.text) ||
+			asTrimmedText(rec.imageUrl) ||
+			extractLegacyAssistantError(rec),
 	);
 }
 
-/**
- * Performs an idempotent, non-destructive one-time import of legacy _aiResponses entries
- * into a dedicated archived AI Chat V2 conversation while keeping _aiResponses intact for Undo.
- */
-function createLegacyAiHistoryChatMigration({ storage, chatRepository }) {
-	const inFlightBySlug = new Map();
+export interface LegacyChatRepositoryAdapter {
+	hasLegacyHistoryMigrated(campaignSlug: string): Promise<boolean>;
+	markLegacyHistoryMigrated(
+		campaignSlug: string,
+		archiveChat?: Record<string, unknown> | null,
+	): Promise<unknown>;
+}
 
-	async function runMigration(campaignSlug) {
+export function createLegacyAiHistoryChatMigration({
+	storage,
+	chatRepository,
+}: {
+	storage: SqliteStorage;
+	chatRepository: LegacyChatRepositoryAdapter;
+}) {
+	const inFlightBySlug = new Map<string, Promise<{ migrated: boolean; importedCount: number }>>();
+
+	async function runMigration(campaignSlug: string) {
 		const slug = asTrimmedText(campaignSlug);
 		if (!slug) return { migrated: false, importedCount: 0 };
 
@@ -61,13 +75,13 @@ function createLegacyAiHistoryChatMigration({ storage, chatRepository }) {
 			typeof storage.readSettings === "function"
 				? await storage.readSettings().catch(() => ({}))
 				: {};
-		const isUk = String(settings?.language ?? "uk")
+		const isUk = String((settings as Record<string, unknown>)?.language ?? "uk")
 			.trim()
 			.toLowerCase()
 			.startsWith("uk");
 
 		const now = Date.now();
-		const messages = [];
+		const messages: Record<string, unknown>[] = [];
 		let lastModelName = "";
 
 		eligible.forEach((entry, idx) => {
@@ -111,8 +125,8 @@ function createLegacyAiHistoryChatMigration({ storage, chatRepository }) {
 			});
 		});
 
-		const firstTimestamp = messages[0]?.timestamp || now;
-		const lastTimestamp = messages[messages.length - 1]?.timestamp || now;
+		const firstTimestamp = (messages[0]?.timestamp as number) || now;
+		const lastTimestamp = (messages[messages.length - 1]?.timestamp as number) || now;
 		const archiveChat = {
 			id: LEGACY_ARCHIVE_CHAT_ID,
 			title: isUk ? LEGACY_ARCHIVE_CHAT_TITLE : "Legacy assistant archive",
@@ -129,11 +143,12 @@ function createLegacyAiHistoryChatMigration({ storage, chatRepository }) {
 		return { migrated: true, importedCount: eligible.length };
 	}
 
-	async function ensureMigrated(campaignSlug) {
+	async function ensureMigrated(campaignSlug: string) {
 		const key = asTrimmedText(campaignSlug);
 		if (!key) return { migrated: false, importedCount: 0 };
-		if (inFlightBySlug.has(key)) {
-			return inFlightBySlug.get(key);
+		const existing = inFlightBySlug.get(key);
+		if (existing) {
+			return existing;
 		}
 		const promise = runMigration(key).finally(() => {
 			if (inFlightBySlug.get(key) === promise) {
@@ -146,9 +161,3 @@ function createLegacyAiHistoryChatMigration({ storage, chatRepository }) {
 
 	return { ensureMigrated };
 }
-
-module.exports = {
-	LEGACY_ARCHIVE_CHAT_ID,
-	LEGACY_ARCHIVE_CHAT_TITLE,
-	createLegacyAiHistoryChatMigration,
-};

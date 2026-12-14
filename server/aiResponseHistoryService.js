@@ -1,8 +1,7 @@
-const fs = require("fs/promises");
 const path = require("path");
 
-const storage = require("./storage");
-const { createChatPlanJournal } = require("./modules/ai/infrastructure/chatPlanJournal");
+const storage = require("./storage.ts").default;
+const { createChatPlanJournal } = require("./modules/ai/infrastructure/chatPlanJournal.ts");
 const { formatGeneratedContentForHistory } = require("./aiHistoryService");
 const {
 	buildAiChangeSummary,
@@ -617,10 +616,7 @@ async function restoreCampaignSnapshot({ campaignSlug, snapshotValue }) {
 	if (snapshotValue === null) {
 		throw new Error("Campaign deletion cannot be restored from AI history.");
 	}
-	await storage.writeJson(
-		storage.campaignMetaPath(campaignSlug),
-		snapshotValue,
-	);
+	await storage.writeCampaign(campaignSlug, snapshotValue);
 }
 
 function getSnapshotSessionFileName(resource) {
@@ -635,12 +631,11 @@ async function restoreSessionSnapshot({
 	snapshotValue,
 }) {
 	const fileName = getSnapshotSessionFileName(resource);
-	const fullPath = storage.sessionPath(campaignSlug, fileName);
 	if (snapshotValue === null) {
-		await fs.rm(fullPath, { force: true });
+		await storage.deleteSession(campaignSlug, fileName);
 		return;
 	}
-	await storage.writeJson(fullPath, snapshotValue);
+	await storage.writeSession(campaignSlug, fileName, snapshotValue);
 }
 
 function getSnapshotEntityTarget(resource) {
@@ -660,10 +655,7 @@ async function restoreEntitySnapshot({
 		await storage.deleteEntity(campaignSlug, type, slug);
 		return;
 	}
-	await storage.writeJson(
-		path.join(storage.campaignDir(campaignSlug), type, slug, "info.json"),
-		{ ...snapshotValue, slug },
-	);
+	await storage.writeEntity(campaignSlug, type, slug, { ...snapshotValue, slug });
 }
 
 const CAMPAIGN_FREE_SNAPSHOT_COMMANDS = new Map([
@@ -743,19 +735,29 @@ async function readPlanResource(resource) {
 		return monsters.find((monster) => isCustomMonsterSnapshotTarget(monster, ids, names)) ?? null;
 	}
 	const campaign = requireSnapshotCampaign(resource);
-	let file;
 	switch (resource.kind) {
-		case "campaign": file = storage.campaignMetaPath(campaign); break;
-		case "session": file = storage.sessionPath(campaign, getSnapshotSessionFileName(resource)); break;
+		case "campaign":
+			return (await storage.campaignExists(campaign))
+				? storage.readCampaign(campaign)
+				: null;
+		case "session": {
+			const fileName = getSnapshotSessionFileName(resource);
+			return (await storage.sessionExists(campaign, fileName))
+				? storage.readSession(campaign, fileName)
+				: null;
+		}
 		case "entity": {
 			const { type, slug } = getSnapshotEntityTarget(resource);
-			file = path.join(storage.campaignDir(campaign), type, slug, "info.json");
-			if (!(await storage.exists(file))) return null;
-			return { ...await storage.readJson(file), slug };
+			try {
+				const entity = await storage.readEntity(campaign, type, slug);
+				return { ...entity, slug };
+			} catch (error) {
+				if (error?.code === "ENOENT") return null;
+				throw error;
+			}
 		}
 		default: throw new Error("Unknown AI plan resource type.");
 	}
-	return await storage.exists(file) ? storage.readJson(file) : null;
 }
 
 async function writePlanResource(resource, snapshotValue) {
@@ -812,14 +814,10 @@ async function readUpdatedBestiaryObject() {
 }
 
 async function readExistingUpdatedSession(targetPath) {
-	const sessionFile = storage.sessionPath(
-		targetPath.campaign,
-		targetPath.session,
-	);
-	if (!(await storage.exists(sessionFile))) {
+	if (!(await storage.sessionExists(targetPath.campaign, targetPath.session))) {
 		return { found: false, value: null };
 	}
-	const session = await storage.readJson(sessionFile);
+	const session = await storage.readSession(targetPath.campaign, targetPath.session);
 	return {
 		found: true,
 		value: { ...session, fileName: targetPath.session },
@@ -827,9 +825,8 @@ async function readExistingUpdatedSession(targetPath) {
 }
 
 async function readUpdatedCampaignObject(targetPath) {
-	const metaPath = storage.campaignMetaPath(targetPath.campaign);
-	if (await storage.exists(metaPath)) {
-		return storage.readJson(metaPath);
+	if (await storage.campaignExists(targetPath.campaign)) {
+		return storage.readCampaign(targetPath.campaign);
 	}
 	return null;
 }

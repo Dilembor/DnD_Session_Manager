@@ -10,7 +10,7 @@ const {
 	prepareHistoryRestore,
 	transactionSummary,
 	valuesEqual,
-} = require("./historyStack");
+} = require("./historyStack.ts");
 const {
 	applyJsonPatches,
 	buildCampaignResourceChanges,
@@ -18,8 +18,8 @@ const {
 	validateJsonPatches,
 } = require("./resourcePatches");
 const {
-	createFileHistoryRepository,
-} = require("../infrastructure/fileHistoryRepository");
+	createSqliteHistoryRepository,
+} = require("../infrastructure/sqliteHistoryRepository.ts");
 
 function createMutationQueue() {
 	let tail = Promise.resolve();
@@ -507,11 +507,11 @@ function historyFocusTarget(transaction, targetSide) {
 }
 
 function createHistoryService(storage) {
-	const repository = createFileHistoryRepository(storage);
+	const repository = createSqliteHistoryRepository(storage);
 	const acquire = createMutationQueue();
 
 	async function captureCampaign(slug, includeAiResponses = false) {
-		if (!(await storage.exists(storage.campaignMetaPath(slug)))) return null;
+		if (!(await storage.campaignExists(slug))) return null;
 		const bundle = await storage.exportCampaignBundle(slug);
 		const result = {
 			meta: bundle.meta,
@@ -534,7 +534,7 @@ function createHistoryService(storage) {
 					slug,
 					archive: {
 						bundle: {
-							meta: clone(await storage.readJson(storage.campaignMetaPath(slug))),
+							meta: clone(await storage.readCampaign(slug)),
 							sessions: [],
 							entities: { characters: [], npc: [], locations: [] },
 							aiResponses: [],

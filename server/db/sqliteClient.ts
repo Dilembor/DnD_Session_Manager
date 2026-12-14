@@ -116,6 +116,46 @@ export class SqliteDatabase {
 		}
 	}
 
+	async asyncTransaction<T>(fn: () => Promise<T>): Promise<T> {
+		const depth = this.#txDepth;
+		this.#txDepth += 1;
+		if (depth === 0) {
+			this.#db.exec("BEGIN IMMEDIATE;");
+			try {
+				const result = await fn();
+				this.#db.exec("COMMIT;");
+				return result;
+			} catch (error) {
+				try {
+					this.#db.exec("ROLLBACK;");
+				} catch {
+					// Preserve original error if rollback fails.
+				}
+				throw error;
+			} finally {
+				this.#txDepth = depth;
+			}
+		}
+
+		const savepoint = `sp_${depth}`;
+		this.#db.exec(`SAVEPOINT ${savepoint};`);
+		try {
+			const result = await fn();
+			this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+			return result;
+		} catch (error) {
+			try {
+				this.#db.exec(`ROLLBACK TO SAVEPOINT ${savepoint};`);
+				this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+			} catch {
+				// Preserve original error if savepoint rollback fails.
+			}
+			throw error;
+		} finally {
+			this.#txDepth = depth;
+		}
+	}
+
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;

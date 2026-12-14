@@ -1,15 +1,15 @@
 const express = require("express");
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	createReferenceCommands,
 } = require("../modules/reference/application/referenceCommands");
 const {
-	createFileReferenceRepository,
-} = require("../modules/reference/infrastructure/fileReferenceRepository");
+	createReferenceRepository,
+} = require("../modules/reference/infrastructure/referenceRepository.ts");
 
 const router = express.Router();
 const referenceCommands = createReferenceCommands(
-	createFileReferenceRepository(storage),
+	createReferenceRepository(storage),
 );
 
 router.get("/search", async (req, res, next) => {

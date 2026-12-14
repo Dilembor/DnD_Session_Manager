@@ -1,12 +1,12 @@
 const express = require("express");
 const router = express.Router();
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	createCampaignEntityScopeCommands,
 } = require("../modules/campaign/application/campaignEntityScopeCommands");
 const {
-	createFileCampaignEntityScopeRepository,
-} = require("../modules/campaign/infrastructure/fileCampaignEntityScopeRepository");
+	createSqliteCampaignEntityScopeRepository,
+} = require("../modules/campaign/infrastructure/sqliteCampaignEntityScopeRepository.ts");
 const {
 	createSceneEncounterCommand,
 } = require("../modules/session/application/createSceneEncounter");
@@ -20,8 +20,8 @@ const {
 	createSessionCommands,
 } = require("../modules/session/application/sessionCommands");
 const {
-	createFileSessionRepository,
-} = require("../modules/session/infrastructure/fileSessionRepository");
+	createSqliteSessionRepository,
+} = require("../modules/session/infrastructure/sqliteSessionRepository.ts");
 const {
 	validateSessionMutation,
 	validateSessionReorder,
@@ -31,9 +31,9 @@ const {
 } = require("../http/requestValidation.ts");
 
 const entityScopeCommands = createCampaignEntityScopeCommands(
-	createFileCampaignEntityScopeRepository(storage),
+	createSqliteCampaignEntityScopeRepository(storage),
 );
-const sessionRepository = createFileSessionRepository(storage);
+const sessionRepository = createSqliteSessionRepository(storage);
 const createSceneEncounter = createSceneEncounterCommand(sessionRepository);
 const updateEncounter = createUpdateEncounterCommand(sessionRepository);
 const addEncounterMonster = createAddEncounterMonsterCommand(sessionRepository);

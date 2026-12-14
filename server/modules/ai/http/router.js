@@ -2,7 +2,7 @@ const express = require("express");
 const fs = require("fs/promises");
 const path = require("path");
 const router = express.Router();
-const storage = require("../../../storage");
+const storage = require("../../../storage.ts").default;
 const aiService = require("../../../aiService");
 const { AiHistoryWriter, asText } = require("../../../ai/AiHistoryWriter");
 const {
@@ -50,8 +50,8 @@ const {
 	filterSessionDataForAiContext,
 } = require("../application/campaignContext");
 const {
-	createFileAiHistoryRepository,
-} = require("../infrastructure/fileAiHistoryRepository");
+	createSqliteAiHistoryRepository,
+} = require("../infrastructure/sqliteAiHistoryRepository.ts");
 const {
 	createAiHistoryCommands,
 } = require("../application/aiHistoryCommands");
@@ -70,11 +70,11 @@ const {
 	buildImageParts,
 } = require("../infrastructure/attachmentParts");
 const {
-	createFileAiChatRepository,
-} = require("../infrastructure/fileAiChatRepository");
+	createSqliteAiChatRepository,
+} = require("../infrastructure/sqliteAiChatRepository.ts");
 const {
 	createLegacyAiHistoryChatMigration,
-} = require("../infrastructure/legacyAiHistoryChatMigration");
+} = require("../infrastructure/legacyAiHistoryChatMigration.ts");
 const {
 	createAiChatCommands,
 } = require("../application/aiChatCommands");
@@ -90,13 +90,13 @@ const envApiKeyStore = createEnvApiKeyStore({
 	environment: process.env,
 });
 const aiHistoryWriter = new AiHistoryWriter();
-const aiHistoryRepository = createFileAiHistoryRepository(storage);
+const aiHistoryRepository = createSqliteAiHistoryRepository(storage);
 const aiHistoryCommands = createAiHistoryCommands({
 	repository: aiHistoryRepository,
 	restoreSnapshot: restoreAiResponseSnapshot,
 	buildChangeSummary: buildAiChangeSummary,
 });
-const aiChatRepository = createFileAiChatRepository({ storage });
+const aiChatRepository = createSqliteAiChatRepository({ storage });
 const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	storage,
 	chatRepository: aiChatRepository,

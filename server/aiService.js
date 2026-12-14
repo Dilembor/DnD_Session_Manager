@@ -1,4 +1,4 @@
-const { getBestiaryIndex } = require("./storage");
+const { getBestiaryIndex } = require("./storage.ts").default;
 const { hydrateEncounterContext } = require("./modules/ai/application/encounterBestiaryContext");
 const {
 	buildPromptContext,

@@ -1,5 +1,5 @@
 const express = require("express");
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	createStaticAssetDirectories,
 } = require("../modules/assets/infrastructure/staticAssetDirectories.ts");

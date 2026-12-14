@@ -1,6 +1,6 @@
 const express = require("express");
 const multer = require("multer");
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const { historyService } = require("../modules/history/runtime");
 const {
 	createBackupCommands,
@@ -9,8 +9,8 @@ const {
 	parseList,
 } = require("../modules/backups/application/backupCommands");
 const {
-	createFileBackupRepository,
-} = require("../modules/backups/infrastructure/fileBackupRepository");
+	createSqliteBackupRepository,
+} = require("../modules/backups/infrastructure/sqliteBackupRepository.ts");
 const {
 	validateCampaignArchiveEnvelope,
 	validateCampaignBundleCollection,
@@ -24,7 +24,7 @@ const {
 } = require("../http/requestValidation.ts");
 
 const router = express.Router();
-const backupCommands = createBackupCommands(createFileBackupRepository(storage));
+const backupCommands = createBackupCommands(createSqliteBackupRepository(storage));
 const archiveUpload = multer({
 	storage: multer.memoryStorage(),
 	limits: { fileSize: 200 * 1024 * 1024 },

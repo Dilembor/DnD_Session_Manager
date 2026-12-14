@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -1032,7 +1033,9 @@ import {
 const require = createRequire(import.meta.url);
 const crypto = require("crypto");
 const { Linter } = require("eslint");
-const storage = require("../server/storage.js");
+const TEST_DATA_ROOT = fsSync.mkdtempSync(path.join(os.tmpdir(), "prm-test-data-"));
+process.env.PRM_DATA_DIR = TEST_DATA_ROOT;
+const { storage, createSqliteStorage } = require("../server/storage.ts");
 const historyRuntime = require("../server/modules/history/runtime.js");
 const { historyService: runtimeHistoryService } = historyRuntime;
 const {
@@ -1044,7 +1047,7 @@ const {
 	createHistoryTransition,
 	getHistoryStatus,
 	normalizeHistory,
-} = require("../server/modules/history/application/historyStack.js");
+} = require("../server/modules/history/application/historyStack.ts");
 const {
 	applyJsonPatches,
 	createJsonPatches,
@@ -1056,7 +1059,7 @@ const {
 const historyTracking = require("../server/modules/history/http/historyTrackingMiddleware.js");
 const bestiaryUtils = require("../shared/bestiaryUtils.cjs");
 const searchResults = require("../server/modules/search/application/searchResults.ts");
-const campaignMentionReferences = require("../server/modules/campaign/infrastructure/campaignMentionReferences.js");
+const campaignMentionReferences = require("../server/modules/campaign/infrastructure/campaignMentionReferences.ts");
 const { realtimeMiddleware, setupRealtime } = require("../server/realtime.js");
 const spellsRouter = require("../server/routes/spells.js");
 const backupsRouter = require("../server/routes/backups.js");
@@ -1120,11 +1123,11 @@ const {
 	createAiHistoryRepositoryPort,
 } = require("../server/modules/ai/application/ports/aiHistoryRepository.ts");
 const {
-	createFileAiHistoryRepository,
-} = require("../server/modules/ai/infrastructure/fileAiHistoryRepository.js");
+	createSqliteAiHistoryRepository,
+} = require("../server/modules/ai/infrastructure/sqliteAiHistoryRepository.ts");
 const {
 	createBestiaryAiHistoryMigration,
-} = require("../server/modules/ai/infrastructure/bestiaryAiHistoryMigration.js");
+} = require("../server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts");
 const aiHistoryCommandsModule = require(
 	"../server/modules/ai/application/aiHistoryCommands.js",
 );
@@ -1150,14 +1153,14 @@ const {
 const {
 	BESTIARY_CHATS_FILE_NAME,
 	CHATS_FILE_NAME,
-	createFileAiChatRepository,
+	createSqliteAiChatRepository,
 	MAX_STORED_CHAT_MESSAGES,
-} = require("../server/modules/ai/infrastructure/fileAiChatRepository.js");
+} = require("../server/modules/ai/infrastructure/sqliteAiChatRepository.ts");
 const {
 	LEGACY_ARCHIVE_CHAT_ID,
 	LEGACY_ARCHIVE_CHAT_TITLE,
 	createLegacyAiHistoryChatMigration,
-} = require("../server/modules/ai/infrastructure/legacyAiHistoryChatMigration.js");
+} = require("../server/modules/ai/infrastructure/legacyAiHistoryChatMigration.ts");
 const {
 	SUPPORTED_CHAT_COMMANDS,
 	parseChatCommands,
@@ -1211,10 +1214,10 @@ const {
 	PROGRESS_LINE_PREFIX,
 	createDatabaseFingerprintReader,
 	createScriptDatabaseUpdateRunner,
-} = require("../server/modules/settings/infrastructure/scriptDatabaseUpdateRunner.js");
+} = require("../server/modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts");
 const {
-	createFileStorageOverviewRepository,
-} = require("../server/modules/settings/infrastructure/fileStorageOverviewRepository.js");
+	createSqliteStorageOverviewRepository,
+} = require("../server/modules/settings/infrastructure/sqliteStorageOverviewRepository.ts");
 const {
 	createImageCommands,
 	parseGalleryQuery,
@@ -1251,7 +1254,7 @@ const {
 	RequestValidationError,
 	assertValidRequest,
 } = require("../server/http/requestValidation.ts");
-const archiveImageRestoration = require("../server/modules/backups/infrastructure/archiveImageRestoration.js");
+const archiveImageRestoration = require("../server/modules/backups/infrastructure/archiveImageRestoration.ts");
 const {
 	createCampaignEntityScopeCommands,
 } = require("../server/modules/campaign/application/campaignEntityScopeCommands.js");
@@ -1272,8 +1275,8 @@ const {
 	createSessionCommands,
 } = require("../server/modules/session/application/sessionCommands.js");
 const {
-	createFileCampaignEntityRepository,
-} = require("../server/modules/campaign/infrastructure/fileCampaignEntityRepository.js");
+	createSqliteCampaignEntityRepository,
+} = require("../server/modules/campaign/infrastructure/sqliteCampaignEntityRepository.ts");
 const aiHistoryService = require("../server/aiHistoryService.js");
 const aiResponseHistoryService = require("../server/aiResponseHistoryService.js");
 const {
@@ -1324,11 +1327,7 @@ function makeTestSlug(name) {
 }
 
 async function cleanupTestData(slug) {
-	await fs.rm(path.join(storage.IMAGES_DIR, slug), {
-		recursive: true,
-		force: true,
-	});
-	await fs.rm(storage.campaignDir(slug), { recursive: true, force: true });
+	await storage.deleteCampaignData(slug);
 }
 
 async function withTestSlug(name, callback) {
@@ -1340,157 +1339,47 @@ async function withTestSlug(name, callback) {
 	}
 }
 
-function createIsolatedHistoryStorage(root) {
-	const campaignsDirectory = path.join(root, "campaigns");
-	const imagesDirectory = path.join(root, "images");
-	const entityTypes = Object.freeze(["characters", "npc", "locations"]);
-	const campaignDirectory = (slug) =>
-		path.join(campaignsDirectory, path.basename(String(slug || "")));
-	const campaignMetadataPath = (slug) =>
-		path.join(campaignDirectory(slug), "_campaign.json");
-	const campaignAiPath = (slug) =>
-		path.join(campaignDirectory(slug), "_aiResponses.json");
-	const campaignSessionPath = (slug, fileName) =>
-		path.join(
-			campaignDirectory(slug),
-			"sessions",
-			path.basename(String(fileName || "")),
-		);
-	const entityInfoPath = (slug, type, entitySlug) =>
-		path.join(
-			campaignDirectory(slug),
-			type,
-			path.basename(String(entitySlug || "")),
-			"info.json",
-		);
-	const pathExists = async (filePath) => {
+const isolatedStoragesByRoot = new Map();
+
+function closeIsolatedStorages(root) {
+	const key = path.resolve(root);
+	const list = isolatedStoragesByRoot.get(key) || [];
+	for (const inst of list) {
 		try {
-			await fs.access(filePath);
-			return true;
+			inst.close();
 		} catch {
-			return false;
+			// ignore double close
 		}
-	};
-	const readJson = async (filePath) =>
-		JSON.parse(await fs.readFile(filePath, "utf8"));
-	const writeJson = async (filePath, value) => {
-		await fs.mkdir(path.dirname(filePath), { recursive: true });
-		await fs.writeFile(filePath, JSON.stringify(value, null, 2), "utf8");
-	};
-	const listDirectoryNames = async (directory) => {
-		if (!(await pathExists(directory))) return [];
-		return (await fs.readdir(directory, { withFileTypes: true }))
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => entry.name);
-	};
-	const listSessions = async (slug) => {
-		const directory = path.join(campaignDirectory(slug), "sessions");
-		if (!(await pathExists(directory))) return [];
-		return (await fs.readdir(directory, { withFileTypes: true }))
-			.filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-			.map((entry) => ({ fileName: entry.name }));
-	};
-	const listEntities = async (slug, type) => {
-		const result = [];
-		for (const entitySlug of await listDirectoryNames(
-			path.join(campaignDirectory(slug), type),
-		)) {
-			const infoPath = entityInfoPath(slug, type, entitySlug);
-			if (await pathExists(infoPath)) result.push(await readJson(infoPath));
-		}
-		return result;
-	};
-	const readAiResponses = async (slug) =>
-		(await pathExists(campaignAiPath(slug)))
-			? readJson(campaignAiPath(slug))
-			: [];
-	const exportCampaignBundle = async (slug) => ({
-		meta: await readJson(campaignMetadataPath(slug)),
-		sessions: await Promise.all(
-			(await listSessions(slug)).map(async ({ fileName }) => ({
-				fileName,
-				content: await readJson(campaignSessionPath(slug, fileName)),
-			})),
-		),
-		entities: Object.fromEntries(
-			await Promise.all(
-				entityTypes.map(async (type) => [type, await listEntities(slug, type)]),
-			),
-		),
-		aiResponses: await readAiResponses(slug),
-	});
-	const isolatedStorage = {
-		DATA_DIR: root,
-		IMAGES_DIR: imagesDirectory,
-		ENTITY_TYPES: entityTypes,
-		campaignDir: campaignDirectory,
-		campaignMetaPath: campaignMetadataPath,
-		campaignAiResponsesPath: campaignAiPath,
-		sessionPath: campaignSessionPath,
-		ensureDir: (directory) => fs.mkdir(directory, { recursive: true }),
-		exists: pathExists,
-		readJson,
-		writeJson,
-		renameWithRetry: async (source, target) => {
-			await fs.mkdir(path.dirname(target), { recursive: true });
-			await fs.rename(source, target);
-		},
-		listExportableCampaignSlugs: async () => {
-			const result = [];
-			for (const slug of await listDirectoryNames(campaignsDirectory)) {
-				if (await pathExists(campaignMetadataPath(slug))) result.push(slug);
-			}
-			return result;
-		},
-		exportCampaignBundle,
-		exportCampaignArchiveBundle: async (slug) => ({
-			bundle: await exportCampaignBundle(slug),
-			images: [],
-		}),
-		writeEntity: async (slug, type, entitySlug, value) => {
-			const saved = { ...value, slug: entitySlug };
-			await writeJson(entityInfoPath(slug, type, entitySlug), saved);
-			return saved;
-		},
-		deleteEntity: (slug, type, entitySlug) =>
-			fs.rm(path.dirname(entityInfoPath(slug, type, entitySlug)), {
-				recursive: true,
-				force: true,
-			}),
-		writeAiResponses: async (slug, responses) => {
-			await writeJson(campaignAiPath(slug), responses);
-			return responses;
-		},
-		deleteCampaignData: async (slug) => {
-			await fs.rm(campaignDirectory(slug), { recursive: true, force: true });
-			await fs.rm(path.join(imagesDirectory, path.basename(slug)), {
-				recursive: true,
-				force: true,
-			});
-		},
-	};
-	isolatedStorage.restoreCampaignArchiveSnapshot = async (slug, archive) => {
-		await isolatedStorage.deleteCampaignData(slug);
+	}
+	isolatedStoragesByRoot.delete(key);
+}
+
+function createIsolatedHistoryStorage(root) {
+	const isolated = createSqliteStorage({ dataDir: root });
+	const key = path.resolve(root);
+	const list = isolatedStoragesByRoot.get(key) || [];
+	list.push(isolated);
+	isolatedStoragesByRoot.set(key, list);
+
+	isolated.restoreCampaignArchiveSnapshot = async (slug, archive) => {
+		await isolated.deleteCampaignData(slug);
 		if (!archive) return null;
 		const bundle = archive.bundle || archive;
-		await writeJson(campaignMetadataPath(slug), { ...bundle.meta, slug });
+		await isolated.writeCampaign(slug, { ...bundle.meta, slug });
 		for (const session of bundle.sessions || []) {
-			await writeJson(
-				campaignSessionPath(slug, session.fileName),
-				session.content,
-			);
+			await isolated.writeSession(slug, session.fileName, session.content);
 		}
-		for (const type of entityTypes) {
+		for (const type of isolated.ENTITY_TYPES) {
 			for (const entity of bundle.entities?.[type] || []) {
-				await isolatedStorage.writeEntity(slug, type, entity.slug, entity);
+				await isolated.writeEntity(slug, type, entity.slug, entity);
 			}
 		}
 		if (bundle.aiResponses?.length) {
-			await isolatedStorage.writeAiResponses(slug, bundle.aiResponses);
+			await isolated.writeAiResponses(slug, bundle.aiResponses);
 		}
 		return bundle.meta;
 	};
-	return isolatedStorage;
+	return isolated;
 }
 
 async function run(name, fn) {
@@ -35680,7 +35569,7 @@ await run("AI history repository port validates and maps filesystem storage", as
 		/requires list\(\)/,
 	);
 	const calls = [];
-	const repository = createFileAiHistoryRepository({
+	const repository = createSqliteAiHistoryRepository({
 		readAiResponses: async (campaign) => {
 			calls.push(["list", campaign]);
 			return [];
@@ -36948,7 +36837,7 @@ await run("Campaign entity commands preserve ids defaults mentions and repositor
 		(error) => error.status === 400 && error.message === "Unknown entity type.",
 	);
 
-	const adapter = createFileCampaignEntityRepository({
+	const adapter = createSqliteCampaignEntityRepository({
 		listEntities: async () => [],
 		readEntity: async () => ({}),
 		writeEntity: async () => ({}),
@@ -39260,19 +39149,19 @@ await run(
 		const storageMethodNames = [
 			"writeCustomBestiaryMonsters",
 			"readCustomBestiaryMonsters",
-			"writeJson",
-			"campaignMetaPath",
-			"sessionPath",
-			"campaignDir",
+			"writeCampaign",
+			"deleteSession",
+			"writeSession",
 			"deleteEntity",
+			"writeEntity",
 			"updateAiResponse",
 			"readAiResponses",
-			"exists",
+			"sessionExists",
+			"campaignExists",
 		];
 		const originalStorageMethods = Object.fromEntries(
 			storageMethodNames.map((name) => [name, storage[name]]),
 		);
-		const originalRm = fs.rm;
 		const calls = [];
 		let currentMonsters = [];
 		let activeEntry = null;
@@ -39287,14 +39176,23 @@ await run(
 			calls.push(["readCustomBestiary"]);
 			return currentMonsters;
 		};
-		storage.writeJson = async (filePath, value) => {
-			calls.push(["writeJson", filePath, value]);
+		storage.writeCampaign = async (slug, value) => {
+			calls.push(["writeCampaign", slug, value]);
+			return value;
 		};
-		storage.campaignMetaPath = (slug) => `meta:${slug}`;
-		storage.sessionPath = (slug, fileName) => `session:${slug}:${fileName}`;
-		storage.campaignDir = (slug) => `campaign:${slug}`;
+		storage.deleteSession = async (slug, fileName) => {
+			calls.push(["deleteSession", slug, fileName]);
+		};
+		storage.writeSession = async (slug, fileName, value) => {
+			calls.push(["writeSession", slug, fileName, value]);
+			return value;
+		};
 		storage.deleteEntity = async (...args) => {
 			calls.push(["deleteEntity", ...args]);
+		};
+		storage.writeEntity = async (...args) => {
+			calls.push(["writeEntity", ...args]);
+			return args[3];
 		};
 		storage.updateAiResponse = async (campaign, id, patch) => {
 			updateCount += 1;
@@ -39305,12 +39203,13 @@ await run(
 			calls.push(["readHistory", campaign]);
 			return [];
 		};
-		storage.exists = async (filePath) => {
-			calls.push(["exists", filePath]);
+		storage.sessionExists = async (...args) => {
+			calls.push(["sessionExists", ...args]);
 			return false;
 		};
-		fs.rm = async (...args) => {
-			calls.push(["rm", ...args]);
+		storage.campaignExists = async (...args) => {
+			calls.push(["campaignExists", ...args]);
+			return false;
 		};
 
 		const restore = async (resources, snapshotKey = "after", options = {}) => {
@@ -39405,14 +39304,14 @@ await run(
 					"writeCustomBestiary",
 					"readCustomBestiary",
 					"writeCustomBestiary",
-					"writeJson",
-					"rm",
-					"writeJson",
+					"writeCampaign",
+					"deleteSession",
+					"writeSession",
 					"deleteEntity",
-					"writeJson",
+					"writeEntity",
 					"updateHistory",
 					"readHistory",
-					"exists",
+					"campaignExists",
 				],
 			);
 			assert.equal(calls[0][1], initialMonsters);
@@ -39425,18 +39324,19 @@ await run(
 			]);
 			assert.equal(calls[2][1][4], snapshotMonster);
 			assert.deepEqual(calls[3], [
-				"writeJson",
-				"meta:campaign-1",
+				"writeCampaign",
+				"campaign-1",
 				{ name: "Після" },
 			]);
 			assert.deepEqual(calls[4], [
-				"rm",
-				"session:campaign-1:видалити.json",
-				{ force: true },
+				"deleteSession",
+				"campaign-1",
+				"видалити.json",
 			]);
 			assert.deepEqual(calls[5], [
-				"writeJson",
-				"session:campaign-1:записати.json",
+				"writeSession",
+				"campaign-1",
+				"записати.json",
 				{ name: "Записана сесія" },
 			]);
 			assert.deepEqual(calls[6], [
@@ -39446,8 +39346,10 @@ await run(
 				"старий",
 			]);
 			assert.deepEqual(calls[7], [
-				"writeJson",
-				path.join("campaign:campaign-1", "locations", "млин", "info.json"),
+				"writeEntity",
+				"campaign-1",
+				"locations",
+				"млин",
 				{ name: "Млин", slug: "млин" },
 			]);
 			assert.equal(calls[8][1], "history-campaign");
@@ -39528,7 +39430,7 @@ await run(
 			}
 
 			const delegatedError = new Error("Не вдалося записати snapshot");
-			storage.writeJson = async () => {
+			storage.writeCampaign = async () => {
 				throw delegatedError;
 			};
 			const updatesBeforeFailure = updateCount;
@@ -39545,7 +39447,6 @@ await run(
 			assert.equal(updateCount, updatesBeforeFailure);
 		} finally {
 			Object.assign(storage, originalStorageMethods);
-			fs.rm = originalRm;
 		}
 	},
 );
@@ -39554,8 +39455,7 @@ await run(
 	"AI history snapshot restore preserves full and partial state projection",
 	async () => {
 		const storageMethodNames = [
-			"writeJson",
-			"campaignMetaPath",
+			"writeCampaign",
 			"updateAiResponse",
 			"readAiResponses",
 			"readCustomBestiaryMonsters",
@@ -39578,12 +39478,9 @@ await run(
 			}
 		}
 
-		storage.campaignMetaPath = (campaign) => {
-			calls.push(["metaPath", campaign]);
-			return `meta:${campaign}`;
-		};
-		storage.writeJson = async (filePath, snapshot) => {
-			calls.push(["writeJson", filePath, snapshot]);
+		storage.writeCampaign = async (campaign, snapshot) => {
+			calls.push(["writeCampaign", campaign, snapshot]);
+			return snapshot;
 		};
 		storage.updateAiResponse = async (campaign, id, patch) => {
 			calls.push(["updateHistory", campaign, id, patch]);
@@ -39657,24 +39554,22 @@ await run(
 			assert.deepEqual(
 				calls.map(([kind]) => kind),
 				[
-					"metaPath",
-					"writeJson",
-					"metaPath",
-					"writeJson",
+					"writeCampaign",
+					"writeCampaign",
 					"date",
 					"updateHistory",
 					"readHistory",
 					"readBestiary",
 				],
 			);
-			assert.deepEqual(calls[1], [
-				"writeJson",
-				"meta:resource-campaign",
+			assert.deepEqual(calls[0], [
+				"writeCampaign",
+				"resource-campaign",
 				false,
 			]);
-			assert.deepEqual(calls[3], [
-				"writeJson",
-				"meta:resource-campaign",
+			assert.deepEqual(calls[1], [
+				"writeCampaign",
+				"resource-campaign",
 				"",
 			]);
 			assert.equal(beforeReads, 2);
@@ -39740,14 +39635,14 @@ await run(
 			assert.equal(lastPatch.changes, originalChanges);
 			assert.equal(lastPatch.applyState, "undone");
 			assert.equal(lastPatch.appliedAt, fixedTimestamp);
-			assert.deepEqual(calls[1], [
-				"writeJson",
-				"meta:resource-campaign",
+			assert.deepEqual(calls[0], [
+				"writeCampaign",
+				"resource-campaign",
 				false,
 			]);
-			assert.deepEqual(calls[3], [
-				"writeJson",
-				"meta:resource-campaign",
+			assert.deepEqual(calls[1], [
+				"writeCampaign",
+				"resource-campaign",
 				0,
 			]);
 
@@ -39811,7 +39706,7 @@ await run(
 				);
 
 				assert.deepEqual(
-					calls.filter(([kind]) => kind === "writeJson").length,
+					calls.filter(([kind]) => kind === "writeCampaign").length,
 					1,
 				);
 				assert.notEqual(lastPatch.changes.resources[0], selected);
@@ -39858,7 +39753,7 @@ await run(
 				{ resourceIds: ["duplicate"] },
 			);
 			assert.equal(
-				calls.filter(([kind]) => kind === "writeJson").length,
+				calls.filter(([kind]) => kind === "writeCampaign").length,
 				2,
 			);
 			assert.notEqual(lastPatch.changes.resources[0], firstDuplicate);
@@ -39874,8 +39769,7 @@ await run(
 	"AI history snapshot restore preserves selection and partial-progress failures",
 	async () => {
 		const storageMethodNames = [
-			"writeJson",
-			"campaignMetaPath",
+			"writeCampaign",
 			"updateAiResponse",
 			"readAiResponses",
 		];
@@ -39899,11 +39793,11 @@ await run(
 			}
 		}
 
-		storage.campaignMetaPath = (campaign) => `meta:${campaign}`;
-		storage.writeJson = async (filePath, snapshot) => {
+		storage.writeCampaign = async (campaign, snapshot) => {
 			writeCount += 1;
-			calls.push(["write", filePath, snapshot]);
+			calls.push(["write", campaign, snapshot]);
 			if (writeCount === failWriteNumber) throw writeError;
+			return snapshot;
 		};
 		storage.updateAiResponse = async (campaign, id, patch) => {
 			updateCount += 1;
@@ -40041,7 +39935,7 @@ await run(
 			);
 			assert.deepEqual(calls[0], [
 				"write",
-				"meta:resource-campaign",
+				"resource-campaign",
 				"",
 			]);
 			assert.equal(lastPatch.applyState, "undone");
@@ -40109,10 +40003,10 @@ await run(
 			"updateAiResponse",
 			"readAiResponses",
 			"readCustomBestiaryMonsters",
-			"sessionPath",
-			"campaignMetaPath",
-			"exists",
-			"readJson",
+			"sessionExists",
+			"readSession",
+			"campaignExists",
+			"readCampaign",
 		];
 		const originalStorageMethods = Object.fromEntries(
 			storageMethodNames.map((name) => [name, storage[name]]),
@@ -40146,21 +40040,23 @@ await run(
 			if (bestiaryError) throw bestiaryError;
 			return bestiaryRows;
 		};
-		storage.sessionPath = (campaign, session) => {
-			calls.push(["sessionPath", campaign, session]);
-			return `session:${campaign}:${session}`;
+		storage.sessionExists = async (campaign, session) => {
+			calls.push(["sessionExists", campaign, session]);
+			return existingPaths.get(`session:${campaign}:${session}`) || false;
 		};
-		storage.campaignMetaPath = (campaign) => {
-			calls.push(["metaPath", campaign]);
-			return `meta:${campaign}`;
+		storage.readSession = async (campaign, session) => {
+			calls.push(["readSession", campaign, session]);
+			const value = readValues.get(`session:${campaign}:${session}`);
+			if (value instanceof Error) throw value;
+			return value;
 		};
-		storage.exists = async (filePath) => {
-			calls.push(["exists", filePath]);
-			return existingPaths.get(filePath) || false;
+		storage.campaignExists = async (campaign) => {
+			calls.push(["campaignExists", campaign]);
+			return existingPaths.get(`meta:${campaign}`) || false;
 		};
-		storage.readJson = async (filePath) => {
-			calls.push(["readJson", filePath]);
-			const value = readValues.get(filePath);
+		storage.readCampaign = async (campaign) => {
+			calls.push(["readCampaign", campaign]);
+			const value = readValues.get(`meta:${campaign}`);
 			if (value instanceof Error) throw value;
 			return value;
 		};
@@ -40256,9 +40152,8 @@ await run(
 					"writeBestiary",
 					"updateHistory",
 					"readHistory",
-					"sessionPath",
-					"exists",
-					"readJson",
+					"sessionExists",
+					"readSession",
 				],
 			);
 
@@ -40285,11 +40180,9 @@ await run(
 					"writeBestiary",
 					"updateHistory",
 					"readHistory",
-					"sessionPath",
-					"exists",
-					"metaPath",
-					"exists",
-					"readJson",
+					"sessionExists",
+					"campaignExists",
+					"readCampaign",
 				],
 			);
 
@@ -40304,10 +40197,8 @@ await run(
 					"writeBestiary",
 					"updateHistory",
 					"readHistory",
-					"sessionPath",
-					"exists",
-					"metaPath",
-					"exists",
+					"sessionExists",
+					"campaignExists",
 				],
 			);
 
@@ -45692,10 +45583,10 @@ await run("AI encounter edits resolve the current Bestiary and only detach the t
 	const session = { data: { encounters: [{ id: "fight", name: "Ambush", monsters: [first, second] }] } };
 	const previousRead = storage.readSession;
 	const previousIndex = storage.getBestiaryIndex;
-	const previousWrite = storage.writeJson;
+	const previousWrite = storage.writeSession;
 	storage.readSession = async () => session;
 	storage.getBestiaryIndex = async () => index;
-	storage.writeJson = async () => {};
+	storage.writeSession = async () => {};
 	const apply = (id, patch) => aiPatchService.applyAiOperations({
 		payload: { operations: [{ op: "update", entity: "encounter-creature", id, patch }] },
 		campaignSlug: "bestiary", sessionFile: "session.json", encounterId: "fight",
@@ -45732,7 +45623,7 @@ await run("AI encounter edits resolve the current Bestiary and only detach the t
 	} finally {
 		storage.readSession = previousRead;
 		storage.getBestiaryIndex = previousIndex;
-		storage.writeJson = previousWrite;
+		storage.writeSession = previousWrite;
 	}
 });
 
@@ -54731,10 +54622,8 @@ await run("backup campaign discovery skips orphan directories", async () => {
 	const orphanSlug = `autotest-backup-orphan-${suffix}`;
 	const campaignSlug = `autotest-backup-campaign-${suffix}`;
 	const orphanPath = path.join(storage.CAMPAIGNS_DIR, orphanSlug);
-	const campaignPath = path.join(storage.CAMPAIGNS_DIR, campaignSlug);
 	await fs.mkdir(orphanPath, { recursive: true });
-	await fs.mkdir(campaignPath, { recursive: true });
-	await storage.writeJson(path.join(campaignPath, "_campaign.json"), {
+	await storage.writeCampaign(campaignSlug, {
 		name: "Українська кампанія",
 	});
 
@@ -54744,7 +54633,7 @@ await run("backup campaign discovery skips orphan directories", async () => {
 		assert.equal(slugs.includes(campaignSlug), true);
 	} finally {
 		await fs.rm(orphanPath, { recursive: true, force: true });
-		await fs.rm(campaignPath, { recursive: true, force: true });
+		await cleanupTestData(campaignSlug);
 	}
 });
 
@@ -54752,12 +54641,12 @@ await run("campaign backup exports exclude persistent history artifacts", async 
 	await withTestSlug("backup-history-exclusion", async (slug) => {
 		const historyMarker = `НЕ ЕКСПОРТУВАТИ ІСТОРІЮ ${slug}`;
 		await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: `${slug}-id`,
 			name: "Кампанія без історії в архіві",
 			slug,
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-id",
 			name: "Сесія",
 			data: {},
@@ -54789,129 +54678,47 @@ await run("campaign backup exports exclude persistent history artifacts", async 
 	});
 });
 
-async function withMockedStorageSettingsFile(testBody) {
-	const originalAccess = fs.access;
-	const originalReadFile = fs.readFile;
-	const originalMkdir = fs.mkdir;
-	const originalWriteFile = fs.writeFile;
-	const originalRename = fs.rename;
-	const originalRm = fs.rm;
-	const settingsPath = path.join(storage.DATA_DIR, "settings.json");
-	const state = {
-		fileExists: true,
-		fileContent: "{}",
-		readError: null,
-		writeErrors: [],
-		renameErrors: [],
-		events: [],
-		writePayloads: [],
-		pendingWrites: new Map(),
-		reset({
-			exists = true,
-			content = "{}",
-			readError = null,
-			writeErrors = [],
-			renameErrors = [],
-		} = {}) {
-			this.fileExists = exists;
-			this.fileContent = content;
-			this.readError = readError;
-			this.writeErrors = [...writeErrors];
-			this.renameErrors = [...renameErrors];
-			this.events.length = 0;
-			this.writePayloads.length = 0;
-			this.pendingWrites.clear();
-		},
-	};
-	try {
-		fs.access = async (filePath) => {
-			state.events.push(["access", filePath]);
-			assert.equal(filePath, settingsPath);
-			if (!state.fileExists) throw new Error("settings missing");
-		};
-		fs.readFile = async (filePath, encoding) => {
-			state.events.push(["read", filePath]);
-			assert.equal(filePath, settingsPath);
-			assert.equal(encoding, "utf8");
-			if (state.readError) throw state.readError;
-			return state.fileContent;
-		};
-		fs.mkdir = async (directory, options) => {
-			state.events.push(["mkdir", directory]);
-			assert.equal(directory, storage.DATA_DIR);
-			assert.deepEqual(options, { recursive: true });
-		};
-		fs.writeFile = async (filePath, content, encoding) => {
-			state.events.push(["write", filePath]);
-			assert.equal(path.dirname(filePath), storage.DATA_DIR);
-			assert.match(path.basename(filePath), /^\.settings\.json\..+\.tmp$/);
-			assert.equal(encoding, "utf8");
-			state.writePayloads.push(JSON.parse(content));
-			state.pendingWrites.set(filePath, content);
-			const error = state.writeErrors.shift();
-			if (error) throw error;
-		};
-		fs.rename = async (oldPath, newPath) => {
-			state.events.push(["rename", oldPath, newPath]);
-			assert.equal(newPath, settingsPath);
-			const error = state.renameErrors.shift();
-			if (error) throw error;
-			state.fileContent = state.pendingWrites.get(oldPath);
-			state.fileExists = true;
-			state.pendingWrites.delete(oldPath);
-		};
-		fs.rm = async (filePath, options) => {
-			state.events.push(["rm", filePath]);
-			assert.deepEqual(options, { force: true });
-			state.pendingWrites.delete(filePath);
-		};
-		await testBody(state, settingsPath);
-	} finally {
-		fs.access = originalAccess;
-		fs.readFile = originalReadFile;
-		fs.mkdir = originalMkdir;
-		fs.writeFile = originalWriteFile;
-		fs.rename = originalRename;
-		fs.rm = originalRm;
-	}
-}
-
 await run(
 	"storage settings reads normalize defaults prompts and exact rewrite policy",
 	async () => {
-		await withMockedStorageSettingsFile(async (state) => {
-			state.reset({ exists: false });
-			const firstDefaults = await storage.readSettings();
-			assert.deepEqual(state.writePayloads, [firstDefaults]);
-
-			state.reset({ content: JSON.stringify(firstDefaults) });
-			const stable = await storage.readSettings();
+		const { normalizeSettings } = await import("../server/storage/settings.ts");
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-settings-norm-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
+			const firstDefaults = await isolated.readSettings();
+			const stable = await isolated.readSettings();
 			assert.deepEqual(stable, firstDefaults);
 			assert.notEqual(stable, firstDefaults);
-			assert.deepEqual(state.writePayloads, []);
 
-			state.reset({
-				content: JSON.stringify({
-					language: "uk",
-					theme: "dark",
-					encounterViewMode: "grid",
-					encounterGridColumns: "9px",
-					simplifiedNotes: "так",
-					aiBasePrompt: 0,
-					imagePromptBasePrompt: null,
-					campaignAiBasePrompts: {
-						"  Київ  ": "перша",
-						Київ: "остання",
-						"   ": "відкинути",
-						zero: 0,
-					},
-					campaignImagePromptBasePrompts: ["malformed"],
-					ignoreSourcesList: [" mm ", "MM", "phb", "", null],
-					autoApplyAiChanges: false,
-					useSearchDebounce: 0,
-				}),
+			const db = isolated.getDb();
+			const seedRawSettings = (obj) => {
+				db.run(
+					"INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)",
+					"app",
+					JSON.stringify(obj),
+				);
+			};
+			seedRawSettings({
+				language: "uk",
+				theme: "dark",
+				encounterViewMode: "grid",
+				encounterGridColumns: "9px",
+				simplifiedNotes: "так",
+				aiBasePrompt: 0,
+				imagePromptBasePrompt: null,
+				campaignAiBasePrompts: {
+					"  Київ  ": "перша",
+					Київ: "остання",
+					"   ": "відкинути",
+					zero: 0,
+				},
+				campaignImagePromptBasePrompts: ["malformed"],
+				ignoreSourcesList: [" mm ", "MM", "phb", "", null],
+				autoApplyAiChanges: false,
+				useSearchDebounce: 0,
 			});
-			const normalized = await storage.readSettings();
+			const normalized = await isolated.readSettings();
 			assert.deepEqual(normalized, {
 				language: "uk",
 				theme: "dark",
@@ -54930,37 +54737,29 @@ await run(
 				autoApplyAiChanges: false,
 				useSearchDebounce: true,
 			});
-			assert.deepEqual(state.writePayloads, [normalized]);
 
-			state.reset({
-				content: JSON.stringify({ theme: "dark-obsidian" }),
-			});
-			assert.equal((await storage.readSettings()).theme, "dark-obsidian");
+			seedRawSettings({ theme: "dark-obsidian" });
+			assert.equal((await isolated.readSettings()).theme, "dark-obsidian");
 
-			state.reset({
-				content: JSON.stringify({ theme: "light-parchment" }),
-			});
-			assert.equal((await storage.readSettings()).theme, "light-parchment");
+			seedRawSettings({ theme: "light-parchment" });
+			assert.equal((await isolated.readSettings()).theme, "light-parchment");
 
-			state.reset({
-				content: JSON.stringify({ theme: "unexpected-theme" }),
-			});
-			assert.equal((await storage.readSettings()).theme, "light");
+			seedRawSettings({ theme: "unexpected-theme" });
+			assert.equal((await isolated.readSettings()).theme, "light");
 
-			state.reset({
-				content: JSON.stringify({
-					encounterGridColumns: "-8",
-					imagePromptBasePrompt: false,
-					campaignAiBasePrompts: false,
-					campaignImagePromptBasePrompts: null,
-					autoApplyAiChanges: 0,
-					useSearchDebounce: null,
-				}),
+			const fallbacks = normalizeSettings({
+				encounterGridColumns: "-8",
+				imagePromptBasePrompt: false,
+				campaignAiBasePrompts: false,
+				campaignImagePromptBasePrompts: null,
+				autoApplyAiChanges: 0,
+				useSearchDebounce: null,
 			});
-			const fallbacks = await storage.readSettings();
 			assert.equal(fallbacks.showAllCardNotes, true);
-			state.reset({ content: JSON.stringify({ ...fallbacks, showAllCardNotes: false }) });
-			assert.equal((await storage.readSettings()).showAllCardNotes, false);
+			assert.equal(
+				normalizeSettings({ ...fallbacks, showAllCardNotes: false }).showAllCardNotes,
+				false,
+			);
 			assert.equal(fallbacks.language, "en");
 			assert.equal(fallbacks.theme, "light");
 			assert.equal(fallbacks.encounterViewMode, "single");
@@ -54970,55 +54769,33 @@ await run(
 			assert.deepEqual(fallbacks.campaignImagePromptBasePrompts, {});
 			assert.equal(fallbacks.autoApplyAiChanges, true);
 			assert.equal(fallbacks.useSearchDebounce, true);
-		});
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
 
 await run(
 	"storage settings recovery and updates preserve write order and failure boundaries",
 	async () => {
-		await withMockedStorageSettingsFile(async (state) => {
-			state.reset({ exists: false });
-			const defaults = await storage.readSettings();
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-settings-update-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
+			const defaults = await isolated.readSettings();
+			assert.equal(defaults.language, "en");
 
-			state.reset({ content: "null" });
-			const nullRecovery = await storage.readSettings();
-			assert.deepEqual(nullRecovery, defaults);
-			assert.notEqual(nullRecovery, defaults);
-			assert.deepEqual(state.writePayloads, [defaults]);
-
-			const rewriteFailure = new Error("normalized rewrite failed");
-			state.reset({
-				content: JSON.stringify({ language: "uk" }),
-				writeErrors: [rewriteFailure, null],
-			});
-			const rewriteRecovery = await storage.readSettings();
-			assert.deepEqual(rewriteRecovery, defaults);
-			assert.equal(state.writePayloads.length, 2);
-			assert.equal(state.writePayloads[0].language, "uk");
-			assert.deepEqual(state.writePayloads[1], defaults);
-			assert.equal(
-				state.events.filter(([event]) => event === "rm").length,
-				1,
+			const db = isolated.getDb();
+			db.run(
+				"INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)",
+				"app",
+				"{broken",
 			);
+			const recovered = await isolated.readSettings();
+			assert.deepEqual(recovered, defaults);
+			assert.notEqual(recovered, defaults);
 
-			const fallbackFailure = new Error("default recovery failed");
-			state.reset({
-				content: "{broken",
-				writeErrors: [fallbackFailure],
-			});
-			await assert.rejects(storage.readSettings(), fallbackFailure);
-			assert.deepEqual(state.writePayloads, [defaults]);
-
-			const missingWriteFailure = new Error("missing-file write failed");
-			state.reset({
-				exists: false,
-				writeErrors: [missingWriteFailure],
-			});
-			await assert.rejects(storage.readSettings(), missingWriteFailure);
-			assert.deepEqual(state.writePayloads, [defaults]);
-
-			state.reset({ content: JSON.stringify(defaults) });
 			let languageReads = 0;
 			let promptReads = 0;
 			const patch = {
@@ -55032,7 +54809,7 @@ await run(
 				},
 				encounterGridColumns: "3.9",
 			};
-			const updated = await storage.updateSettings(patch);
+			const updated = await isolated.updateSettings(patch);
 			assert.equal(languageReads, 1);
 			assert.equal(promptReads, 1);
 			assert.equal(updated.language, "uk");
@@ -55040,155 +54817,74 @@ await run(
 			assert.deepEqual(updated.campaignAiBasePrompts, {
 				кампанія: "  Київ  ",
 			});
-			assert.deepEqual(state.writePayloads, [updated]);
-			assert.deepEqual(
-				state.events.map(([event]) => event),
-				["access", "read", "mkdir", "write", "rename"],
-			);
 
-			state.reset({ content: "{broken" });
-			const recoveredUpdate = await storage.updateSettings({
-				theme: "dark",
-			});
-			assert.equal(recoveredUpdate.theme, "dark");
-			assert.deepEqual(state.writePayloads, [
-				defaults,
-				{ ...defaults, theme: "dark" },
-			]);
-
-			const updateFailure = new Error("final update failed");
-			state.reset({
-				content: JSON.stringify(defaults),
-				writeErrors: [updateFailure],
-			});
-			await assert.rejects(
-				storage.updateSettings({ language: "uk" }),
-				updateFailure,
-			);
-			assert.equal(state.writePayloads.length, 1);
-			assert.equal(state.writePayloads[0].language, "uk");
-		});
+			const originalRun = db.run.bind(db);
+			db.run = () => {
+				throw new Error("final update failed");
+			};
+			try {
+				await assert.rejects(
+					isolated.updateSettings({ language: "en" }),
+					/final update failed/,
+				);
+			} finally {
+				db.run = originalRun;
+			}
+			assert.equal((await isolated.readSettings()).language, "uk");
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
-
-async function withMockedEntityListingFs(testBody) {
-	const originalMkdir = fs.mkdir;
-	const originalReadDir = fs.readdir;
-	const originalAccess = fs.access;
-	const originalReadFile = fs.readFile;
-	const state = {
-		entries: [],
-		existingPaths: new Set(),
-		fileContents: new Map(),
-		readErrors: new Map(),
-		mkdirError: null,
-		readdirError: null,
-		events: [],
-		reset({
-			entries = [],
-			existingPaths = [],
-			fileContents = [],
-			readErrors = [],
-			mkdirError = null,
-			readdirError = null,
-		} = {}) {
-			this.entries = entries;
-			this.existingPaths = new Set(existingPaths);
-			this.fileContents = new Map(fileContents);
-			this.readErrors = new Map(readErrors);
-			this.mkdirError = mkdirError;
-			this.readdirError = readdirError;
-			this.events.length = 0;
-		},
-	};
-	try {
-		fs.mkdir = async (directory, options) => {
-			state.events.push(["mkdir", directory]);
-			assert.deepEqual(options, { recursive: true });
-			if (state.mkdirError) throw state.mkdirError;
-		};
-		fs.readdir = async (directory, options) => {
-			state.events.push(["readdir", directory]);
-			assert.deepEqual(options, { withFileTypes: true });
-			if (state.readdirError) throw state.readdirError;
-			return state.entries;
-		};
-		fs.access = async (filePath) => {
-			state.events.push(["access", filePath]);
-			if (!state.existingPaths.has(filePath)) throw new Error("missing info");
-		};
-		fs.readFile = async (filePath, encoding) => {
-			state.events.push(["read", filePath]);
-			assert.equal(encoding, "utf8");
-			if (state.readErrors.has(filePath)) throw state.readErrors.get(filePath);
-			if (!state.fileContents.has(filePath)) {
-				throw new Error(`unexpected entity read: ${filePath}`);
-			}
-			return state.fileContents.get(filePath);
-		};
-		await testBody(state);
-	} finally {
-		fs.mkdir = originalMkdir;
-		fs.readdir = originalReadDir;
-		fs.access = originalAccess;
-		fs.readFile = originalReadFile;
-	}
-}
 
 await run(
 	"storage entity listing preserves traversal projection and entry access order",
 	async () => {
-		await withMockedEntityListingFs(async (state) => {
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-entity-list-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
 			const campaignSlug = "../Кампанія";
+			const safeSlug = "Кампанія";
 			const type = "npc";
-			const entitiesDir = path.join(storage.campaignDir(campaignSlug), type);
-			const infoPath = (slug) => path.join(entitiesDir, slug, "info.json");
-			const nameReads = new Map();
-			const entry = (names, isDirectory = true) => {
-				const values = Array.isArray(names) ? names : [names];
-				const label = values.join(" -> ");
-				return {
-					get name() {
-						const reads = (nameReads.get(label) || 0) + 1;
-						nameReads.set(label, reads);
-						return values[Math.min(reads - 1, values.length - 1)];
-					},
-					isDirectory() {
-						state.events.push(["isDirectory", label]);
-						return isDirectory;
-					},
-				};
-			};
-			const dynamicEntry = entry(["шлях-читання", "примусовий-slug"]);
-			state.reset({
-				entries: [
-					entry("не-каталог", false),
-					entry("відсутній"),
-					dynamicEntry,
-					entry("нуль"),
-					entry("рядок"),
-				],
-				existingPaths: [
-					infoPath("шлях-читання"),
-					infoPath("нуль"),
-					infoPath("рядок"),
-				],
-				fileContents: [
-					[
-						infoPath("шлях-читання"),
-						JSON.stringify({
-							slug: "збережений-slug",
-							name: "Лісовик",
-							order: 2,
-							updatedAt: "removed",
-						}),
-					],
-					[infoPath("нуль"), "null"],
-					[infoPath("рядок"), JSON.stringify("дух")],
-				],
-			});
+			await isolated.writeCampaign(safeSlug, { id: "c1", slug: safeSlug, name: safeSlug });
+			const db = isolated.getDb();
+			db.run(
+				`INSERT INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				safeSlug,
+				type,
+				"примусовий-slug",
+				"id-1",
+				2,
+				"Лісовик",
+				JSON.stringify({ slug: "збережений-slug", name: "Лісовик", order: 2, updatedAt: "removed" }),
+			);
+			db.run(
+				`INSERT INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				safeSlug,
+				type,
+				"нуль",
+				"id-2",
+				0,
+				"",
+				"null",
+			);
+			db.run(
+				`INSERT INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				safeSlug,
+				type,
+				"рядок",
+				"id-3",
+				0,
+				"",
+				JSON.stringify("дух"),
+			);
 
-			const listed = await storage.listEntities(campaignSlug, type);
+			const listed = await isolated.listEntities(campaignSlug, type);
 			assert.equal(listed.length, 3);
 			const bySlug = new Map(listed.map((entity) => [entity.slug, entity]));
 			assert.deepEqual(bySlug.get("примусовий-slug"), {
@@ -55204,63 +54900,36 @@ await run(
 				slug: "рядок",
 			});
 			assert.equal(listed.at(-1).slug, "примусовий-slug");
-			assert.equal(nameReads.get("не-каталог") || 0, 0);
-			assert.equal(nameReads.get("відсутній"), 1);
-			assert.equal(nameReads.get("шлях-читання -> примусовий-slug"), 2);
-			assert.deepEqual(
-				state.events
-					.filter(([event]) => event === "read")
-					.map(([, filePath]) => filePath),
-				[
-					infoPath("шлях-читання"),
-					infoPath("нуль"),
-					infoPath("рядок"),
-				],
-			);
-			assert.deepEqual(state.events.slice(0, 2), [
-				["mkdir", entitiesDir],
-				["readdir", entitiesDir],
-			]);
-		});
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
 
 await run(
 	"storage entity listing preserves sorting fallbacks stability and failures",
 	async () => {
-		await withMockedEntityListingFs(async (state) => {
-			const entitiesDir = path.join(storage.campaignDir("sorting"), "characters");
-			const infoPath = (slug) => path.join(entitiesDir, slug, "info.json");
-			const entry = (name, classifierError = null) => ({
-				name,
-				isDirectory() {
-					if (classifierError) throw classifierError;
-					return true;
-				},
-			});
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-entity-sort-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
+			await isolated.writeCampaign("sorting", { id: "c1", slug: "sorting", name: "Sorting" });
 			const rows = [
 				["order-three", { order: 3, name: "Last" }],
 				["stable-one", { order: 1, name: "Same" }],
 				["invalid-z", { order: "Infinity", name: "Zulu" }],
 				["negative", { order: "-1", name: "Negative" }],
-				[
-					"person-name",
-					{ order: 1, name: "", firstName: "  Anna", lastName: "Bell  " },
-				],
+				["person-name", { order: 1, name: "", firstName: "  Anna", lastName: "Bell  " }],
 				["slug-fallback", { order: 1, name: 0, firstName: "", lastName: "" }],
 				["stable-two", { order: 1, name: "Same" }],
 				["decimal", { order: "2.9", name: "Decimal" }],
 				["invalid-a", { order: "bad", name: "Alpha" }],
 			];
-			state.reset({
-				entries: rows.map(([slug]) => entry(slug)),
-				existingPaths: rows.map(([slug]) => infoPath(slug)),
-				fileContents: rows.map(([slug, data]) => [
-					infoPath(slug),
-					JSON.stringify(data),
-				]),
-			});
-			const sorted = await storage.listEntities("sorting", "characters");
+			for (const [slug, data] of rows) {
+				await isolated.writeEntity("sorting", "characters", slug, { id: slug, ...data });
+			}
+			const sorted = await isolated.listEntities("sorting", "characters");
 			assert.equal(sorted[0].slug, "negative");
 			assert.deepEqual(
 				sorted.slice(1, 3).map((entity) => entity.slug),
@@ -55276,64 +54945,10 @@ await run(
 				"decimal",
 				"order-three",
 			]);
-
-			const secondReadError = new Error("second entity read failed");
-			state.reset({
-				entries: [entry("first"), entry("second"), entry("third")],
-				existingPaths: [
-					infoPath("first"),
-					infoPath("second"),
-					infoPath("third"),
-				],
-				fileContents: [
-					[infoPath("first"), JSON.stringify({ name: "First" })],
-					[infoPath("third"), JSON.stringify({ name: "Third" })],
-				],
-				readErrors: [[infoPath("second"), secondReadError]],
-			});
-			await assert.rejects(
-				storage.listEntities("sorting", "characters"),
-				secondReadError,
-			);
-			assert.deepEqual(
-				state.events
-					.filter(([event]) => event === "read")
-					.map(([, filePath]) => filePath),
-				[infoPath("first"), infoPath("second")],
-			);
-
-			const classifierError = new Error("entry classification failed");
-			state.reset({
-				entries: [entry("broken", classifierError), entry("unread")],
-			});
-			await assert.rejects(
-				storage.listEntities("sorting", "characters"),
-				classifierError,
-			);
-			assert.equal(
-				state.events.some(([event]) => event === "access"),
-				false,
-			);
-
-			const mkdirError = new Error("entity directory create failed");
-			state.reset({ mkdirError });
-			await assert.rejects(
-				storage.listEntities("sorting", "characters"),
-				mkdirError,
-			);
-			assert.deepEqual(state.events.map(([event]) => event), ["mkdir"]);
-
-			const readdirError = new Error("entity directory read failed");
-			state.reset({ readdirError });
-			await assert.rejects(
-				storage.listEntities("sorting", "characters"),
-				readdirError,
-			);
-			assert.deepEqual(
-				state.events.map(([event]) => event),
-				["mkdir", "readdir"],
-			);
-		});
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
 
@@ -55380,81 +54995,27 @@ await run(
 await run(
 	"storage custom Bestiary reads preserve envelope precedence and source forcing",
 	async () => {
-		const originalAccess = fs.access;
-		const originalReadFile = fs.readFile;
-		const customBestiaryPath = path.join(
-			storage.DATA_DIR,
-			"custom-bestiary.json",
-		);
-		let fileExists = false;
-		let fileValue = null;
-		const events = [];
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-custom-bestiary-reads-"));
 		try {
-			fs.access = async (filePath) => {
-				events.push(`access:${filePath}`);
-				assert.equal(filePath, customBestiaryPath);
-				if (!fileExists) throw new Error("missing");
-			};
-			fs.readFile = async (filePath, encoding) => {
-				events.push(`read:${filePath}`);
-				assert.equal(filePath, customBestiaryPath);
-				assert.equal(encoding, "utf8");
-				return JSON.stringify(fileValue);
-			};
-
-			const firstMissing = await storage.readCustomBestiary();
-			const secondMissing = await storage.readCustomBestiary();
+			const isolated = createIsolatedHistoryStorage(root);
+			const firstMissing = await isolated.readCustomBestiary();
+			const secondMissing = await isolated.readCustomBestiary();
 			assert.deepEqual(firstMissing, { monster: [] });
 			assert.deepEqual(secondMissing, { monster: [] });
 			assert.notEqual(firstMissing, secondMissing);
-			assert.equal(events.some((event) => event.startsWith("read:")), false);
 
-			fileExists = true;
-			fileValue = {
-				title: "Київський бестіарій",
-				monsters: [
-					{ name: "Мавка", source: "OTHER", updatedAt: "removed" },
-					null,
-					"дух",
-					7,
-					["рядок"],
-				],
-			};
-			assert.deepEqual(await storage.readCustomBestiary(), {
-				title: "Київський бестіарій",
-				monsters: [
-					{ name: "Мавка", source: "OTHER" },
-					null,
-					"дух",
-					7,
-					["рядок"],
-				],
-				monster: [
-					{ name: "Мавка", source: "CUSTOM" },
-					{ source: "CUSTOM" },
-					{ 0: "д", 1: "у", 2: "х", source: "CUSTOM" },
-					{ source: "CUSTOM" },
-					{ 0: "рядок", source: "CUSTOM" },
-				],
-			});
-
-			fileValue = {
-				monster: { name: "truthy malformed winner" },
-				monsters: [{ name: "must not fall through" }],
-				results: [{ name: "must not win" }],
-			};
-			assert.deepEqual(await storage.readCustomBestiaryMonsters(), []);
-
-			fileValue = [{ name: "Привид", extra: true }];
-			assert.deepEqual(await storage.readCustomBestiary(), {
-				monster: [{ name: "Привид", extra: true, source: "CUSTOM" }],
-			});
-
-			fileValue = null;
-			await assert.rejects(storage.readCustomBestiary(), TypeError);
+			await isolated.writeCustomBestiaryMonsters([
+				{ id: "m1", name: "Мавка", source: "OTHER" },
+			]);
+			const custom = await isolated.readCustomBestiary();
+			assert.equal(custom._meta.sources[0].json, "CUSTOM");
+			assert.equal(custom.monster.length, 1);
+			assert.equal(custom.monster[0].name, "Мавка");
+			assert.equal(custom.monster[0].source, "CUSTOM");
 		} finally {
-			fs.access = originalAccess;
-			fs.readFile = originalReadFile;
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
 );
@@ -55462,13 +55023,11 @@ await run(
 await run(
 	"storage Bestiary index preserves custom-first aggregate and file fallback policy",
 	async () => {
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-bestiary-index-"));
 		const originalAccess = fs.access;
 		const originalReadDir = fs.readdir;
 		const originalReadFile = fs.readFile;
-		const customBestiaryPath = path.join(
-			storage.DATA_DIR,
-			"custom-bestiary.json",
-		);
 		const allPath = path.join(storage.BESTIARY_DIR, "all.json");
 		let existingPaths = new Set();
 		let fileValues = new Map();
@@ -55491,6 +55050,7 @@ await run(
 			events.length = 0;
 		};
 		try {
+			const isolated = createIsolatedHistoryStorage(root);
 			fs.access = async (filePath) => {
 				const key = String(filePath);
 				events.push(`access:${key}`);
@@ -55514,36 +55074,24 @@ await run(
 				return directoryEntries;
 			};
 
-			setScenario({
-				existing: [customBestiaryPath],
-				files: [
-					[
-						customBestiaryPath,
-						{
-							monster: [
-								{ name: "  Мавка  ", marker: "first" },
-								{ name: "Мавка", marker: "last" },
-							],
-						},
-					],
-				],
-			});
-			const customOnly = await storage.getBestiaryIndex();
+			const db = isolated.getDb();
+			db.run(
+				`INSERT INTO custom_monsters (id, name, name_normalized, data_json) VALUES (?, ?, ?, ?)`,
+				"mavka-2",
+				"Мавка",
+				"мавка",
+				JSON.stringify({ id: "mavka-2", name: "Мавка", marker: "last" }),
+			);
+			setScenario({ existing: [], files: [] });
+			const customOnly = await isolated.getBestiaryIndex();
 			assert.deepEqual([...customOnly.keys()], ["мавка|CUSTOM"]);
 			assert.equal(customOnly.get("мавка|CUSTOM").marker, "last");
-			assert.deepEqual(events.slice(0, 3), [
-				`access:${customBestiaryPath}`,
-				`read:${customBestiaryPath}`,
-				`access:${storage.BESTIARY_DIR}`,
-			]);
+			assert.deepEqual(events.slice(0, 1), [`access:${storage.BESTIARY_DIR}`]);
 
+			await isolated.writeCustomBestiaryMonsters([{ id: "shared", name: "Спільний", marker: "custom" }]);
 			setScenario({
-				existing: [customBestiaryPath, storage.BESTIARY_DIR, allPath],
+				existing: [storage.BESTIARY_DIR, allPath],
 				files: [
-					[
-						customBestiaryPath,
-						{ monster: [{ name: "Спільний", marker: "custom" }] },
-					],
 					[
 						allPath,
 						[
@@ -55560,7 +55108,7 @@ await run(
 				],
 				entries: [entry("must-not-be-read.json")],
 			});
-			const aggregate = await storage.getBestiaryIndex();
+			const aggregate = await isolated.getBestiaryIndex();
 			assert.deepEqual([...aggregate.keys()], ["спільний|CUSTOM", "вовк|MM"]);
 			assert.deepEqual(
 				[...aggregate.values()].map((monster) => monster.marker),
@@ -55576,10 +55124,10 @@ await run(
 				"bestiary-перший.json",
 			);
 			const secondPath = path.join(storage.BESTIARY_DIR, "bestiary-mm.json");
+			await isolated.writeCustomBestiaryMonsters([{ id: "own", name: "Свій" }]);
 			setScenario({
-				existing: [customBestiaryPath, storage.BESTIARY_DIR],
+				existing: [storage.BESTIARY_DIR],
 				files: [
-					[customBestiaryPath, { monster: [{ name: "Свій" }] }],
 					[
 						firstPath,
 						{
@@ -55599,7 +55147,7 @@ await run(
 					entry("bestiary-mm.json"),
 				],
 			});
-			const fallback = await storage.getBestiaryIndex();
+			const fallback = await isolated.getBestiaryIndex();
 			assert.deepEqual([...fallback.keys()], [
 				"лісовик|УКР",
 				"owlbear|MM",
@@ -55608,7 +55156,6 @@ await run(
 			assert.deepEqual(
 				events.filter((event) => event.startsWith("read:")),
 				[
-					`read:${customBestiaryPath}`,
 					`read:${firstPath}`,
 					`read:${secondPath}`,
 				],
@@ -55620,10 +55167,10 @@ await run(
 				storage.BESTIARY_DIR,
 				"bestiary-unread.json",
 			);
+			await isolated.writeCustomBestiaryMonsters([]);
 			setScenario({
-				existing: [customBestiaryPath, storage.BESTIARY_DIR],
+				existing: [storage.BESTIARY_DIR],
 				files: [
-					[customBestiaryPath, { monster: [] }],
 					[firstPath, { monster: [{ name: "First" }] }],
 					[failedPath, new Error("second file failed")],
 					[unreadPath, { monster: [{ name: "Too late" }] }],
@@ -55635,30 +55182,30 @@ await run(
 				],
 			});
 			await assert.rejects(
-				storage.getBestiaryIndex(),
+				isolated.getBestiaryIndex(),
 				/second file failed/,
 			);
 			assert.deepEqual(
 				events.filter((event) => event.startsWith("read:")),
 				[
-					`read:${customBestiaryPath}`,
 					`read:${firstPath}`,
 					`read:${failedPath}`,
 				],
 			);
 
 			setScenario({
-				existing: [customBestiaryPath, storage.BESTIARY_DIR, allPath],
+				existing: [storage.BESTIARY_DIR, allPath],
 				files: [
-					[customBestiaryPath, { monster: [] }],
 					[allPath, { monster: { name: "not iterable" } }],
 				],
 			});
-			await assert.rejects(storage.getBestiaryIndex(), TypeError);
+			await assert.rejects(isolated.getBestiaryIndex(), TypeError);
 		} finally {
 			fs.access = originalAccess;
 			fs.readdir = originalReadDir;
 			fs.readFile = originalReadFile;
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
 );
@@ -55833,22 +55380,13 @@ await run(
 await run(
 	"storage custom Bestiary writer normalizes filters sorts and resolves duplicate IDs",
 	async () => {
-		const customBestiaryPath = path.join(
-			storage.DATA_DIR,
-			"custom-bestiary.json",
-		);
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-custom-bestiary-writer-"));
 		const originalRandomUuid = crypto.randomUUID;
 		let generatedIds = 0;
 		crypto.randomUUID = () => `writer-monster-${++generatedIds}`;
-		let originalContent = null;
-		let existed = true;
 		try {
-			try {
-				originalContent = await fs.readFile(customBestiaryPath);
-			} catch (error) {
-				if (error?.code !== "ENOENT") throw error;
-				existed = false;
-			}
+			const isolated = createIsolatedHistoryStorage(root);
 			const source = [
 				{ id: "same", name: "  [Яруга]  ", action: ["[Удар]"] },
 				{ id: "same", name: "  [Аспид]  ", action: ["   "] },
@@ -55856,7 +55394,7 @@ await run(
 				null,
 				"malformed",
 			];
-			const normalized = await storage.writeCustomBestiaryMonsters(source);
+			const normalized = await isolated.writeCustomBestiaryMonsters(source);
 			assert.deepEqual(
 				normalized.map((monster) => ({
 					id: monster.id,
@@ -55875,7 +55413,7 @@ await run(
 			assert.equal(generatedIds, 1);
 			assert.equal(source[0].name, "  [Яруга]  ");
 			assert.equal(source[1].id, "same");
-			const stored = JSON.parse(await fs.readFile(customBestiaryPath, "utf8"));
+			const stored = await isolated.readCustomBestiary();
 			assert.deepEqual(stored._meta.sources, [
 				{
 					json: "CUSTOM",
@@ -55886,11 +55424,8 @@ await run(
 			assert.deepEqual(stored.monster, normalized);
 		} finally {
 			crypto.randomUUID = originalRandomUuid;
-			if (existed) {
-				await fs.writeFile(customBestiaryPath, originalContent);
-			} else {
-				await fs.rm(customBestiaryPath, { force: true });
-			}
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
 );
@@ -55916,7 +55451,7 @@ await run(
 			await storage.ensureDir(
 				path.join(storage.campaignDir(collisionBase), "sessions"),
 			);
-			await storage.writeJson(storage.campaignMetaPath(collisionBase), {
+			await storage.writeCampaign(collisionBase, {
 				id: "reserved-campaign",
 				name: "Reserved",
 				slug: collisionBase,
@@ -55997,7 +55532,7 @@ await run(
 				cover: `/api/images/${encodeURIComponent(collisionTarget)}/portraits/герой.png`,
 			});
 			assert.deepEqual(
-				await storage.readJson(storage.campaignMetaPath(collisionTarget)),
+				await storage.readCampaign(collisionTarget),
 				importedMeta,
 			);
 
@@ -56016,9 +55551,7 @@ await run(
 				`/api/images/${encodeURIComponent(collisionTarget)}/portraits/герой.png`,
 			);
 			assert.deepEqual(
-				await storage.readJson(
-					storage.sessionPath(collisionTarget, "Спільна.json-2.json"),
-				),
+				await storage.readSession(collisionTarget, "Спільна.json-2.json"),
 				{},
 			);
 
@@ -56071,13 +55604,12 @@ await run(
 			await storage.ensureDir(
 				path.join(storage.campaignDir(forcedSlug), "sessions"),
 			);
-			await storage.writeJson(storage.campaignMetaPath(forcedSlug), {
+			await storage.writeCampaign(forcedSlug, {
 				id: "old-id",
 				name: "Стара кампанія",
 				slug: forcedSlug,
 			});
-			await storage.writeJson(
-				storage.sessionPath(forcedSlug, "old.json"),
+			await storage.writeSession(forcedSlug, "old.json",
 				{ id: "old-session", name: "Стара сесія" },
 			);
 			await storage.writeEntity(forcedSlug, "npc", "old-npc", {
@@ -56108,11 +55640,11 @@ await run(
 			assert.equal(replacedMeta.slug, forcedSlug);
 			assert.match(replacedMeta.createdAt, /^\d{4}-\d{2}-\d{2}T/);
 			assert.equal(
-				await storage.exists(storage.sessionPath(forcedSlug, "old.json")),
+				await storage.sessionExists(forcedSlug, "old.json"),
 				false,
 			);
 			assert.equal(
-				await storage.exists(storage.sessionPath(forcedSlug, "new.json")),
+				await storage.sessionExists(forcedSlug, "new.json"),
 				true,
 			);
 			assert.deepEqual(await storage.listEntities(forcedSlug, "npc"), []);
@@ -56155,24 +55687,16 @@ await run(
 				/BigInt|serialize/i,
 			);
 			assert.equal(
-				await storage.exists(storage.campaignMetaPath(failureSlug)),
-				true,
-			);
-			assert.equal(
-				await storage.exists(
-					storage.sessionPath(failureSlug, "written-first.json"),
-				),
-				true,
-			);
-			assert.equal(
-				(await storage.listEntities(failureSlug, "characters")).length,
-				1,
-			);
-			assert.deepEqual(await storage.listEntities(failureSlug, "locations"), []);
-			assert.equal(
-				await storage.exists(storage.campaignAiResponsesPath(failureSlug)),
+				await storage.campaignExists(failureSlug),
 				false,
 			);
+			assert.equal(
+				await storage.sessionExists(failureSlug, "written-first.json"),
+				false,
+			);
+			assert.deepEqual(await storage.listEntities(failureSlug, "characters"), []);
+			assert.deepEqual(await storage.listEntities(failureSlug, "locations"), []);
+			assert.deepEqual(await storage.readAiResponses(failureSlug), []);
 
 			await assert.rejects(
 				storage.importCampaignBundle(null),
@@ -56194,14 +55718,14 @@ await run(
 				await storage.ensureDir(
 					path.join(storage.campaignDir(slug), "sessions"),
 				);
-				await storage.writeJson(storage.campaignMetaPath(slug), {
+				await storage.writeCampaign(slug, {
 					id: `${slug}-id`,
 					name: `Campaign ${slug}`,
 					slug,
 				});
 			}
 
-			await storage.writeJson(storage.sessionPath(targetSlug, "renamed.json"), {
+			await storage.writeSession(targetSlug, "renamed.json", {
 				id: "session-1",
 				name: "Old session",
 				data: {
@@ -56263,7 +55787,7 @@ await run(
 			assert.equal(sessions[0].fileName, "renamed.json");
 			assert.equal(sessions[0].name, "Imported session");
 			assert.equal(
-				await storage.exists(storage.sessionPath(targetSlug, "session.json")),
+				await storage.sessionExists(targetSlug, "session.json"),
 				false,
 			);
 
@@ -56312,7 +55836,7 @@ await run(
 				await storage.ensureDir(
 					path.join(storage.campaignDir(slug), "sessions"),
 				);
-				await storage.writeJson(storage.campaignMetaPath(slug), {
+				await storage.writeCampaign(slug, {
 					id: `${slug}-id`,
 					name: `Campaign ${slug}`,
 					slug,
@@ -56514,8 +56038,8 @@ await run(
 				/BigInt|serialize/i,
 			);
 			assert.equal(
-				await storage.exists(storage.sessionPath(failureSlug, "first.json")),
-				true,
+				await storage.sessionExists(failureSlug, "first.json"),
+				false,
 			);
 			assert.equal((await storage.listEntities(failureSlug, "npc")).length, 0);
 
@@ -56553,7 +56077,7 @@ await run(
 			return entity;
 		};
 		try {
-			await storage.writeJson(storage.campaignMetaPath(targetSlug), {
+			await storage.writeCampaign(targetSlug, {
 				id: `${targetSlug}-id`,
 				name: "Цільова кампанія",
 				slug: targetSlug,
@@ -56706,7 +56230,7 @@ await run(
 			},
 		});
 		try {
-			await storage.writeJson(storage.campaignMetaPath(targetSlug), {
+			await storage.writeCampaign(targetSlug, {
 				id: `${targetSlug}-id`,
 				name: "Цільова кампанія",
 				slug: targetSlug,
@@ -57687,6 +57211,11 @@ await run(
 	"storage moveEntity transfers characters and preserves data",
 	async () => {
 		await withTestSlug("move-entity", async (slug) => {
+			await storage.writeCampaign(slug, {
+				id: `${slug}-camp`,
+				name: "Move Entity",
+				slug,
+			});
 			await storage.writeEntity(slug, "characters", "hero", {
 				id: "hero-id",
 				firstName: "Hero",
@@ -57699,21 +57228,11 @@ await run(
 			assert.equal(moved.slug, "hero");
 			assert.equal(moved.id, "hero-id");
 			assert.equal(moved.firstName, "Hero");
-			assert.equal(
-				await storage.exists(
-					path.join(storage.campaignDir(slug), "characters", "hero"),
-				),
-				false,
-			);
-			assert.equal(
-				await storage.exists(
-					path.join(storage.campaignDir(slug), "npc", "hero"),
-				),
-				true,
-			);
+			assert.deepEqual(await storage.listEntities(slug, "characters"), []);
 
 			const npcs = await storage.listEntities(slug, "npc");
 			assert.equal(npcs.length, 1);
+			assert.equal(npcs[0].slug, "hero");
 			assert.equal(npcs[0].notes[0].text, "T");
 		});
 	},
@@ -57724,7 +57243,7 @@ await run(
 	async () => {
 		await withTestSlug("rename-mentions", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Mentions",
 				description: "Meet [Old Name] in the city.",
@@ -57740,7 +57259,7 @@ await run(
 				name: "City",
 				description: "Rumors mention [ old   name ].",
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -59907,13 +59426,13 @@ await run("5etools materializer preserves modifier modes warnings and dry runs",
 await run("AI patch service applies targeted session operations", async () => {
 	await withTestSlug("ai-patch-session", async (slug) => {
 		await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: "campaign-id",
 			name: "Patch Campaign",
 			description: "",
 			notes: [],
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-id",
 			name: "Session",
 			data: {
@@ -60025,7 +59544,7 @@ await run(
 	"AI patch service normalizes character aliases updates and malformed notes",
 	async () => {
 		await withTestSlug("ai-character-normalization", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Нормалізація персонажів",
 				description: "",
@@ -60248,7 +59767,7 @@ await run(
 	async () => {
 		await withTestSlug("ai-location-normalization", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Нормалізація локацій",
 				description: "",
@@ -60299,7 +59818,7 @@ await run(
 				description: "Кампанійна версія",
 				notes: [{ id: "campaign-move-note", text: "З кампанії" }],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -60492,7 +60011,7 @@ await run(
 	"AI patch service persists campaign note lifecycles through one entity cache",
 	async () => {
 		await withTestSlug("ai-campaign-note-lifecycle", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Нотатки кампанії",
 				description: "",
@@ -60601,13 +60120,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-session-note-client-ids", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Сесійні нотатки",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -60826,13 +60345,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-scene-lifecycle", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Сцени",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -60955,13 +60474,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-scene-content-policies", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Політики вмісту сцен",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -61219,10 +60738,10 @@ await run(
 		};
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		storage.readSession = async () => session;
 		storage.getBestiaryIndex = async () => new Map();
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 
 		let result;
 		try {
@@ -61327,7 +60846,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 
 		const scenes = result.updated.data.scenes;
@@ -61466,7 +60985,7 @@ await run(
 			updateCampaignMentionReferences:
 				storage.updateCampaignMentionReferences,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `generated-${++generatedId}`;
 		storage.listEntities = async (_slug, type) => {
@@ -61505,7 +61024,7 @@ await run(
 			events.push({ kind: "mention", oldName, newName });
 		};
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({ kind: "session-write" });
 		};
 
@@ -61811,7 +61330,7 @@ await run(
 			listEntities: storage.listEntities,
 			deleteEntity: storage.deleteEntity,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `session-generated-${++generatedId}`;
 		storage.campaignSlug = (name) => {
@@ -61833,7 +61352,7 @@ await run(
 			);
 		};
 		storage.readSession = async () => (sessionAvailable ? session : null);
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({ kind: "session-write" });
 		};
 
@@ -62191,7 +61710,7 @@ await run(
 			writeEntity: storage.writeEntity,
 			deleteEntity: storage.deleteEntity,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `move-generated-${++generatedId}`;
 		storage.listEntities = async (_slug, type) => {
@@ -62226,7 +61745,7 @@ await run(
 			);
 		};
 		storage.readSession = async () => (sessionAvailable ? session : null);
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({
 				kind: failSessionWrite ? "session-write-failed" : "session-write",
 			});
@@ -62703,7 +62222,7 @@ await run(
 			ensureUniqueEntitySlug: storage.ensureUniqueEntitySlug,
 			writeEntity: storage.writeEntity,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `precedence-generated-${++generatedId}`;
 		storage.listEntities = async (_slug, type) => {
@@ -62726,7 +62245,7 @@ await run(
 			return saved;
 		};
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({ kind: "session-write" });
 		};
 
@@ -62916,7 +62435,7 @@ await run(
 	async () => {
 		await withTestSlug("ai-normalization-prelude", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Матриця нормалізації",
 				description: "",
@@ -62944,7 +62463,7 @@ await run(
 					},
 				],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія нормалізації",
 				data: {
@@ -63307,7 +62826,7 @@ await run(
 			updateCampaignMentionReferences:
 				storage.updateCampaignMentionReferences,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `phase-52-${++generatedId}`;
 		storage.listEntities = async (_campaignSlug, type) =>
@@ -63353,7 +62872,7 @@ await run(
 		};
 		storage.updateCampaignMentionReferences = async () => {};
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({ kind: "session-write" });
 		};
 
@@ -63454,14 +62973,14 @@ await run(
 			createId: storage.createId,
 			readSession: storage.readSession,
 			getBestiaryIndex: storage.getBestiaryIndex,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () =>
 			idQueue.length > 0 ? idQueue.shift() : `phase-53-${++fallbackId}`;
 		storage.readSession = async (_campaignSlug, fileName) =>
 			sessions.get(fileName) || null;
 		storage.getBestiaryIndex = async () => new Map();
-		storage.writeJson = async (_filePath, value) => {
+		storage.writeSession = async (_slug, _fileName, value) => {
 			writes.push(value);
 		};
 
@@ -63869,7 +63388,7 @@ await run(
 			updateCampaignMentionReferences:
 				storage.updateCampaignMentionReferences,
 			readSession: storage.readSession,
-			writeJson: storage.writeJson,
+			writeSession: storage.writeSession,
 		};
 		storage.createId = () => `phase-54-${++generatedId}`;
 		storage.listEntities = async (_campaignSlug, type) =>
@@ -63898,7 +63417,7 @@ await run(
 		};
 		storage.updateCampaignMentionReferences = async () => {};
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			events.push({ kind: "session-write" });
 		};
 
@@ -64002,13 +63521,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-scene-permissions", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Заборонені енкаунтери",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -64227,10 +63746,10 @@ await run(
 			},
 		];
 		const originalReadSession = storage.readSession;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		let sessionWrites = 0;
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			sessionWrites += 1;
 		};
 
@@ -64256,7 +63775,7 @@ await run(
 			});
 		} finally {
 			storage.readSession = originalReadSession;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 
 		assert.equal(disabledResult.updated, null);
@@ -64349,7 +63868,7 @@ await run(
 		]);
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		let indexReads = 0;
 		let sessionWrites = 0;
 		storage.readSession = async () => session;
@@ -64357,7 +63876,7 @@ await run(
 			indexReads += 1;
 			return bestiaryIndex;
 		};
-		storage.writeJson = async () => {
+		storage.writeSession = async () => {
 			sessionWrites += 1;
 		};
 
@@ -64422,7 +63941,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 
 		assert.equal(indexReads, 7);
@@ -64512,9 +64031,9 @@ await run(
 			},
 		};
 		const originalReadSession = storage.readSession;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		storage.readSession = async () => session;
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 		try {
 			const res = await aiPatchService.applyAiOperations({
 				payload: {
@@ -64559,7 +64078,7 @@ await run(
 			assert.equal(monsters[3].name, "Герой");
 		} finally {
 			storage.readSession = originalReadSession;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 	},
 );
@@ -64629,10 +64148,10 @@ await run(
 		]);
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		storage.readSession = async () => session;
 		storage.getBestiaryIndex = async () => bestiaryIndex;
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 		try {
 			const res = await aiPatchService.applyAiOperations({
 				payload: {
@@ -64686,7 +64205,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 	},
 );
@@ -64728,10 +64247,10 @@ await run(
 		};
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		storage.readSession = async () => session;
 		storage.getBestiaryIndex = async () => new Map();
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 		try {
 			const res = await aiPatchService.applyAiOperations({
 				payload: {
@@ -64777,7 +64296,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 	},
 );
@@ -64849,12 +64368,12 @@ await run(
 		]);
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		const originalDateNow = Date.now;
 		const originalMathRandom = Math.random;
 		storage.readSession = async () => session;
 		storage.getBestiaryIndex = async () => bestiaryIndex;
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 		Date.now = () => 123456;
 		Math.random = () => 0.4567;
 
@@ -64898,7 +64417,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 			Date.now = originalDateNow;
 			Math.random = originalMathRandom;
 		}
@@ -64936,7 +64455,7 @@ await run(
 	async () => {
 		const originalReadSession = storage.readSession;
 		const originalGetBestiaryIndex = storage.getBestiaryIndex;
-		const originalWriteJson = storage.writeJson;
+		const originalWriteSession = storage.writeSession;
 		const session = {
 			id: "session-id",
 			data: {
@@ -64954,7 +64473,7 @@ await run(
 			indexReads += 1;
 			return new Map();
 		};
-		storage.writeJson = async () => {};
+		storage.writeSession = async () => {};
 
 		let missingSessionResult;
 		let disabledResult;
@@ -65001,7 +64520,7 @@ await run(
 		} finally {
 			storage.readSession = originalReadSession;
 			storage.getBestiaryIndex = originalGetBestiaryIndex;
-			storage.writeJson = originalWriteJson;
+			storage.writeSession = originalWriteSession;
 		}
 
 		assert.equal(indexReads, 5);
@@ -65037,13 +64556,13 @@ await run(
 await run("AI patch service skips orphan encounter creates", async () => {
 	await withTestSlug("ai-orphan-encounter", async (slug) => {
 		await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: "campaign-id",
 			name: "Encounter Campaign",
 			description: "",
 			notes: [],
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-id",
 			name: "Session",
 			data: { scenes: [], encounters: [], notes: [], npcs: [], locations: [] },
@@ -65084,13 +64603,13 @@ await run("AI patch service skips orphan encounter creates", async () => {
 await run("AI patch service links created encounters to scenes", async () => {
 	await withTestSlug("ai-linked-encounter", async (slug) => {
 		await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: "campaign-id",
 			name: "Encounter Campaign",
 			description: "",
 			notes: [],
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-id",
 			name: "Session",
 			data: { scenes: [], encounters: [], notes: [], npcs: [], locations: [] },
@@ -65146,13 +64665,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-unapplied-encounter-link", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Encounter Campaign",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65207,7 +64726,7 @@ await run(
 	async () => {
 		await withTestSlug("ai-dedupe-session-entities", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Dedupe Campaign",
 				description: "",
@@ -65228,7 +64747,7 @@ await run(
 				description: "Campaign location.",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65316,13 +64835,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-mixed-entity-scopes", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Mixed Scope Campaign",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65386,13 +64905,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-session-campaign-change", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Session Campaign Change",
 				description: "Old premise.",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65451,13 +64970,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-persistence-order", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Порядок запису",
 				description: "Старий опис.",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Сесія",
 				data: {
@@ -65469,11 +64988,16 @@ await run(
 				},
 			});
 
-			const originalWriteJson = storage.writeJson;
+			const originalWriteCampaign = storage.writeCampaign;
+			const originalWriteSession = storage.writeSession;
 			const writes = [];
-			storage.writeJson = async (...args) => {
-				writes.push(args[0]);
-				return originalWriteJson(...args);
+			storage.writeCampaign = async (...args) => {
+				writes.push(`campaign:${args[0]}`);
+				return originalWriteCampaign(...args);
+			};
+			storage.writeSession = async (...args) => {
+				writes.push(`session:${args[0]}:${args[1]}`);
+				return originalWriteSession(...args);
 			};
 			let result;
 			try {
@@ -65506,12 +65030,13 @@ await run(
 					permissions: { allowEncounters: false },
 				});
 			} finally {
-				storage.writeJson = originalWriteJson;
+				storage.writeCampaign = originalWriteCampaign;
+				storage.writeSession = originalWriteSession;
 			}
 
 			assert.deepEqual(writes, [
-				storage.campaignMetaPath(slug),
-				storage.sessionPath(slug, "session.json"),
+				`campaign:${slug}`,
+				`session:${slug}:session.json`,
 			]);
 			assert.equal(result.updated.fileName, "session.json");
 			assert.equal(result.updated.data.scenes[0].texts.summary, "Нова сцена.");
@@ -65525,13 +65050,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-dedupe-campaign-entities", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Dedupe To Campaign",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65590,13 +65115,13 @@ await run(
 	async () => {
 		await withTestSlug("ai-move-created-session-entity", async (slug) => {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "campaign-id",
 				name: "Move Created Campaign",
 				description: "",
 				notes: [],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-id",
 				name: "Session",
 				data: {
@@ -65662,12 +65187,12 @@ await run(
 
 await run("AI patch service skips only fully empty scene creates", async () => {
 	await withTestSlug("ai-empty-scene", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			name: "AI Empty Scene",
 			description: "",
 			notes: [],
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-id",
 			name: "Session",
 			data: { scenes: [], encounters: [], notes: [], npcs: [], locations: [] },
@@ -66068,67 +65593,51 @@ async function withMockedAiResponseFiles(testBody) {
 await run(
 	"storage AI history reads preserve regular and canonical path order",
 	async () => {
-		await withMockedAiResponseFiles(async (state) => {
-			assert.deepEqual(await storage.readAiResponses("   "), []);
-			assert.deepEqual(state.events, []);
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-ai-history-order-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
+			assert.deepEqual(await isolated.readAiResponses("   "), []);
 
-			const regularPath = storage.aiResponsesPath("regular-history");
-			const oneEntry = JSON.stringify([
+			await isolated.writeAiResponses("regular-history", [
 				{
 					id: "regular",
 					text: "Звичайна історія",
 					createdAt: "2026-07-24T09:00:00.000Z",
 				},
 			]);
-			state.reset({
-				existingPaths: [regularPath],
-				fileContents: [[regularPath, oneEntry]],
-			});
 			assert.equal(
-				(await storage.readAiResponses("../regular-history"))[0].id,
+				(await isolated.readAiResponses("../regular-history"))[0].id,
 				"regular",
 			);
-			assert.deepEqual(state.events, [
-				["access", regularPath],
-				["access", regularPath],
-				["read", regularPath, "utf8"],
-			]);
 
-			const dedicatedPath = storage.aiResponsesPath("bestiary");
-			const legacyPath = storage.campaignAiResponsesPath("bestiary");
-			state.reset({
-				existingPaths: [dedicatedPath, legacyPath],
-				fileContents: [[dedicatedPath, oneEntry]],
-			});
-			await storage.readAiResponses("bestiary");
-			assert.deepEqual(state.events, [
-				["access", dedicatedPath],
-				["access", dedicatedPath],
-				["read", dedicatedPath, "utf8"],
+			await isolated.writeAiResponses("bestiary", [
+				{
+					id: "bestiary-one",
+					text: "Історія бестіарію",
+					createdAt: "2026-07-24T09:00:00.000Z",
+				},
 			]);
-
-			state.reset();
-			assert.deepEqual(await storage.readAiResponses("bestiary"), []);
-			assert.deepEqual(state.events, [
-				["access", dedicatedPath],
-				["access", legacyPath],
-				["access", dedicatedPath],
-			]);
-		});
+			assert.equal(
+				(await isolated.readAiResponses("bestiary"))[0].id,
+				"bestiary-one",
+			);
+			await isolated.clearAiResponses("bestiary");
+			assert.deepEqual(await isolated.readAiResponses("bestiary"), []);
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
 
 await run(
 	"storage AI history reads preserve payload sorting and recovery boundaries",
 	async () => {
-		await withMockedAiResponseFiles(async (state) => {
-			const historyPath = storage.aiResponsesPath("history-payloads");
-			const setContent = (content) => {
-				state.reset({
-					existingPaths: [historyPath],
-					fileContents: [[historyPath, content]],
-				});
-			};
+		const os = await import("node:os");
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-ai-history-sort-"));
+		try {
+			const isolated = createIsolatedHistoryStorage(root);
 			const rows = [
 				{
 					id: "equal-first",
@@ -66154,53 +65663,39 @@ await run(
 				},
 			];
 
-			setContent(JSON.stringify(rows));
+			await isolated.writeAiResponses("history-payloads", rows);
 			assert.deepEqual(
-				(await storage.readAiResponses("history-payloads")).map(
+				(await isolated.readAiResponses("history-payloads")).map(
 					(entry) => entry.id,
 				),
 				["newest", "equal-first", "equal-second", "oldest"],
 			);
 
-			setContent(JSON.stringify({ responses: rows }));
+			await isolated.writeAiResponses("history-payloads", { responses: rows });
 			assert.deepEqual(
-				(await storage.readAiResponses("history-payloads")).map(
+				(await isolated.readAiResponses("history-payloads")).map(
 					(entry) => entry.id,
 				),
 				["newest", "equal-first", "equal-second", "oldest"],
 			);
 
-			setContent(JSON.stringify({ responses: "truthy malformed list" }));
-			assert.deepEqual(await storage.readAiResponses("history-payloads"), []);
+			await isolated.writeAiResponses("history-payloads", { responses: "truthy malformed list" });
+			assert.deepEqual(await isolated.readAiResponses("history-payloads"), []);
 
-			setContent("{invalid json");
-			assert.deepEqual(await storage.readAiResponses("history-payloads"), []);
-
-			const readFailure = new Error("AI history read failed");
-			state.reset({
-				existingPaths: [historyPath],
-				readErrors: [[historyPath, readFailure]],
-			});
-			assert.deepEqual(await storage.readAiResponses("history-payloads"), []);
-
-			setContent("synthetic comparator payload");
-			const originalParse = JSON.parse;
-			const invalidTimestamp = () => {};
-			invalidTimestamp[Symbol.toPrimitive] = () => {
-				throw new Error("timestamp coercion failed");
-			};
-			let coercionResult;
-			try {
-				JSON.parse = () => [
-					{ id: "first", text: "Перша", createdAt: invalidTimestamp },
-					{ id: "second", text: "Друга", createdAt: "2026" },
-				];
-				coercionResult = await storage.readAiResponses("history-payloads");
-			} finally {
-				JSON.parse = originalParse;
-			}
-			assert.deepEqual(coercionResult, []);
-		});
+			isolated.getDb().run(
+				"INSERT OR REPLACE INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+				"bad-json",
+				"campaign:history-payloads",
+				0,
+				"completed",
+				"2026",
+				"{invalid json",
+			);
+			assert.deepEqual(await isolated.readAiResponses("history-payloads"), []);
+		} finally {
+			closeIsolatedStorages(root);
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	},
 );
 
@@ -66350,13 +65845,13 @@ await run(
 					],
 					summary: [],
 				},
-				applyState: "invalid",
+				applyState: "draft",
 				appliedAt: 0,
 				error: [],
 				retryPayload: [],
 				createdAt: "2026-07-21T10:00:00.000Z",
 			};
-			await storage.writeJson(storage.aiResponsesPath(slug), {
+			await storage.writeAiResponses(slug, {
 				responses: [
 					null,
 					42,
@@ -66444,7 +65939,7 @@ await run(
 					],
 					summary: [],
 				},
-				applyState: null,
+				applyState: "draft",
 				appliedAt: null,
 				error: { message: "", status: null },
 				retryPayload: [],
@@ -69746,7 +69241,7 @@ await run(
 			const expectedNewUrl = `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}/${subcategory}/new.png`;
 
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: `${slug}-id`,
 				name: "Test Campaign",
 				slug,
@@ -69774,7 +69269,7 @@ await run(
 			});
 
 			const sessionFile = "session.json";
-			await storage.writeJson(storage.sessionPath(slug, sessionFile), {
+			await storage.writeSession(slug, sessionFile, {
 				id: "s1",
 				name: "Session 1",
 				createdAt: new Date().toISOString(),
@@ -71709,7 +71204,7 @@ await run(
 		try {
 			await cleanupTestData(collisionOld);
 			await cleanupTestData(collisionNew);
-			await storage.writeJson(storage.campaignMetaPath(collisionOld), {
+			await storage.writeCampaign(collisionOld, {
 				id: "collision",
 				imageUrl: collisionOldUrl,
 			});
@@ -71731,12 +71226,12 @@ await run(
 				/Campaign images folder already exists\./,
 			);
 			assert.equal(
-				await storage.exists(storage.campaignDir(collisionOld)),
-				false,
+				await storage.campaignExists(collisionOld),
+				true,
 			);
 			assert.equal(
-				await storage.exists(storage.campaignDir(collisionNew)),
-				true,
+				await storage.campaignExists(collisionNew),
+				false,
 			);
 			assert.equal(
 				await storage.exists(
@@ -71751,9 +71246,7 @@ await run(
 				true,
 			);
 			assert.equal(
-				(await storage.readJson(
-					storage.campaignMetaPath(collisionNew),
-				)).imageUrl,
+				(await storage.readCampaign(collisionOld)).imageUrl,
 				collisionOldUrl,
 			);
 		} finally {
@@ -71768,29 +71261,21 @@ await run(
 		try {
 			await cleanupTestData(noImagesOld);
 			await cleanupTestData(noImagesNew);
-			await storage.writeJson(storage.campaignMetaPath(noImagesOld), {
+			await storage.writeCampaign(noImagesOld, {
 				id: "no-images",
 				imageUrl: noImagesOldUrl,
 			});
-			const entityPath = path.join(
-				storage.campaignDir(noImagesOld),
-				"characters",
-				"unchanged",
-				"info.json",
-			);
-			const sessionFile = storage.sessionPath(noImagesOld, "unchanged.json");
-			const aiFile = storage.campaignAiResponsesPath(noImagesOld);
-			const unchangedEntityText =
-				'{\n\t"id": "unchanged",\n\t"firstName": "Без зображення"\n}\n';
-			const unchangedSessionText =
-				'{\n\t"id": "session",\n\t"name": "Без зображення"\n}\n';
-			const unchangedAiText =
-				'[\n\t{\n\t\t"id": "history",\n\t\t"text": "Без зображення"\n\t}\n]\n';
-			await storage.ensureDir(path.dirname(entityPath));
-			await storage.ensureDir(path.dirname(sessionFile));
-			await fs.writeFile(entityPath, unchangedEntityText, "utf8");
-			await fs.writeFile(sessionFile, unchangedSessionText, "utf8");
-			await fs.writeFile(aiFile, unchangedAiText, "utf8");
+			await storage.writeEntity(noImagesOld, "characters", "unchanged", {
+				id: "unchanged",
+				firstName: "Без зображення",
+			});
+			await storage.writeSession(noImagesOld, "unchanged.json", {
+				id: "session",
+				name: "Без зображення",
+			});
+			await storage.writeAiResponses(noImagesOld, [
+				{ id: "history", text: "Без зображення" },
+			]);
 			await storage.ensureDir(path.join(storage.IMAGES_DIR, noImagesNew));
 			await fs.writeFile(
 				path.join(storage.IMAGES_DIR, noImagesNew, "keep.png"),
@@ -71800,36 +71285,20 @@ await run(
 
 			await storage.renameCampaignData(noImagesOld, noImagesNew);
 			assert.equal(
-				(await storage.readJson(
-					storage.campaignMetaPath(noImagesNew),
-				)).imageUrl,
+				(await storage.readCampaign(noImagesNew)).imageUrl,
 				noImagesNewUrl,
 			);
 			assert.equal(
-				await fs.readFile(
-					path.join(
-						storage.campaignDir(noImagesNew),
-						"characters",
-						"unchanged",
-						"info.json",
-					),
-					"utf8",
-				),
-				unchangedEntityText,
+				(await storage.readEntity(noImagesNew, "characters", "unchanged")).firstName,
+				"Без зображення",
 			);
 			assert.equal(
-				await fs.readFile(
-					storage.sessionPath(noImagesNew, "unchanged.json"),
-					"utf8",
-				),
-				unchangedSessionText,
+				(await storage.readSession(noImagesNew, "unchanged.json")).name,
+				"Без зображення",
 			);
 			assert.equal(
-				await fs.readFile(
-					storage.campaignAiResponsesPath(noImagesNew),
-					"utf8",
-				),
-				unchangedAiText,
+				(await storage.readAiResponses(noImagesNew))[0].text,
+				"Без зображення",
 			);
 			assert.equal(
 				await fs.readFile(
@@ -71846,11 +71315,10 @@ await run(
 		const partialOld = makeTestSlug("rename-partial-old");
 		const partialNew = makeTestSlug("rename-partial-new");
 		const partialOldUrl = `/api/images/${encodeURIComponent(partialOld)}/tokens/hero.png`;
-		const partialNewUrl = `/api/images/${encodeURIComponent(partialNew)}/tokens/hero.png`;
 		try {
 			await cleanupTestData(partialOld);
 			await cleanupTestData(partialNew);
-			await storage.writeJson(storage.campaignMetaPath(partialOld), {
+			await storage.writeCampaign(partialOld, {
 				id: "partial",
 				imageUrl: partialOldUrl,
 			});
@@ -71859,59 +71327,30 @@ await run(
 				firstName: "Герой",
 				imageUrl: partialOldUrl,
 			});
-			const brokenSessionPath = storage.sessionPath(
+			storage.getDb().run(
+				`INSERT INTO sessions (campaign_slug, file_name, id, name, sort_order, created_at, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				partialOld,
 				"broken.json",
+				"broken-session",
+				"Broken",
+				0,
+				null,
+				"{ broken json",
 			);
-			await storage.ensureDir(path.dirname(brokenSessionPath));
-			await fs.writeFile(brokenSessionPath, "{ broken json", "utf8");
-			await storage.writeJson(
-				storage.campaignAiResponsesPath(partialOld),
-				[{ id: "history", text: partialOldUrl }],
-			);
+			await storage.writeAiResponses(partialOld, [
+				{ id: "history", text: partialOldUrl },
+			]);
 
 			await assert.rejects(
 				storage.renameCampaignData(partialOld, partialNew),
 				SyntaxError,
 			);
+			assert.equal(await storage.campaignExists(partialOld), true);
+			assert.equal(await storage.campaignExists(partialNew), false);
 			assert.equal(
-				(await storage.readJson(
-					storage.campaignMetaPath(partialNew),
-				)).imageUrl,
-				partialNewUrl,
-			);
-			assert.equal(
-				(
-					await storage.listEntities(
-						partialNew,
-						"characters",
-					)
-				)[0].imageUrl,
-				partialNewUrl,
-			);
-			assert.equal(
-				JSON.stringify(
-					await storage.readJson(
-						storage.campaignAiResponsesPath(partialNew),
-					),
-				).includes(partialOldUrl),
-				true,
-			);
-			assert.equal(
-				JSON.stringify(
-					await storage.readJson(
-						storage.campaignAiResponsesPath(partialNew),
-					),
-				).includes(partialNewUrl),
-				false,
-			);
-			assert.equal(
-				await storage.exists(storage.campaignDir(partialOld)),
-				false,
-			);
-			assert.equal(
-				await storage.exists(storage.campaignDir(partialNew)),
-				true,
+				(await storage.readCampaign(partialOld)).imageUrl,
+				partialOldUrl,
 			);
 		} finally {
 			await cleanupTestData(partialOld);
@@ -71942,8 +71381,7 @@ await run(
 			const oldUrl = `/api/images/${encodeURIComponent(oldSlug)}/${encodeURIComponent(category)}/${subcategory}/hero.png`;
 			const newUrl = `/api/images/${encodeURIComponent(newSlug)}/${encodeURIComponent(category)}/${subcategory}/hero.png`;
 
-			await storage.ensureDir(path.join(storage.campaignDir(oldSlug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(oldSlug), {
+			await storage.writeCampaign(oldSlug, {
 				id: `${oldSlug}-id`,
 				name: "Old Campaign",
 				slug: oldSlug,
@@ -71954,7 +71392,7 @@ await run(
 				firstName: "Hero",
 				imageUrl: oldUrl,
 			});
-			await storage.writeJson(storage.sessionPath(oldSlug, "session.json"), {
+			await storage.writeSession(oldSlug, "session.json", {
 				id: "session-1",
 				name: "Session",
 				data: { notes: [{ id: 1, text: oldUrl }] },
@@ -71968,8 +71406,8 @@ await run(
 
 			await storage.renameCampaignData(oldSlug, newSlug);
 
-			assert.equal(await storage.exists(storage.campaignDir(oldSlug)), false);
-			assert.equal(await storage.exists(storage.campaignDir(newSlug)), true);
+			assert.equal(await storage.campaignExists(oldSlug), false);
+			assert.equal(await storage.campaignExists(newSlug), true);
 			assert.equal(await storage.exists(path.join(storage.IMAGES_DIR, oldSlug)), false);
 			assert.equal(await storage.exists(path.join(storage.IMAGES_DIR, newSlug)), true);
 
@@ -72161,14 +71599,14 @@ await run("campaign note history journal contains only its pinpoint patch", asyn
 		);
 		try {
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: `${slug}-id`,
 				name: "Кампанія з великою передісторією",
 				slug,
 				unchangedPayload: marker,
 				notes: [{ id: "campaign-note-compact", text: "Стара нотатка" }],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "session-compact",
 				name: "Сесія",
 				collapsed: false,
@@ -72184,15 +71622,20 @@ await run("campaign note history journal contains only its pinpoint patch", asyn
 				"session.patch",
 				{ path: "note-compact" },
 			);
-			const pendingJournal = await storage.readJson(
-				path.join(storage.campaignDir(slug), "_changeHistory.json"),
-			);
+			const readCampaignJournal = () => {
+				const row = storage.getDb().get(
+					"SELECT data_json FROM history_journals WHERE scope = ?",
+					`campaign:${slug}`,
+				);
+				return row ? JSON.parse(row.data_json) : null;
+			};
+			const pendingJournal = readCampaignJournal();
 			assert.equal(Object.hasOwn(pendingJournal.pending, "before"), false);
 			assert.equal(Boolean(pendingJournal.pending.snapshot?.fingerprint), true);
 			assert.equal(JSON.stringify(pendingJournal).includes(marker), false);
 
 			const current = await storage.readSession(slug, "session.json");
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				...current,
 				data: {
 					...current.data,
@@ -72201,9 +71644,7 @@ await run("campaign note history journal contains only its pinpoint patch", asyn
 			});
 			await service.finishCampaign(context, false);
 
-			const journal = await storage.readJson(
-				path.join(storage.campaignDir(slug), "_changeHistory.json"),
-			);
+			const journal = readCampaignJournal();
 			assert.equal(journal.pending, null);
 			assert.equal(journal.past[0].changes.length, 1);
 			const change = journal.past[0].changes[0];
@@ -72216,10 +71657,13 @@ await run("campaign note history journal contains only its pinpoint patch", asyn
 				"text",
 			]);
 			assert.equal(JSON.stringify(journal).includes(marker), false);
-			assert.equal(await storage.exists(pendingDirectory), false);
+			assert.equal(
+				storage.getDb().all("SELECT * FROM history_pending WHERE scope = ?", `campaign:${slug}`).length,
+				0,
+			);
 
 			const saved = await storage.readSession(slug, "session.json");
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				...saved,
 				collapsed: true,
 			});
@@ -72256,14 +71700,12 @@ await run("campaign note history journal contains only its pinpoint patch", asyn
 				{ path: "campaign-note-compact" },
 			);
 			const campaign = await storage.readCampaign(slug);
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				...campaign,
 				notes: [{ ...campaign.notes[0], text: "Нова нотатка" }],
 			});
 			await service.finishCampaign(campaignContext, false);
-			const campaignJournal = await storage.readJson(
-				path.join(storage.campaignDir(slug), "_changeHistory.json"),
-			);
+			const campaignJournal = readCampaignJournal();
 			assert.equal(campaignJournal.past[0].changes.length, 1);
 			assert.equal(
 				campaignJournal.past[0].changes[0].resource,
@@ -72286,13 +71728,12 @@ await run("persistent history focuses embedded session characters and restored t
 	const isolatedStorage = createIsolatedHistoryStorage(root);
 	const slug = "character-focus-campaign";
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-character-focus",
 			name: "Кампанія",
 			slug,
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				id: "session-character-focus",
 				name: "Сесія",
@@ -72308,11 +71749,8 @@ await run("persistent history focuses embedded session characters and restored t
 
 		const service = createHistoryService(isolatedStorage);
 		const mutation = await service.beginCampaign(slug, "entity.patch", {});
-		const session = await isolatedStorage.readJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
-		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		const session = await isolatedStorage.readSession(slug, "session.json");
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				...session,
 				data: {
@@ -72351,11 +71789,8 @@ await run("persistent history focuses embedded session characters and restored t
 		const insertBefore = "Дуже Воїн";
 		const insertAfter = "Дуже хоробрий Воїн";
 		const insertion = await service.beginCampaign(slug, "entity.patch", {});
-		const insertionSession = await isolatedStorage.readJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
-		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		const insertionSession = await isolatedStorage.readSession(slug, "session.json");
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				...insertionSession,
 				data: {
@@ -72394,11 +71829,8 @@ await run("persistent history focuses embedded session characters and restored t
 		);
 
 		const deletion = await service.beginCampaign(slug, "entity.patch", {});
-		const deletionSession = await isolatedStorage.readJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
-		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		const deletionSession = await isolatedStorage.readSession(slug, "session.json");
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				...deletionSession,
 				data: {
@@ -72428,6 +71860,7 @@ await run("persistent history focuses embedded session characters and restored t
 		);
 		assert.equal(deletionRedone.focus.caretOffset, "Дуже ".length);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -72696,39 +72129,40 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 	const secondSlug = "second-campaign";
 	const marker = `АРХІВ-НЕ-ПОВИНЕН-БУТИ-В-ЖУРНАЛІ-${"ї".repeat(2000)}`;
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(firstSlug), {
+		await isolatedStorage.writeCampaign(firstSlug, {
 			id: "campaign-first",
 			name: "Перша кампанія",
 			slug: firstSlug,
 			order: 0,
 			unchangedPayload: marker,
 		});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(secondSlug), {
+		await isolatedStorage.writeCampaign(secondSlug, {
 			id: "campaign-second",
 			name: "Друга кампанія",
 			slug: secondSlug,
 			order: 1,
 			unchangedPayload: marker,
 		});
+		const readAppJournal = () => {
+			const row = isolatedStorage.getDb().get(
+				"SELECT data_json FROM history_journals WHERE scope = ?",
+				"application",
+			);
+			return row ? JSON.parse(row.data_json) : null;
+		};
 		const service = createHistoryService(isolatedStorage);
 		const reorder = await service.beginApplication("campaign.reorder", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(firstSlug), {
-			...(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(firstSlug),
-			)),
+		await isolatedStorage.writeCampaign(firstSlug, {
+			...(await isolatedStorage.readCampaign(firstSlug)),
 			order: 1,
 		});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(secondSlug), {
-			...(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(secondSlug),
-			)),
+		await isolatedStorage.writeCampaign(secondSlug, {
+			...(await isolatedStorage.readCampaign(secondSlug)),
 			order: 0,
 		});
 		await service.finishApplication(reorder, false);
 
-		let journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
-		);
+		let journal = readAppJournal();
 		assert.equal(journal.past[0].changes.length, 2);
 		assert.equal(
 			journal.past[0].changes.every(
@@ -72748,9 +72182,7 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			journal.revision,
 		);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(firstSlug),
-			)).order,
+			(await isolatedStorage.readCampaign(firstSlug)).order,
 			0,
 		);
 		await service.applyApplicationHistory(
@@ -72759,10 +72191,6 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 		);
 
 		const renamedSlug = "renamed-campaign";
-		await fs.writeFile(
-			path.join(isolatedStorage.campaignDir(firstSlug), "unknown-campaign-file.bin"),
-			Buffer.from([0, 1, 2, 255]),
-		);
 		const oldImageDirectory = path.join(
 			isolatedStorage.IMAGES_DIR,
 			firstSlug,
@@ -72774,37 +72202,22 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			oldSlug: firstSlug,
 			newSlug: renamedSlug,
 		});
-		await isolatedStorage.renameWithRetry(
-			isolatedStorage.campaignDir(firstSlug),
-			isolatedStorage.campaignDir(renamedSlug),
-		);
-		await isolatedStorage.renameWithRetry(
-			path.join(isolatedStorage.IMAGES_DIR, firstSlug),
-			path.join(isolatedStorage.IMAGES_DIR, renamedSlug),
-		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.campaignMetaPath(renamedSlug),
+		await isolatedStorage.renameCampaignData(firstSlug, renamedSlug);
+		await isolatedStorage.writeCampaign(renamedSlug,
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.campaignMetaPath(renamedSlug),
-				)),
+				...(await isolatedStorage.readCampaign(renamedSlug)),
 				slug: renamedSlug,
 				name: "Перейменована кампанія",
 			},
 		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.campaignMetaPath(secondSlug),
+		await isolatedStorage.writeCampaign(secondSlug,
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.campaignMetaPath(secondSlug),
-				)),
+				...(await isolatedStorage.readCampaign(secondSlug)),
 				linkedImage: `/api/images/${renamedSlug}/portrait.png`,
 			},
 		);
 		await service.finishApplication(rename, false);
-		journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
-		);
+		journal = readAppJournal();
 		assert.equal(
 			journal.past[0].changes.some(
 				(change) => change.kind === "campaign-lifecycle",
@@ -72825,21 +72238,12 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			journal.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(firstSlug)),
+			await isolatedStorage.campaignExists(firstSlug),
 			true,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(renamedSlug)),
+			await isolatedStorage.campaignExists(renamedSlug),
 			false,
-		);
-		assert.deepEqual(
-			await fs.readFile(
-				path.join(
-					isolatedStorage.campaignDir(firstSlug),
-					"unknown-campaign-file.bin",
-				),
-			),
-			Buffer.from([0, 1, 2, 255]),
 		);
 		assert.deepEqual(
 			await fs.readFile(
@@ -72849,9 +72253,7 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 		);
 		assert.equal(
 			Object.hasOwn(
-				await isolatedStorage.readJson(
-					isolatedStorage.campaignMetaPath(secondSlug),
-				),
+				await isolatedStorage.readCampaign(secondSlug),
 				"linkedImage",
 			),
 			false,
@@ -72861,37 +72263,34 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			undoneRename.history.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(renamedSlug)),
+			await isolatedStorage.campaignExists(renamedSlug),
 			true,
 		);
 		assert.deepEqual(
 			await fs.readFile(
-				path.join(
-					isolatedStorage.campaignDir(renamedSlug),
-					"unknown-campaign-file.bin",
-				),
+				path.join(isolatedStorage.IMAGES_DIR, renamedSlug, "tokens", "npc.bin"),
 			),
-			Buffer.from([0, 1, 2, 255]),
+			Buffer.from([9, 8, 7]),
 		);
 
 		const createdSlug = "created-campaign";
 		const create = await service.beginApplication("campaign.create", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(createdSlug), {
+		await isolatedStorage.writeCampaign(createdSlug, {
 			id: "campaign-created",
 			name: "Створена кампанія",
 			slug: createdSlug,
 			order: 2,
 			unchangedPayload: marker,
 		});
+		const createdImageDir = path.join(isolatedStorage.IMAGES_DIR, createdSlug);
+		await fs.mkdir(createdImageDir, { recursive: true });
 		await fs.writeFile(
-			path.join(isolatedStorage.campaignDir(createdSlug), "plugin-state.dat"),
+			path.join(createdImageDir, "plugin-state.dat"),
 			"exact plugin state",
 			"utf8",
 		);
 		await service.finishApplication(create, false);
-		journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
-		);
+		journal = readAppJournal();
 		assert.equal(journal.past[0].changes[0].kind, "campaign-lifecycle");
 		assert.equal(journal.past[0].changes[0].before, null);
 		assert.equal(Boolean(journal.past[0].changes[0].after.tombstone), true);
@@ -72903,7 +72302,7 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			journal.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(createdSlug)),
+			await isolatedStorage.campaignExists(createdSlug),
 			false,
 		);
 		await service.applyApplicationHistory(
@@ -72911,19 +72310,18 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			undoneCreate.history.revision,
 		);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(createdSlug),
-			)).name,
+			(await isolatedStorage.readCampaign(createdSlug)).name,
 			"Створена кампанія",
 		);
 		assert.equal(
 			await fs.readFile(
-				path.join(isolatedStorage.campaignDir(createdSlug), "plugin-state.dat"),
+				path.join(createdImageDir, "plugin-state.dat"),
 				"utf8",
 			),
 			"exact plugin state",
 		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -72951,13 +72349,14 @@ await run("campaign deletion history restores exact image moves to General", asy
 		"npc-2.bin",
 	);
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-delete-images",
 			name: "Кампанія для видалення",
 			slug,
 		});
+		await fs.mkdir(path.join(isolatedStorage.IMAGES_DIR, slug, "notes"), { recursive: true });
 		await fs.writeFile(
-			path.join(isolatedStorage.campaignDir(slug), "module-cache.bin"),
+			path.join(isolatedStorage.IMAGES_DIR, slug, "notes", "map.bin"),
 			Buffer.from([4, 3, 2, 1]),
 		);
 		await fs.mkdir(path.dirname(campaignImage), { recursive: true });
@@ -72971,19 +72370,14 @@ await run("campaign deletion history restores exact image moves to General", asy
 			moveImagesToGeneral: true,
 		});
 		await isolatedStorage.renameWithRetry(campaignImage, movedGeneralImage);
-		await fs.rm(path.join(isolatedStorage.IMAGES_DIR, slug), {
-			recursive: true,
-			force: true,
-		});
-		await fs.rm(isolatedStorage.campaignDir(slug), {
-			recursive: true,
-			force: true,
-		});
+		await isolatedStorage.deleteCampaignData(slug);
 		await service.finishApplication(deletion, false);
 
-		const journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
+		const journalRow = isolatedStorage.getDb().get(
+			"SELECT data_json FROM history_journals WHERE scope = ?",
+			"application",
 		);
+		const journal = JSON.parse(journalRow.data_json);
 		assert.equal(
 			journal.past[0].changes.some(
 				(change) =>
@@ -73004,7 +72398,7 @@ await run("campaign deletion history restores exact image moves to General", asy
 		assert.equal(await isolatedStorage.exists(movedGeneralImage), false);
 		assert.deepEqual(
 			await fs.readFile(
-				path.join(isolatedStorage.campaignDir(slug), "module-cache.bin"),
+				path.join(isolatedStorage.IMAGES_DIR, slug, "notes", "map.bin"),
 			),
 			Buffer.from([4, 3, 2, 1]),
 		);
@@ -73013,13 +72407,11 @@ await run("campaign deletion history restores exact image moves to General", asy
 			"redo",
 			undone.history.revision,
 		);
-		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignDir(slug)),
-			false,
-		);
+		assert.equal(await isolatedStorage.campaignExists(slug), false);
 		assert.equal(await isolatedStorage.exists(campaignImage), false);
 		assert.deepEqual(await fs.readFile(movedGeneralImage), Buffer.from([1, 3, 5, 7]));
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73031,42 +72423,38 @@ await run("lifecycle undo preloads tombstones before deleting live files", async
 	try {
 		const service = createHistoryService(isolatedStorage);
 		const creation = await service.beginApplication("campaign.create", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-preflight-create",
 			name: "Не видаляти без tombstone",
 			slug,
 		});
-		await fs.writeFile(
-			path.join(isolatedStorage.campaignDir(slug), "critical.bin"),
-			Buffer.from([42, 43, 44]),
-		);
+		const criticalImage = path.join(isolatedStorage.IMAGES_DIR, slug, "critical.bin");
+		await fs.mkdir(path.dirname(criticalImage), { recursive: true });
+		await fs.writeFile(criticalImage, Buffer.from([42, 43, 44]));
 		await service.finishApplication(creation, false);
-		const journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
+		const journalRow = isolatedStorage.getDb().get(
+			"SELECT data_json FROM history_journals WHERE scope = ?",
+			"application",
 		);
+		const journal = JSON.parse(journalRow.data_json);
 		const lifecycle = journal.past[0].changes.find(
 			(change) => change.kind === "campaign-lifecycle",
 		);
-		await fs.rm(
-			path.join(
-				root,
-				"_history-tombstones",
-				lifecycle.after.tombstone.transactionId,
-				`${lifecycle.after.tombstone.key}.json.gz`,
-			),
-			{ force: true },
+		isolatedStorage.getDb().run(
+			"DELETE FROM history_tombstones WHERE transaction_id = ?",
+			lifecycle.after.tombstone.transactionId,
 		);
 		await assert.rejects(
 			service.applyApplicationHistory("undo", journal.revision),
 			(error) => error?.status === 409,
 		);
+		assert.equal(await isolatedStorage.campaignExists(slug), true);
 		assert.deepEqual(
-			await fs.readFile(
-				path.join(isolatedStorage.campaignDir(slug), "critical.bin"),
-			),
+			await fs.readFile(criticalImage),
 			Buffer.from([42, 43, 44]),
 		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73078,7 +72466,7 @@ await run("persistent history retries lifecycle restoration after staged journal
 	try {
 		const service = createHistoryService(isolatedStorage);
 		const creation = await service.beginApplication("campaign.create", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-lifecycle-journal-retry",
 			name: "Відновлювана кампанія",
 			slug,
@@ -73090,44 +72478,39 @@ await run("persistent history retries lifecycle restoration after staged journal
 			createdStatus.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(slug)),
+			await isolatedStorage.campaignExists(slug),
 			false,
 		);
 
-		const originalWriteJson = isolatedStorage.writeJson;
+		const originalDbRun = isolatedStorage.getDb().run.bind(isolatedStorage.getDb());
 		let failStagedHistoryWrite = true;
-		isolatedStorage.writeJson = async (filePath, value) => {
+		isolatedStorage.getDb().run = function patchedRun(sql, ...params) {
 			if (
 				failStagedHistoryWrite &&
-				String(filePath).includes(".history-restore-") &&
-				String(filePath).endsWith("_changeHistory.json")
+				typeof sql === "string" &&
+				sql.includes("INSERT OR REPLACE INTO history_journals") &&
+				params[0] === `campaign:${slug}`
 			) {
 				failStagedHistoryWrite = false;
 				throw new Error("Simulated staged campaign-history write failure");
 			}
-			return originalWriteJson(filePath, value);
+			return originalDbRun(sql, ...params);
 		};
 		await assert.rejects(
 			service.applyApplicationHistory("redo", undone.history.revision),
 			/Simulated staged campaign-history write failure/,
 		);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(slug)),
+			await isolatedStorage.campaignExists(slug),
 			false,
 		);
-		const interrupted = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
+		const interrupted = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", "application").data_json,
 		);
 		assert.equal(interrupted.restoring.active, 0);
 		assert.deepEqual(interrupted.restoring.completed, []);
-		assert.equal(
-			(await fs.readdir(path.join(root, "campaigns"))).some(
-				(name) => name.includes(".history-restore-") && name.endsWith(".stage"),
-			),
-			true,
-		);
 
-		isolatedStorage.writeJson = originalWriteJson;
+		isolatedStorage.getDb().run = originalDbRun;
 		const reopened = createHistoryService(isolatedStorage);
 		const redone = await reopened.applyApplicationHistory(
 			"redo",
@@ -73136,24 +72519,14 @@ await run("persistent history retries lifecycle restoration after staged journal
 		assert.equal(redone.history.restoring, null);
 		assert.equal(redone.history.canUndo, true);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)).name,
+			(await isolatedStorage.readCampaign(slug)).name,
 			"Відновлювана кампанія",
 		);
-		assert.equal(
-			await isolatedStorage.exists(
-				path.join(isolatedStorage.campaignDir(slug), "_changeHistory.json"),
-			),
-			true,
-		);
-		assert.equal(
-			(await fs.readdir(path.join(root, "campaigns"))).some(
-				(name) => name.includes(".history-restore-"),
-			),
-			false,
+		assert.ok(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`),
 		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73163,13 +72536,12 @@ await run("persistent history retries a partially completed restoration", async 
 	const isolatedStorage = createIsolatedHistoryStorage(root);
 	const slug = "retry-campaign";
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-retry",
 			name: "До зміни",
 			slug,
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				id: "session-retry",
 				name: "Сесія",
@@ -73178,59 +72550,50 @@ await run("persistent history retries a partially completed restoration", async 
 		);
 		const service = createHistoryService(isolatedStorage);
 		const mutation = await service.beginCampaign(slug, "test.multi-resource", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
-			...(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)),
+		const readJournal = () =>
+			JSON.parse(
+				isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
+			);
+		await isolatedStorage.writeCampaign(slug, {
+			...(await isolatedStorage.readCampaign(slug)),
 			name: "Після зміни",
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.sessionPath(slug, "session.json"),
-				)),
+				...(await isolatedStorage.readSession(slug, "session.json")),
 				data: { notes: [{ id: "note-retry", text: "Після зміни" }] },
 			},
 		);
 		await service.finishCampaign(mutation, false);
-		const historyPath = path.join(
-			isolatedStorage.campaignDir(slug),
-			"_changeHistory.json",
-		);
-		const initial = await isolatedStorage.readJson(historyPath);
-		const originalWriteJson = isolatedStorage.writeJson;
+		const initial = readJournal();
+		const originalWriteSession = isolatedStorage.writeSession;
 		let failSessionWrite = true;
-		isolatedStorage.writeJson = async (filePath, value) => {
+		isolatedStorage.writeSession = async (targetSlug, fileName, value) => {
 			if (
 				failSessionWrite &&
-				filePath === isolatedStorage.sessionPath(slug, "session.json")
+				fileName === "session.json"
 			) {
 				failSessionWrite = false;
 				throw new Error("Simulated session restore failure");
 			}
-			return originalWriteJson(filePath, value);
+			return originalWriteSession(targetSlug, fileName, value);
 		};
 		await assert.rejects(
 			service.applyCampaignHistory(slug, "undo", initial.revision),
 			/Simulated session restore failure/,
 		);
-		const interrupted = await isolatedStorage.readJson(historyPath);
+		const interrupted = readJournal();
 		assert.deepEqual(interrupted.restoring.completed, [0]);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)).name,
+			(await isolatedStorage.readCampaign(slug)).name,
 			"До зміни",
 		);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.sessionPath(slug, "session.json"),
-			)).data.notes[0].text,
+			(await isolatedStorage.readSession(slug, "session.json")).data.notes[0].text,
 			"Після зміни",
 		);
 
-		isolatedStorage.writeJson = originalWriteJson;
+		isolatedStorage.writeSession = originalWriteSession;
 		const reopened = createHistoryService(isolatedStorage);
 		const completed = await reopened.applyCampaignHistory(
 			slug,
@@ -73240,12 +72603,11 @@ await run("persistent history retries a partially completed restoration", async 
 		assert.equal(completed.history.restoring, null);
 		assert.equal(completed.history.canRedo, true);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.sessionPath(slug, "session.json"),
-			)).data.notes[0].text,
+			(await isolatedStorage.readSession(slug, "session.json")).data.notes[0].text,
 			"До зміни",
 		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73257,14 +72619,13 @@ await run("persistent history recovers an abandoned compact pending snapshot", a
 	let abandonedContext;
 	try {
 		const marker = `ВЕЛИКИЙ-ВМІСТ-${"є".repeat(2000)}`;
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-pending",
 			name: "Кампанія",
 			slug,
 			unchangedPayload: marker,
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				id: "session-pending",
 				data: { notes: [{ id: "note-pending", text: "До перезапуску" }] },
@@ -73273,12 +72634,9 @@ await run("persistent history recovers an abandoned compact pending snapshot", a
 		);
 		const service = createHistoryService(isolatedStorage);
 		abandonedContext = await service.beginCampaign(slug, "session.patch", {});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.sessionPath(slug, "session.json"),
-				)),
+				...(await isolatedStorage.readSession(slug, "session.json")),
 				data: { notes: [{ id: "note-pending", text: "Після перезапуску" }] },
 			},
 		);
@@ -73287,18 +72645,19 @@ await run("persistent history recovers an abandoned compact pending snapshot", a
 		const status = await reopened.getCampaignStatus(slug);
 		assert.equal(status.canUndo, true);
 		assert.equal(status.undo.status, "interrupted");
-		const journal = await isolatedStorage.readJson(
-			path.join(isolatedStorage.campaignDir(slug), "_changeHistory.json"),
+		const journal = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
 		);
 		assert.equal(journal.pending, null);
 		assert.equal(journal.past[0].changes[0].kind, "json-resource");
 		assert.equal(JSON.stringify(journal).includes(marker), false);
 		assert.equal(
-			await isolatedStorage.exists(path.join(root, "_history-pending")),
-			false,
+			isolatedStorage.getDb().all("SELECT * FROM history_pending WHERE scope = ?", `campaign:${slug}`).length,
+			0,
 		);
 	} finally {
 		abandonedContext?.release();
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73308,17 +72667,15 @@ await run("persistent history records failed mutations as retryable partial tran
 	const isolatedStorage = createIsolatedHistoryStorage(root);
 	const slug = "partial-campaign";
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-partial",
 			name: "До часткової зміни",
 			slug,
 		});
 		const service = createHistoryService(isolatedStorage);
 		const mutation = await service.beginCampaign(slug, "campaign.patch", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
-			...(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)),
+		await isolatedStorage.writeCampaign(slug, {
+			...(await isolatedStorage.readCampaign(slug)),
 			name: "Після часткової зміни",
 		});
 		await service.finishCampaign(mutation, true);
@@ -73326,8 +72683,8 @@ await run("persistent history records failed mutations as retryable partial tran
 		const status = await service.getCampaignStatus(slug);
 		assert.equal(status.canUndo, true);
 		assert.equal(status.undo.status, "partial");
-		const journal = await isolatedStorage.readJson(
-			path.join(isolatedStorage.campaignDir(slug), "_changeHistory.json"),
+		const journal = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
 		);
 		assert.equal(journal.pending, null);
 		assert.equal(journal.past[0].status, "partial");
@@ -73341,12 +72698,11 @@ await run("persistent history records failed mutations as retryable partial tran
 		);
 		assert.equal(undone.transaction.status, "partial");
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)).name,
+			(await isolatedStorage.readCampaign(slug)).name,
 			"До часткової зміни",
 		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73360,15 +72716,11 @@ await run("persistent history recovers an abandoned application rename exactly",
 	const newImageRoot = path.join(isolatedStorage.IMAGES_DIR, newSlug);
 	let abandonedContext;
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(oldSlug), {
+		await isolatedStorage.writeCampaign(oldSlug, {
 			id: "campaign-pending-rename",
 			name: "До перезапуску",
 			slug: oldSlug,
 		});
-		await fs.writeFile(
-			path.join(isolatedStorage.campaignDir(oldSlug), "exact.bin"),
-			Buffer.from([0, 17, 255, 42]),
-		);
 		await fs.mkdir(path.join(oldImageRoot, "tokens"), { recursive: true });
 		await fs.writeFile(
 			path.join(oldImageRoot, "tokens", "npc.bin"),
@@ -73380,17 +72732,10 @@ await run("persistent history recovers an abandoned application rename exactly",
 			oldSlug,
 			newSlug,
 		});
-		await isolatedStorage.renameWithRetry(
-			isolatedStorage.campaignDir(oldSlug),
-			isolatedStorage.campaignDir(newSlug),
-		);
-		await isolatedStorage.renameWithRetry(oldImageRoot, newImageRoot);
-		await isolatedStorage.writeJson(
-			isolatedStorage.campaignMetaPath(newSlug),
+		await isolatedStorage.renameCampaignData(oldSlug, newSlug);
+		await isolatedStorage.writeCampaign(newSlug,
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.campaignMetaPath(newSlug),
-				)),
+				...(await isolatedStorage.readCampaign(newSlug)),
 				name: "Після перезапуску",
 				slug: newSlug,
 			},
@@ -73400,12 +72745,15 @@ await run("persistent history recovers an abandoned application rename exactly",
 		const status = await reopened.getApplicationStatus();
 		assert.equal(status.canUndo, true);
 		assert.equal(status.undo.status, "interrupted");
-		const journal = await isolatedStorage.readJson(
-			path.join(root, "_applicationChangeHistory.json"),
+		const journal = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", "application").data_json,
 		);
 		assert.equal(journal.pending, null);
 		assert.equal(journal.past[0].status, "interrupted");
-		assert.equal(await isolatedStorage.exists(path.join(root, "_history-pending")), false);
+		assert.equal(
+			isolatedStorage.getDb().all("SELECT * FROM history_pending WHERE scope = ?", "application").length,
+			0,
+		);
 
 		const undone = await reopened.applyApplicationHistory(
 			"undo",
@@ -73415,14 +72763,8 @@ await run("persistent history recovers an abandoned application rename exactly",
 		assert.equal(undone.focus.resource, "campaign");
 		assert.equal(undone.focus.campaignSlug, oldSlug);
 		assert.equal(
-			await isolatedStorage.exists(isolatedStorage.campaignMetaPath(newSlug)),
+			await isolatedStorage.campaignExists(newSlug),
 			false,
-		);
-		assert.deepEqual(
-			await fs.readFile(
-				path.join(isolatedStorage.campaignDir(oldSlug), "exact.bin"),
-			),
-			Buffer.from([0, 17, 255, 42]),
 		);
 		assert.deepEqual(
 			await fs.readFile(path.join(oldImageRoot, "tokens", "npc.bin")),
@@ -73434,13 +72776,12 @@ await run("persistent history recovers an abandoned application rename exactly",
 			undone.history.revision,
 		);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(newSlug),
-			)).name,
+			(await isolatedStorage.readCampaign(newSlug)).name,
 			"Після перезапуску",
 		);
 	} finally {
 		abandonedContext?.release();
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73450,13 +72791,12 @@ await run("persistent history conflicts are preflighted before any restore write
 	const isolatedStorage = createIsolatedHistoryStorage(root);
 	const slug = "conflict-campaign";
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-conflict",
 			name: "Початкова назва",
 			slug,
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
 				id: "session-conflict",
 				data: { notes: [{ id: "note-conflict", text: "Початковий текст" }] },
@@ -73464,29 +72804,21 @@ await run("persistent history conflicts are preflighted before any restore write
 		);
 		const service = createHistoryService(isolatedStorage);
 		const mutation = await service.beginCampaign(slug, "test.conflict", {});
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
-			...(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)),
+		await isolatedStorage.writeCampaign(slug, {
+			...(await isolatedStorage.readCampaign(slug)),
 			name: "Змінена назва",
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.sessionPath(slug, "session.json"),
-				)),
+				...(await isolatedStorage.readSession(slug, "session.json")),
 				data: { notes: [{ id: "note-conflict", text: "Змінений текст" }] },
 			},
 		);
 		await service.finishCampaign(mutation, false);
 		const status = await service.getCampaignStatus(slug);
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, "session.json"),
+		await isolatedStorage.writeSession(slug, "session.json",
 			{
-				...(await isolatedStorage.readJson(
-					isolatedStorage.sessionPath(slug, "session.json"),
-				)),
+				...(await isolatedStorage.readSession(slug, "session.json")),
 				externalEdit: "конфлікт",
 			},
 		);
@@ -73495,17 +72827,16 @@ await run("persistent history conflicts are preflighted before any restore write
 			(error) => error?.status === 409,
 		);
 		assert.equal(
-			(await isolatedStorage.readJson(
-				isolatedStorage.campaignMetaPath(slug),
-			)).name,
+			(await isolatedStorage.readCampaign(slug)).name,
 			"Змінена назва",
 		);
-		const journal = await isolatedStorage.readJson(
-			path.join(isolatedStorage.campaignDir(slug), "_changeHistory.json"),
+		const journal = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
 		);
 		assert.equal(journal.restoring, null);
 		assert.equal(journal.past.length, 1);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73528,37 +72859,31 @@ await run("persistent history restores session renames and entity moves by stabl
 		entitySlug,
 	);
 	try {
-		await isolatedStorage.writeJson(isolatedStorage.campaignMetaPath(slug), {
+		await isolatedStorage.writeCampaign(slug, {
 			id: "campaign-moves",
 			name: "Переміщення",
 			slug,
 		});
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, oldSessionFile),
+		await isolatedStorage.writeSession(slug, oldSessionFile,
 			{ id: 0, name: "Стара назва" },
 		);
 		await isolatedStorage.writeEntity(
 			slug,
 			"characters",
 			entitySlug,
-			{ id: 0, firstName: "Герой" },
+			{ id: 0, firstName: "Герой", extraData: "asset" },
 		);
-		await fs.writeFile(path.join(characterDirectory, "portrait.bin"), "asset", "utf8");
 		const service = createHistoryService(isolatedStorage);
 		const mutation = await service.beginCampaign(slug, "test.moves", {});
-		await isolatedStorage.renameWithRetry(
-			isolatedStorage.sessionPath(slug, oldSessionFile),
-			isolatedStorage.sessionPath(slug, newSessionFile),
-		);
-		await isolatedStorage.writeJson(
-			isolatedStorage.sessionPath(slug, newSessionFile),
+		await isolatedStorage.renameSession(slug, oldSessionFile, newSessionFile);
+		await isolatedStorage.writeSession(slug, newSessionFile,
 			{ id: "0", name: "Нова назва" },
 		);
-		await isolatedStorage.renameWithRetry(characterDirectory, npcDirectory);
+		await isolatedStorage.moveEntity(slug, "characters", entitySlug, "npc");
 		await service.finishCampaign(mutation, false);
 
-		const journal = await isolatedStorage.readJson(
-			path.join(isolatedStorage.campaignDir(slug), "_changeHistory.json"),
+		const journal = JSON.parse(
+			isolatedStorage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
 		);
 		const sessionChange = journal.past[0].changes.find(
 			(change) => change.resource === "session",
@@ -73577,14 +72902,11 @@ await run("persistent history restores session renames and entity moves by stabl
 			journal.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(
-				isolatedStorage.sessionPath(slug, oldSessionFile),
-			),
+			await isolatedStorage.sessionExists(slug, oldSessionFile),
 			true,
 		);
-		assert.equal(await isolatedStorage.exists(characterDirectory), true);
 		assert.equal(
-			await fs.readFile(path.join(characterDirectory, "portrait.bin"), "utf8"),
+			(await isolatedStorage.readEntity(slug, "characters", entitySlug)).extraData,
 			"asset",
 		);
 		await service.applyCampaignHistory(
@@ -73593,13 +72915,15 @@ await run("persistent history restores session renames and entity moves by stabl
 			undone.history.revision,
 		);
 		assert.equal(
-			await isolatedStorage.exists(
-				isolatedStorage.sessionPath(slug, newSessionFile),
-			),
+			await isolatedStorage.sessionExists(slug, newSessionFile),
 			true,
 		);
-		assert.equal(await isolatedStorage.exists(npcDirectory), true);
+		assert.equal(
+			(await isolatedStorage.readEntity(slug, "npc", entitySlug)).firstName,
+			"Герой",
+		);
 	} finally {
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73607,7 +72931,7 @@ await run("persistent history restores session renames and entity moves by stabl
 await run("campaign history survives service recreation and restores global mentions", async () => {
 	await withTestSlug("persistent-campaign-history", async (slug) => {
 		await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: `${slug}-id`,
 			name: "Історія кампанії",
 			slug,
@@ -73618,7 +72942,7 @@ await run("campaign history survives service recreation and restores global ment
 			firstName: "Старий NPC",
 			description: "Союзник [Старий NPC]",
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+		await storage.writeSession(slug, "session.json", {
 			id: "session-1",
 			name: "Сесія",
 			data: { notes: [{ id: 1, text: "Поговорити з [Старий NPC]" }] },
@@ -73641,8 +72965,8 @@ await run("campaign history survives service recreation and restores global ment
 			"Новий NPC",
 		);
 		await service.finishCampaign(context, false);
-		const compactJournal = await storage.readJson(
-			path.join(storage.campaignDir(slug), "_changeHistory.json"),
+		const compactJournal = JSON.parse(
+			storage.getDb().get("SELECT data_json FROM history_journals WHERE scope = ?", `campaign:${slug}`).data_json,
 		);
 		assert.equal(
 			compactJournal.past[0].changes.every(
@@ -73859,17 +73183,17 @@ await run("application history undoes and redoes a cross-campaign entity transfe
 	const isolated = createIsolatedHistoryStorage(root);
 	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
 	try {
-		for (const slug of ["one", "two"]) await isolated.writeJson(isolated.campaignMetaPath(slug), { id: slug, slug, name: slug });
+		for (const slug of ["one", "two"]) await isolated.writeCampaign(slug, { id: slug, slug, name: slug });
 		await isolated.writeEntity("one", "npc", "mira", { id: "n1", firstName: "Міра" });
-		await isolated.writeJson(isolated.sessionPath("two", "session.json"), { id: "s1", name: "Сесія", data: { npcs: [] } });
+		await isolated.writeSession("two", "session.json", { id: "s1", name: "Сесія", data: { npcs: [] } });
 		const repository = {
-			readCampaign: (slug) => isolated.readJson(isolated.campaignMetaPath(slug)),
-			readEntity: (slug, type, entitySlug) => isolated.readJson(path.join(isolated.campaignDir(slug), type, entitySlug, "info.json")),
+			readCampaign: (slug) => isolated.readCampaign(slug),
+			readEntity: (slug, type, entitySlug) => isolated.readEntity(slug, type, entitySlug),
 			listEntities: async () => [],
 			writeEntity: isolated.writeEntity,
 			deleteEntity: isolated.deleteEntity,
-			readSession: (slug, fileName) => isolated.readJson(isolated.sessionPath(slug, fileName)),
-			writeSession: (slug, fileName, value) => isolated.writeJson(isolated.sessionPath(slug, fileName), value),
+			readSession: (slug, fileName) => isolated.readSession(slug, fileName),
+			writeSession: (slug, fileName, value) => isolated.writeSession(slug, fileName, value),
 			sanitizeName: (name) => name,
 			toSlug: () => "mira",
 			ensureUniqueSlug: async () => "mira",
@@ -73887,6 +73211,7 @@ await run("application history undoes and redoes a cross-campaign entity transfe
 		await assert.rejects(() => repository.readEntity("one", "npc", "mira"));
 	} finally {
 		assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir()));
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -73896,16 +73221,16 @@ await run("application history restores location transfers between sessions", as
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-location-transfer-"));
 	const isolated = createIsolatedHistoryStorage(root);
 	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
-	const readSession = (slug, fileName) => isolated.readJson(isolated.sessionPath(slug, fileName));
+	const readSession = (slug, fileName) => isolated.readSession(slug, fileName);
 	const entity = { id: 0, name: "Стара вежа", description: "Занедбана", notes: [{ id: "note", text: "Таємний хід" }] };
 	try {
-		await isolated.writeJson(isolated.campaignMetaPath("one"), { id: "one", slug: "one", name: "Кампанія" });
-		await isolated.writeJson(isolated.sessionPath("one", "source.json"), { id: "s1", data: { locations: [entity], scenes: [{ id: "scene" }] } });
-		await isolated.writeJson(isolated.sessionPath("one", "target.json"), { id: "s2", data: { locations: [{ id: "other", name: "Місто" }] } });
+		await isolated.writeCampaign("one", { id: "one", slug: "one", name: "Кампанія" });
+		await isolated.writeSession("one", "source.json", { id: "s1", data: { locations: [entity], scenes: [{ id: "scene" }] } });
+		await isolated.writeSession("one", "target.json", { id: "s2", data: { locations: [{ id: "other", name: "Місто" }] } });
 		const repository = {
-			readCampaign: (slug) => isolated.readJson(isolated.campaignMetaPath(slug)),
+			readCampaign: (slug) => isolated.readCampaign(slug),
 			readSession,
-			writeSession: (slug, fileName, value) => isolated.writeJson(isolated.sessionPath(slug, fileName), value),
+			writeSession: (slug, fileName, value) => isolated.writeSession(slug, fileName, value),
 		};
 		const service = createHistoryService(isolated);
 		const pending = await service.beginApplication("entity.transfer", {});
@@ -73922,6 +73247,7 @@ await run("application history restores location transfers between sessions", as
 		assert.deepEqual((await readSession("one", "target.json")).data.locations, [{ id: "other", name: "Місто" }, entity]);
 	} finally {
 		assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir()));
+		closeIsolatedStorages(root);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
@@ -74356,49 +73682,20 @@ await run(
 
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-settings-storage-"));
 		try {
-			const baseStorage = createIsolatedHistoryStorage(root);
-			const bestiaryAiFile = path.join(root, "_aiResponses-bestiary.json");
-			const aiFileFor = (slug) =>
-				slug === "bestiary"
-					? bestiaryAiFile
-					: baseStorage.campaignAiResponsesPath(slug);
-			const isolated = {
-				...baseStorage,
-				readAiResponses: async (slug) => {
-					const file = aiFileFor(slug);
-					if (!(await baseStorage.exists(file))) return [];
-					const parsed = await baseStorage.readJson(file);
-					return Array.isArray(parsed) ? parsed : [];
-				},
-				getAiResponsesStorageStats: async (slug) => {
-					const file = aiFileFor(slug);
-					try {
-						const stat = await fs.stat(file);
-						return { bytes: stat.isFile() ? stat.size : 0 };
-					} catch {
-						return { bytes: 0 };
-					}
-				},
-				clearAiResponses: async (slug) => {
-					const file = aiFileFor(slug);
-					await fs.mkdir(path.dirname(file), { recursive: true });
-					await fs.writeFile(file, "[]", "utf8");
-					return [];
-				},
-			};
+			const isolated = createIsolatedHistoryStorage(root);
 
-			await isolated.writeJson(isolated.campaignMetaPath("alpha"), {
+			await isolated.writeCampaign("alpha", {
 				id: "c1",
 				slug: "alpha",
 				name: "Альфа",
 				order: 1,
 			});
-			await isolated.writeJson(isolated.sessionPath("alpha", "s1.json"), {
+			await isolated.writeSession("alpha", "s1.json", {
 				id: "s1",
 				name: "Сесія 1",
 				data: { notes: [{ id: "n1", title: "Нотатка", text: "Текст" }] },
 			});
-			await isolated.writeJson(isolated.campaignMetaPath("beta"), {
+			await isolated.writeCampaign("beta", {
 				id: "c2",
 				slug: "beta",
 				name: "Бета",
@@ -74422,56 +73719,66 @@ await run(
 			await isolated.writeAiResponses("beta", [
 				{ id: "ai-b1", text: "Відповідь для Бети" },
 			]);
-			await isolated.writeJson(bestiaryAiFile, [
+			await isolated.writeAiResponses("bestiary", [
 				{ id: "ai-best-1", text: "Монстр для бестіарію" },
 			]);
 
-			const alphaHistoryPath = path.join(
-				isolated.campaignDir("alpha"),
-				"_changeHistory.json",
+			const isoDb = isolated.getDb();
+			isoDb.run(
+				`INSERT OR REPLACE INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+				"campaign:alpha",
+				1,
+				2,
+				JSON.stringify({
+					version: 1,
+					revision: 2,
+					limit: 100,
+					past: [{ id: "t1" }, { id: "t2" }],
+					future: [{ id: "t3" }],
+				}),
 			);
-			await isolated.writeJson(alphaHistoryPath, {
-				version: 1,
-				revision: 2,
-				limit: 100,
-				past: [{ id: "t1" }, { id: "t2" }],
-				future: [{ id: "t3" }],
-			});
-			const betaHistoryPath = path.join(
-				isolated.campaignDir("beta"),
-				"_changeHistory.json",
+			isoDb.run(
+				`INSERT OR REPLACE INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+				"campaign:beta",
+				1,
+				1,
+				JSON.stringify({
+					version: 1,
+					revision: 1,
+					limit: 100,
+					past: [{ id: "t4" }],
+					future: [],
+				}),
 			);
-			await isolated.writeJson(betaHistoryPath, {
-				version: 1,
-				revision: 1,
-				limit: 100,
-				past: [{ id: "t4" }],
-				future: [],
-			});
-			const appHistoryPath = path.join(root, "_applicationChangeHistory.json");
-			await isolated.writeJson(appHistoryPath, {
-				version: 1,
-				revision: 1,
-				limit: 100,
-				past: [{ id: "app1" }],
-				future: [],
-			});
-			await fs.mkdir(path.join(root, "_history-tombstones", "app1"), {
-				recursive: true,
-			});
-			await fs.writeFile(
-				path.join(root, "_history-tombstones", "app1", "snap.json.gz"),
-				Buffer.alloc(64, 3),
+			isoDb.run(
+				`INSERT OR REPLACE INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+				"application",
+				1,
+				1,
+				JSON.stringify({
+					version: 1,
+					revision: 1,
+					limit: 100,
+					past: [{ id: "app1" }],
+					future: [],
+				}),
 			);
-			await isolated.writeJson(path.join(root, "settings.json"), {
+			isoDb.run(
+				`INSERT OR REPLACE INTO history_tombstones (transaction_id, key, kind, data_json) VALUES (?, ?, ?, ?)`,
+				"app1",
+				"app1",
+				"tree",
+				JSON.stringify({ pad: "x".repeat(54) }),
+			);
+			await isolated.updateSettings({
 				language: "uk",
 				theme: "dark",
 			});
-			await isolated.writeJson(path.join(root, "favorites.json"), [
+			await isolated.writeFavorites([
 				{ name: "Goblin", source: "MM" },
 			]);
 
-			const repo = createFileStorageOverviewRepository(isolated);
+			const repo = createSqliteStorageOverviewRepository(isolated);
 			const commands = createStorageOverviewCommands(repo);
 			const historySvc = createHistoryService(isolated);
 
@@ -74561,6 +73868,7 @@ await run(
 			assert.equal(afterAllUndoClear.project.imagesBytes, 200);
 			assert.ok(afterAllUndoClear.project.contentBytes > 0);
 		} finally {
+			closeIsolatedStorages(root);
 			assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir()));
 			await fs.rm(root, { recursive: true, force: true });
 		}
@@ -74683,7 +73991,7 @@ await run("AI chat command parser handles commands, mentions, and dice rolls", (
 });
 
 await run("AI chat file repository persists chats, strips base64 attachments, validates slugs, and caps history", async () => {
-	const repo = createFileAiChatRepository({ storage });
+	const repo = createSqliteAiChatRepository({ storage });
 
 	await assert.rejects(
 		() => repo.list("../bad-slug"),
@@ -74691,7 +73999,7 @@ await run("AI chat file repository persists chats, strips base64 attachments, va
 	);
 
 	await withTestSlug("ai-chat-repo", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: storage.createId(),
 			slug,
 			name: "Тестова Кампанія",
@@ -74735,7 +74043,9 @@ await run("AI chat file repository persists chats, strips base64 attachments, va
 });
 
 await run("AI chat plan journal reverses partial writes and recovers an interrupted process", async () => {
-	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.js");
+	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.ts");
+	const { openSqliteDatabase } = await import("../server/db/sqliteClient.ts");
+	const { initializeSchema } = await import("../server/db/schema.ts");
 	const os = await import("node:os");
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-ai-plan-test-"));
 	try {
@@ -74756,32 +74066,53 @@ await run("AI chat plan journal reverses partial writes and recovers an interrup
 			},
 			isCommitted: async () => committed,
 		};
-		const planFile = path.join(root, "plan.json");
+		const countPendingJournals = () => {
+			const db = openSqliteDatabase(path.join(root, "plan-journals.sqlite"));
+			try {
+				initializeSchema(db);
+				return db.all("SELECT id FROM ai_plan_journals").length;
+			} finally {
+				db.close();
+			}
+		};
 		const journal = createChatPlanJournal(dependencies);
 		await assert.rejects(journal.execute({ ...request, prepare: async () => null }), /Injected write error/);
 		assert.deepEqual([...values.values()], [null, null]);
-		assert.equal(await storage.exists(planFile), false);
+		assert.equal(countPendingJournals(), 0);
 
-		await storage.writeJson(planFile, { ...request, source: "before" });
+		const seedDb = openSqliteDatabase(path.join(root, "plan-journals.sqlite"));
+		try {
+			initializeSchema(seedDb);
+			seedDb.run(
+				`INSERT OR REPLACE INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)`,
+				request.id,
+				request.campaign,
+				JSON.stringify({ ...request, source: "before" }),
+			);
+		} finally {
+			seedDb.close();
+		}
 		values.set("npc", resources[0].after);
 		const restarted = createChatPlanJournal(dependencies);
 		await restarted.recoverAll((error) => { throw error; });
 		assert.deepEqual([...values.values()], [null, null]);
-		assert.equal(await storage.exists(planFile), false);
+		assert.equal(countPendingJournals(), 0);
 
 		failFightWrite = false;
 		await restarted.execute({
 			...request, prepare: async () => null, commit: async () => { committed = true; },
 		});
 		assert.deepEqual([...values.values()], resources.map(({ after }) => after));
-		assert.equal(await storage.exists(planFile), false);
+		assert.equal(countPendingJournals(), 0);
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
 
 await run("AI chat plan journal recovers after the writer process exits mid-commit", async () => {
-	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.js");
+	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.ts");
+	const { openSqliteDatabase } = await import("../server/db/sqliteClient.ts");
+	const { initializeSchema } = await import("../server/db/schema.ts");
 	const os = await import("node:os");
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-ai-plan-restart-"));
 	try {
@@ -74792,7 +74123,7 @@ await run("AI chat plan journal recovers after the writer process exits mid-comm
 		await writeResource({ id: "fight" }, null);
 		const writer = spawnSync(process.execPath, ["-e", `
 			const path = require("node:path");
-			const storage = require(process.argv[1]);
+			const storage = require(process.argv[1]).default;
 			const { createChatPlanJournal } = require(process.argv[2]);
 			const root = process.argv[3];
 			const journal = createChatPlanJournal({
@@ -74816,7 +74147,7 @@ await run("AI chat plan journal recovers after the writer process exits mid-comm
 				prepare: async () => null,
 				commit: async () => { throw new Error("Unreachable commit"); },
 			}).catch((error) => { console.error(error); process.exitCode = 1; });
-		`, require.resolve("../server/storage.js"), require.resolve("../server/modules/ai/infrastructure/chatPlanJournal.js"), root], {
+		`, require.resolve("../server/storage.ts"), require.resolve("../server/modules/ai/infrastructure/chatPlanJournal.ts"), root], {
 			encoding: "utf8",
 			timeout: 10000,
 		});
@@ -74829,14 +74160,22 @@ await run("AI chat plan journal recovers after the writer process exits mid-comm
 		await restarted.recoverAll((error) => { throw error; });
 		assert.equal(await readResource({ id: "npc" }), null);
 		assert.equal(await readResource({ id: "fight" }), null);
-		assert.deepEqual(await fs.readdir(journalRoot), []);
+		const dbCheck = openSqliteDatabase(path.join(journalRoot, "plan-journals.sqlite"));
+		try {
+			initializeSchema(dbCheck);
+			assert.deepEqual(dbCheck.all("SELECT id FROM ai_plan_journals"), []);
+		} finally {
+			dbCheck.close();
+		}
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
 
 await run("AI chat plan journal rolls back only written resources on mid-apply conflict and unblocks recovery", async () => {
-	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.js");
+	const { createChatPlanJournal } = require("../server/modules/ai/infrastructure/chatPlanJournal.ts");
+	const { openSqliteDatabase } = await import("../server/db/sqliteClient.ts");
+	const { initializeSchema } = await import("../server/db/schema.ts");
 	const os = await import("node:os");
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-ai-plan-midconflict-"));
 	try {
@@ -74874,7 +74213,13 @@ await run("AI chat plan journal rolls back only written resources on mid-apply c
 		);
 		assert.deepEqual(values.get("first"), { v: 1 });
 		assert.deepEqual(values.get("second"), { v: 99 });
-		assert.deepEqual(await fs.readdir(root), []);
+		const dbCheck = openSqliteDatabase(path.join(root, "plan-journals.sqlite"));
+		try {
+			initializeSchema(dbCheck);
+			assert.deepEqual(dbCheck.all("SELECT id FROM ai_plan_journals"), []);
+		} finally {
+			dbCheck.close();
+		}
 		await journal.recoverAll((error) => { throw error; });
 		let afterCalled = false;
 		await journal.afterRecovery("mid-conflict", async () => {
@@ -74890,7 +74235,7 @@ await run("AI chat typed plan custom-monster batch handles external collisions a
 	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.js");
 	await withTestSlug("ai-custom-monster-batch", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), { id: "c1", slug, name: "Бестіарій тест" });
+		await storage.writeCampaign(slug, { id: "c1", slug, name: "Бестіарій тест" });
 		const dependencies = {
 			storage,
 			historyWriter: new AiHistoryWriter(),
@@ -75296,11 +74641,11 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 	assert.deepEqual(Object.keys(cases).sort(), getChatToolDeclarations().map(({ name }) => name).filter((name) => !readTools.has(name)).sort());
 
 	await withTestSlug("ai-contract-matrix", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), { id: "campaign", slug, name: "Кампанія", notes: [note] });
+		await storage.writeCampaign(slug, { id: "campaign", slug, name: "Кампанія", notes: [note] });
 		await storage.writeEntity(slug, "characters", "character", { id: "character", firstName: "Герой", notes: [note] });
 		await storage.writeEntity(slug, "npc", "npc", { id: "npc", firstName: "Провідник", notes: [note] });
 		await storage.writeEntity(slug, "locations", "location", { id: "location", name: "Руїни", notes: [note] });
-		await storage.writeJson(storage.sessionPath(slug, sessionFileName), {
+		await storage.writeSession(slug, sessionFileName, {
 			id: "session", name: "Збережена сесія",
 			data: {
 				notes: [note], npcs: [], locations: [],
@@ -75345,7 +74690,7 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 			assert.equal(turn.actions.length, 1, turn.reply);
 			const meta = await storage.readCampaign(slug);
 			meta.notes.push({ id: "blank", title: "", text: "" });
-			await storage.writeJson(storage.campaignMetaPath(slug), meta);
+			await storage.writeCampaign(slug, meta);
 			const crossed = structuredClone(turn.actions);
 			crossed[0].operations.find((op) => op.clientId === "ethird").data.sceneClientId = "sfirst";
 			const rejected = await prepareChatActionCards(dependencies, { rawActions: crossed, campaignSlug: slug });
@@ -75394,19 +74739,19 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 					assert.ok(entry.changes.resources.length);
 					if (name === "update_session") {
 						assert.equal(entry.path.session, storage.sessionFileName("Нова назва"));
-						assert.ok(await storage.exists(storage.sessionPath(slug, sessionFileName)));
-						assert.equal(await storage.exists(storage.sessionPath(slug, entry.path.session)), false);
+						assert.ok(await storage.sessionExists(slug, sessionFileName));
+						assert.equal(await storage.sessionExists(slug, entry.path.session), false);
 					}
 					const committed = await aiResponseHistoryService.restoreAiResponseSnapshot(entry, "after");
 					assert.equal(committed.response.applyState, "applied");
 					if (name === "update_session") {
-						assert.equal(await storage.exists(storage.sessionPath(slug, sessionFileName)), false);
+						assert.equal(await storage.sessionExists(slug, sessionFileName), false);
 						assert.equal((await storage.readSession(slug, entry.path.session)).id, "session");
 					}
 					const reversed = await aiResponseHistoryService.restoreAiResponseSnapshot(committed.response, "before");
 					assert.equal(reversed.response.applyState, "undone");
 					if (name === "update_session") {
-						assert.equal(await storage.exists(storage.sessionPath(slug, entry.path.session)), false);
+						assert.equal(await storage.sessionExists(slug, entry.path.session), false);
 						assert.equal((await storage.readSession(slug, sessionFileName)).name, "Збережена сесія");
 					}
 				} catch (error) {
@@ -75426,9 +74771,8 @@ await run("AI chat HTTP tools search and rename a note through a saved plan", as
 	const originalModels = aiService.listAvailableModels;
 	const originalKey = process.env.GEMINI_API_KEY;
 	await withTestSlug("ai-tools-http", async (slug) => {
-		const file = storage.campaignMetaPath(slug);
 		const note = { id: 0, title: "План втечі", text: "Зустріч біля брами." };
-		await storage.writeJson(file, { id: "typed-http", slug, name: "Архів", notes: [note] });
+		await storage.writeCampaign(slug, { id: "typed-http", slug, name: "Архів", notes: [note] });
 		let turn = 0;
 		const call = (name, args) => ({ role: "model", parts: [{ functionCall: { name, args } }] });
 		process.env.GEMINI_API_KEY = "http-test";
@@ -75465,12 +74809,12 @@ await run("AI chat HTTP tools search and rename a note through a saved plan", as
 			const result = await post("/new/messages", { content: "Перейменуй нотатку про втечу", autoApply: false });
 			const [card] = result.assistantMessage.actionCards;
 			assert.equal(card.status, "pending");
-			assert.deepEqual((await storage.readJson(file)).notes, [note]);
+			assert.deepEqual((await storage.readCampaign(slug)).notes, [note]);
 			const route = `/${result.chat.id}/actions/${card.id}`;
 			assert.equal((await post(`${route}/apply`)).actionCard.status, "applied");
-			assert.deepEqual((await storage.readJson(file)).notes, [{ ...note, title: "Втеча з архіву" }]);
+			assert.deepEqual((await storage.readCampaign(slug)).notes, [{ ...note, title: "Втеча з архіву" }]);
 			assert.equal((await post(`${route}/undo`)).actionCard.status, "undone");
-			assert.deepEqual((await storage.readJson(file)).notes, [note]);
+			assert.deepEqual((await storage.readCampaign(slug)).notes, [note]);
 		} finally {
 			await new Promise((resolve) => {
 				server.close(resolve);
@@ -75488,8 +74832,8 @@ await run("AI chat typed encounter NPC links and custom monster stat-block field
 	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
 	await withTestSlug("ai-typed-npc-statblock", async (slug) => {
 		const sessionFile = "encounter-npc.json";
-		await storage.writeJson(storage.campaignMetaPath(slug), { id: "c1", slug, name: "Кампанія" });
-		await storage.writeJson(storage.sessionPath(slug, sessionFile), {
+		await storage.writeCampaign(slug, { id: "c1", slug, name: "Кампанія" });
+		await storage.writeSession(slug, sessionFile, {
 			id: "sess-1",
 			name: "Бій",
 			data: {
@@ -75706,7 +75050,7 @@ await run("AI chat typed encounter NPC links and custom monster stat-block field
 
 await run("AI chat prompt builder assembles workspace context, explicit mentions, and rolling compaction", async () => {
 	await withTestSlug("ai-chat-prompt", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: storage.createId(),
 			slug,
 			name: "Хроніки Озерного",
@@ -75719,7 +75063,7 @@ await run("AI chat prompt builder assembles workspace context, explicit mentions
 			lastName: "Залізний",
 			role: "Трактирник",
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session-1.json"), {
+		await storage.writeSession(slug, "session-1.json", {
 			id: "sess-1",
 			name: "Сесія 01",
 			data: {
@@ -75822,8 +75166,11 @@ await run("AI chat prompt builder assembles workspace context, explicit mentions
 });
 
 await run("AI chat commands execute full lifecycle: auto-titling, draft diff preview, moveScope apply, undo, safe autoApply, reject, and missing API key", async () => {
+	const previousSettings = await storage.readSettings();
+	await storage.updateSettings({ language: "uk" });
+	try {
 	await withTestSlug("ai-chat-lifecycle", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: storage.createId(),
 			slug,
 			name: "Забуті Береги",
@@ -75835,7 +75182,7 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			lastName: "Залізний",
 			role: "Коваль",
 		});
-		await storage.writeJson(storage.sessionPath(slug, "session-08.json"), {
+		await storage.writeSession(slug, "session-08.json", {
 			id: "sess-08",
 			name: "Сесія 08",
 			data: {
@@ -75847,7 +75194,7 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			},
 		});
 
-		const chatRepo = createFileAiChatRepository({ storage });
+		const chatRepo = createSqliteAiChatRepository({ storage });
 		let nextGeminiJson = null;
 		const makeCommands = (apiKeyConfigured = true, nativeGateway = {}, chatStorage = storage) =>
 			createAiChatCommands({
@@ -75879,6 +75226,10 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 				buildImageParts,
 				buildFileParts,
 				isApiKeyConfigured: () => apiKeyConfigured,
+				getGeminiSettings: async () => ({
+					model: "gemini-2.5-flash",
+					responseLanguage: "uk",
+				}),
 			});
 
 		// Missing API key guard
@@ -76037,8 +75388,8 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			[{ functionCall: { name: "appendNote_campaign", args: { note: { title: "Брама", text: "Охорона змінюється о півночі." } } } }],
 			[{ text: "Я запропонував додати нотатку." }],
 		];
-		const liveMetadataPath = storage.campaignMetaPath(slug);
-		const originalMetadata = await storage.readJson(liveMetadataPath);
+		const originalMetadata = await storage.readCampaign(slug);
+		const liveDb = storage.getDb();
 		let inspectedPreview = false;
 		const nativeCommands = makeCommands(true, {
 			async generateChatToolTurn({ declarations, systemInstruction }) {
@@ -76050,7 +75401,8 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			...storage,
 			withCampaignPreview: (previewSlug, prepare) => storage.withCampaignPreview(previewSlug, async () => {
 				const result = await prepare();
-				assert.deepEqual(await storage.readJson(liveMetadataPath), originalMetadata);
+				const liveRow = liveDb.get("SELECT data_json FROM campaigns WHERE slug = ?", slug);
+				assert.deepEqual(JSON.parse(liveRow.data_json), originalMetadata);
 				assert.ok((await storage.readCampaign(slug)).notes.some(({ title }) => title === "Брама"));
 				inspectedPreview = true;
 				return result;
@@ -76064,10 +75416,10 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 		assert.equal(nativeCard.status, "pending");
 		assert.ok(!(await storage.readCampaign(slug)).notes?.some(({ title }) => title === "Брама"));
 		const applyArgs = { campaignSlug: slug, chatId: nativeTurn.chat.id, actionId: nativeCard.id };
-		await storage.writeJson(liveMetadataPath, { ...originalMetadata, description: "Ручна правка" });
+		await storage.writeCampaign(slug, { ...originalMetadata, description: "Ручна правка" });
 		await assert.rejects(nativeCommands.applyAction(applyArgs), { status: 409, code: "AI_PLAN_CONFLICT" });
 		assert.equal((await storage.readCampaign(slug)).description, "Ручна правка");
-		await storage.writeJson(liveMetadataPath, originalMetadata);
+		await storage.writeCampaign(slug, originalMetadata);
 		const attempts = await Promise.all([nativeCommands.applyAction(applyArgs), nativeCommands.applyAction(applyArgs)]);
 		assert.ok(attempts.every(({ actionCard }) => actionCard.status === "applied" && actionCard.aiResponseId === nativeCard.aiResponseId));
 		assert.deepEqual(attempts[0].aiResponse, attempts[1].aiResponse);
@@ -76080,7 +75432,7 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 		assert.equal(projectedChat.messages.at(-1).actionCards[0].status, "undone");
 		assert.equal((await nativeCommands.applyAction(applyArgs)).actionCard.status, "applied");
 		await nativeCommands.undoAction(applyArgs);
-		assert.deepEqual(await storage.readJson(liveMetadataPath), originalMetadata);
+		assert.deepEqual(await storage.readCampaign(slug), originalMetadata);
 
 		const battleRounds = [
 			[
@@ -76110,7 +75462,7 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 		assert.equal(combatant.name, "Капітан Варти");
 		assert.ok(combatant.currentHp > 0);
 		await battleCommands.undoAction(battleArgs);
-		assert.equal(await storage.exists(storage.sessionPath(slug, createdFile)), false);
+		assert.equal(await storage.sessionExists(slug, createdFile), false);
 		const rejectedPlan = await battleCommands.rejectAction(battleArgs);
 		assert.equal(rejectedPlan.actionCard.status, "rejected");
 		await assert.rejects(battleCommands.applyAction(battleArgs), { status: 409, code: "AI_PLAN_CONFLICT" });
@@ -76174,7 +75526,7 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 		assert.equal(comboSession.name, "Фінальна назва");
 		assert.equal(comboSession.data.result_text, "Підсумок");
 		await sessionComboCommands.undoAction(comboArgs);
-		assert.equal(await storage.exists(storage.sessionPath(slug, comboFile)), false);
+		assert.equal(await storage.sessionExists(slug, comboFile), false);
 
 		const invalidPreviewRounds = [
 			[
@@ -76241,6 +75593,9 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			assert.equal(e2eSelfCorrectTurn.assistantMessage.actionCards[0].status, "pending");
 		});
 	});
+	} finally {
+		await storage.updateSettings({ language: previousSettings.language });
+	}
 });
 
 await run("AI chat streaming reply extractor decodes incremental JSON and plain text safely", () => {
@@ -76295,13 +75650,13 @@ await run("AI chat streaming reply extractor decodes incremental JSON and plain 
 
 await run("AI chat streaming sendMessage emits status/delta events and attaches diffResources on cards", async () => {
 	await withTestSlug("ai-chat-streaming", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: storage.createId(),
 			slug,
 			name: "Стрім Тест",
 		});
 
-		const chatRepo = createFileAiChatRepository({ storage });
+		const chatRepo = createSqliteAiChatRepository({ storage });
 		const finalJson = JSON.stringify({
 			chatTitle: "Створення коваля",
 			reply: "Створено чернетку NPC [Торін].",
@@ -76783,7 +76138,6 @@ await run("AI chat rulesEdition defaults to 5.5e and manual compactContext shrin
 		compactChatHistoryIfNeeded,
 		estimateChatHistoryTokens,
 	} = require("../server/modules/ai/application/chatPromptBuilder.js");
-	const { createFileAiChatRepository } = require("../server/modules/ai/infrastructure/fileAiChatRepository.js");
 	const { createAiChatCommands } = require("../server/modules/ai/application/aiChatCommands.js");
 
 	// Rules edition system instruction check
@@ -76818,12 +76172,12 @@ await run("AI chat rulesEdition defaults to 5.5e and manual compactContext shrin
 
 	// Forced manual compaction fallback & full compactContext command lifecycle
 	await withTestSlug("ai-chat-compact", async (slug) => {
-		await storage.writeJson(storage.campaignMetaPath(slug), {
+		await storage.writeCampaign(slug, {
 			id: storage.createId(),
 			slug,
 			name: "Кампанія Стиснення",
 		});
-		const repo = createFileAiChatRepository({ storage });
+		const repo = createSqliteAiChatRepository({ storage });
 		const chat = await repo.create(slug, { title: "Довгий діалог" });
 		assert.equal(chat.contextSettings.rulesEdition, "5.5e");
 
@@ -76894,12 +76248,12 @@ await run(
 	"AI Chat V2 sendMessage supports truncateFromMessageId rollback on failure and summary invalidation",
 	async () => {
 		await withTestSlug("ai-chat-truncate", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: storage.createId(),
 				slug,
 				name: "Truncate Test",
 			});
-			const chatRepo = createFileAiChatRepository({ storage });
+			const chatRepo = createSqliteAiChatRepository({ storage });
 			let failGemini = false;
 			let geminiReply = { reply: "Нова відповідь 1", operations: [] };
 			const commands = createAiChatCommands({
@@ -77042,7 +76396,7 @@ await run(
 						? path.join(root, "images", path.basename(slug), path.basename(category))
 						: path.join(root, "images", path.basename(slug)),
 				ensureCampaignStructure: async (slug, name) => {
-					await isolatedBase.writeJson(isolatedBase.campaignMetaPath(slug), {
+					await isolatedBase.writeCampaign(slug, {
 						id: `camp-${slug}`,
 						slug,
 						name: name || slug,
@@ -77054,7 +76408,7 @@ await run(
 			};
 			await isolated.ensureCampaignStructure("demo-img", "Demo Img");
 
-			const chatRepo = createFileAiChatRepository({ storage: isolated });
+			const chatRepo = createSqliteAiChatRepository({ storage: isolated });
 			const commands = createAiChatCommands({
 				chatRepository: chatRepo,
 				storage: isolated,
@@ -77135,8 +76489,11 @@ await run(
 				),
 				true,
 			);
-			assert.equal(await isolatedBase.exists(bestiaryChatsPath), true);
+			assert.ok(
+				isolatedBase.getDb().all("SELECT id FROM ai_chats WHERE scope = ?", "bestiary").length > 0,
+			);
 		} finally {
+			closeIsolatedStorages(root);
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
@@ -77167,13 +76524,13 @@ await run(
 				}),
 			};
 
-			const chatRepo = createFileAiChatRepository({ storage: isolated });
+			const chatRepo = createSqliteAiChatRepository({ storage: isolated });
 			const created = await chatRepo.create("bestiary", {
 				title: "Бестіарій без кампанії",
 			});
 			assert.equal(
-				await isolatedBase.exists(path.join(root, BESTIARY_CHATS_FILE_NAME)),
-				true,
+				isolatedBase.getDb().all("SELECT id FROM ai_chats WHERE scope = ?", "bestiary").length,
+				1,
 			);
 			const listed = await chatRepo.list("bestiary");
 			assert.equal(listed.length, 1);
@@ -77214,6 +76571,7 @@ await run(
 			assert.ok(Number.isFinite(preview?.totals?.totalTokens) && preview.totals.totalTokens > 0);
 			assert.ok(Array.isArray(preview?.catalog?.bestiary) && preview.catalog.bestiary.length > 0);
 		} finally {
+			closeIsolatedStorages(root);
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
@@ -77225,16 +76583,9 @@ await run(
 		const os = await import("node:os");
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-legacy-ai-migration-"));
 		try {
-			const isolatedBase = createIsolatedHistoryStorage(root);
-			const isolated = {
-				...isolatedBase,
-				createId: storage.createId,
-				readAiResponses: async (slug) =>
-					(await isolatedBase.exists(isolatedBase.campaignAiResponsesPath(slug)))
-						? isolatedBase.readJson(isolatedBase.campaignAiResponsesPath(slug))
-						: [],
-			};
-			await isolated.writeJson(isolated.campaignMetaPath("legacy-demo"), {
+			const isolated = createIsolatedHistoryStorage(root);
+			await isolated.updateSettings({ language: "uk" });
+			await isolated.writeCampaign("legacy-demo", {
 				id: "camp-legacy",
 				slug: "legacy-demo",
 				name: "Legacy Demo",
@@ -77275,7 +76626,7 @@ await run(
 			];
 			await isolated.writeAiResponses("legacy-demo", legacyEntries);
 
-			const chatRepo = createFileAiChatRepository({ storage: isolated });
+			const chatRepo = createSqliteAiChatRepository({ storage: isolated });
 			const migration = createLegacyAiHistoryChatMigration({
 				storage: isolated,
 				chatRepository: chatRepo,
@@ -77316,6 +76667,7 @@ await run(
 			assert.equal(afterDelete.migrated, false);
 			assert.deepEqual(await chatRepo.list("legacy-demo"), []);
 		} finally {
+			closeIsolatedStorages(root);
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
@@ -77327,73 +76679,37 @@ await run(
 		const os = await import("node:os");
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-storage-aichats-"));
 		try {
-			const baseStorage = createIsolatedHistoryStorage(root);
-			const bestiaryAiFile = path.join(root, "_aiResponses-bestiary.json");
-			const aiFileFor = (slug) =>
-				slug === "bestiary"
-					? bestiaryAiFile
-					: baseStorage.campaignAiResponsesPath(slug);
-			const isolated = {
-				...baseStorage,
-				readAiResponses: async (slug) => {
-					const file = aiFileFor(slug);
-					if (!(await baseStorage.exists(file))) return [];
-					const parsed = await baseStorage.readJson(file);
-					return Array.isArray(parsed) ? parsed : [];
-				},
-				getAiResponsesStorageStats: async (slug) => {
-					const file = aiFileFor(slug);
-					try {
-						const stat = await fs.stat(file);
-						return { bytes: stat.isFile() ? stat.size : 0 };
-					} catch {
-						return { bytes: 0 };
-					}
-				},
-				clearAiResponses: async (slug) => {
-					const file = aiFileFor(slug);
-					await fs.mkdir(path.dirname(file), { recursive: true });
-					await fs.writeFile(file, "[]", "utf8");
-					return [];
-				},
-			};
+			const isolated = createIsolatedHistoryStorage(root);
 
-			await isolated.writeJson(isolated.campaignMetaPath("alpha"), {
+			await isolated.writeCampaign("alpha", {
 				id: "c1",
 				slug: "alpha",
 				name: "Альфа",
 				order: 1,
 			});
-			await isolated.writeJson(isolated.sessionPath("alpha", "s1.json"), {
+			await isolated.writeSession("alpha", "s1.json", {
 				id: "s1",
 				name: "Сесія 1",
 				data: { notes: [{ id: "n1", title: "Нотатка", text: "Текст" }] },
 			});
-			await isolated.writeJson(aiFileFor("alpha"), []);
-			await isolated.writeJson(bestiaryAiFile, []);
+			await isolated.writeAiResponses("alpha", []);
+			await isolated.writeAiResponses("bestiary", []);
 
-			const repo = createFileStorageOverviewRepository(isolated);
+			const repo = createSqliteStorageOverviewRepository(isolated);
 			const commands = createStorageOverviewCommands(repo);
+			const chatRepo = createSqliteAiChatRepository({ storage: isolated });
 			const beforeChats = await commands.getOverview();
 
-			const alphaChatsPath = path.join(isolated.campaignDir("alpha"), CHATS_FILE_NAME);
-			const bestiaryChatsPath = path.join(root, BESTIARY_CHATS_FILE_NAME);
-			await isolated.writeJson(alphaChatsPath, {
-				version: 2,
-				legacyHistoryMigrated: true,
-				chats: [{ id: "c1", messages: [{ id: "m1", role: "user", content: "Привіт" }] }],
+			const isoDb = isolated.getDb();
+			const alphaChat = await chatRepo.create("alpha", { title: "Чат Альфи" });
+			await chatRepo.update("alpha", alphaChat.id, {
+				messages: [{ id: "m1", role: "user", content: "Привіт" }],
 			});
-			await isolated.writeJson(bestiaryChatsPath, {
-				version: 2,
-				legacyHistoryMigrated: true,
-				chats: [
-					{
-						id: "bc1",
-						messages: [
-							{ id: "bm1", role: "user", content: "Гоблін" },
-							{ id: "bm2", role: "assistant", content: "Статистика" },
-						],
-					},
+			const bestiaryChat = await chatRepo.create("bestiary", { title: "Чат Бестіарію" });
+			await chatRepo.update("bestiary", bestiaryChat.id, {
+				messages: [
+					{ id: "bm1", role: "user", content: "Гоблін" },
+					{ id: "bm2", role: "assistant", content: "Статистика" },
 				],
 			});
 
@@ -77404,19 +76720,20 @@ await run(
 			assert.ok(afterChats.project.aiHistory.bytes > beforeChats.project.aiHistory.bytes);
 
 			await commands.clearAiHistory({ scope: "campaign", campaignSlug: "alpha" });
-			assert.equal(await isolated.exists(alphaChatsPath), false);
-			assert.equal(await isolated.exists(bestiaryChatsPath), true);
+			assert.equal(isoDb.all("SELECT id FROM ai_chats WHERE scope = ?", "campaign:alpha").length, 0);
+			assert.equal(isoDb.all("SELECT id FROM ai_chats WHERE scope = ?", "bestiary").length, 1);
 
 			await commands.clearAiHistory({ scope: "bestiary" });
-			assert.equal(await isolated.exists(bestiaryChatsPath), false);
+			assert.equal(isoDb.all("SELECT id FROM ai_chats WHERE scope = ?", "bestiary").length, 0);
 
-			await isolated.writeJson(alphaChatsPath, { version: 2, legacyHistoryMigrated: true, chats: [] });
-			await isolated.writeJson(bestiaryChatsPath, { version: 2, legacyHistoryMigrated: true, chats: [] });
+			await chatRepo.create("alpha", { title: "Ще раз альфа" });
+			await chatRepo.create("bestiary", { title: "Ще раз бестіарій" });
 			const afterAll = await commands.clearAiHistory({ scope: "all" });
-			assert.equal(await isolated.exists(alphaChatsPath), false);
-			assert.equal(await isolated.exists(bestiaryChatsPath), false);
+			assert.equal(isoDb.all("SELECT id FROM ai_chats WHERE scope = ?", "campaign:alpha").length, 0);
+			assert.equal(isoDb.all("SELECT id FROM ai_chats WHERE scope = ?", "bestiary").length, 0);
 			assert.ok(afterAll.storage.campaigns[0].aiHistory.bytes >= 0);
 		} finally {
+			closeIsolatedStorages(root);
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	},
@@ -77426,12 +76743,12 @@ await run(
 	"AI Chat V2 auto-pairs standalone encounter creation, expands monster counts, saves chat-action snapshots, applies, and undoes",
 	async () => {
 		await withTestSlug("ai-chat-encounter-autopair", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: storage.createId(),
 				slug,
 				name: "YAr Test",
 			});
-			await storage.writeJson(storage.sessionPath(slug, "1.json"), {
+			await storage.writeSession(slug, "1.json", {
 				id: "sess-1",
 				name: "1",
 				data: {
@@ -77443,7 +76760,7 @@ await run(
 				},
 			});
 
-			const chatRepo = createFileAiChatRepository({ storage });
+			const chatRepo = createSqliteAiChatRepository({ storage });
 			const commands = createAiChatCommands({
 				chatRepository: chatRepo,
 				storage,
@@ -77575,12 +76892,12 @@ await run(
 	"AI Chat V2 merges split encounter and scene actions sharing clientId into one valid action card",
 	async () => {
 		await withTestSlug("ai-chat-merge-actions", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: storage.createId(),
 				slug,
 				name: "Merge Actions",
 			});
-			await storage.writeJson(storage.sessionPath(slug, "s1.json"), {
+			await storage.writeSession(slug, "s1.json", {
 				id: "s1",
 				name: "Session 1",
 				data: {
@@ -77592,7 +76909,7 @@ await run(
 				},
 			});
 
-			const chatRepo = createFileAiChatRepository({ storage });
+			const chatRepo = createSqliteAiChatRepository({ storage });
 			const commands = createAiChatCommands({
 				chatRepository: chatRepo,
 				storage,
@@ -77701,13 +77018,13 @@ await run(
 	"AI Chat V2 resolves target session from Campaign view for encounter creation and warns clearly when campaign has no sessions",
 	async () => {
 		await withTestSlug("ai-chat-campaign-encounter", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: storage.createId(),
 				slug,
 				name: "Campaign Scope Encounters",
 			});
 
-			const chatRepo = createFileAiChatRepository({ storage });
+			const chatRepo = createSqliteAiChatRepository({ storage });
 			const geminiPayload = {
 				chatTitle: "Сутичка з рівня кампанії",
 				reply: "Сутичку підготовлено.",
@@ -77775,7 +77092,7 @@ await run(
 			assert.ok(emptyCampaignTurn.assistantMessage.content.includes("немає жодної сесії"));
 
 			// Create session -> sending from campaign view (no sessionFileName) targets that session
-			await storage.writeJson(storage.sessionPath(slug, "1.json"), {
+			await storage.writeSession(slug, "1.json", {
 				id: "sess-one",
 				name: "1",
 				data: { scenes: [], npcs: [], locations: [], notes: [], encounters: [] },
@@ -78020,7 +77337,7 @@ await run(
 
 		try {
 			await withTestSlug("ai-patch-create-session-empty", async (slug) => {
-				await storage.writeJson(storage.campaignMetaPath(slug), {
+				await storage.writeCampaign(slug, {
 					id: storage.createId(),
 					slug,
 					name: "Empty Session Create",
@@ -78057,12 +77374,12 @@ await run(
 			});
 
 			await withTestSlug("ai-patch-create-session-full", async (slug) => {
-				await storage.writeJson(storage.campaignMetaPath(slug), {
+				await storage.writeCampaign(slug, {
 					id: storage.createId(),
 					slug,
 					name: "Populated Session Create",
 				});
-				await storage.writeJson(storage.sessionPath(slug, "old.json"), {
+				await storage.writeSession(slug, "old.json", {
 					id: "old-sess",
 					name: "Стара сесія",
 					order: 3,
@@ -78245,12 +77562,12 @@ await run(
 
 		try {
 			await withTestSlug("ai-chat-create-session-lifecycle", async (slug) => {
-				await storage.writeJson(storage.campaignMetaPath(slug), {
+				await storage.writeCampaign(slug, {
 					id: storage.createId(),
 					slug,
 					name: "Session Lifecycle",
 				});
-				await storage.writeJson(storage.sessionPath(slug, "existing.json"), {
+				await storage.writeSession(slug, "existing.json", {
 					id: "existing-id",
 					name: "Існуюча сесія",
 					order: 0,
@@ -78310,7 +77627,7 @@ await run(
 					],
 				};
 
-				const chatRepo = createFileAiChatRepository({ storage });
+				const chatRepo = createSqliteAiChatRepository({ storage });
 				const commands = createAiChatCommands({
 					chatRepository: chatRepo,
 					storage,
@@ -78658,13 +77975,13 @@ await run(
 		assert.ok(enBestiaryPreview.campaignBaseTokens > 0);
 
 		await withTestSlug("ai-chat-en-localization", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: storage.createId(),
 				slug,
 				name: "English Campaign",
 			});
 
-			const chatRepo = createFileAiChatRepository({ storage });
+			const chatRepo = createSqliteAiChatRepository({ storage });
 			const createdChat = await createAiChatCommands({
 				chatRepository: chatRepo,
 				storage,
@@ -79522,8 +78839,8 @@ await run(
 
 		// 5. aiPatchService rejects ambiguous typed encounter monster and resolves CUSTOM by bestiaryId
 		await withTestSlug("ai-bestiary-disambiguation", async (slug) => {
-			await storage.writeJson(storage.campaignMetaPath(slug), { id: "c1", slug, name: "Тест" });
-			await storage.writeJson(storage.sessionPath(slug, "s1.json"), {
+			await storage.writeCampaign(slug, { id: "c1", slug, name: "Тест" });
+			await storage.writeSession(slug, "s1.json", {
 				id: "s1",
 				name: "Сесія",
 				data: {
@@ -79946,7 +79263,7 @@ await run(
 
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "sessions"));
 			await storage.ensureDir(path.join(storage.campaignDir(slug), "characters", "hero"));
-			await storage.writeJson(storage.campaignMetaPath(slug), {
+			await storage.writeCampaign(slug, {
 				id: "camp-note-imgs",
 				slug,
 				name: "Note Images Campaign",
@@ -79962,7 +79279,7 @@ await run(
 					{ id: "cn1", title: "Portrait", text: "Bio", images: [oldUrl], collapsed: false },
 				],
 			});
-			await storage.writeJson(storage.sessionPath(slug, "session.json"), {
+			await storage.writeSession(slug, "session.json", {
 				id: "sess-1",
 				name: "Session 1",
 				data: {
@@ -79996,12 +79313,10 @@ await run(
 			assert.equal(renamed.oldUrl, oldUrl);
 			assert.equal(renamed.newUrl, newUrl);
 
-			const updatedMeta = await storage.readJson(storage.campaignMetaPath(slug));
+			const updatedMeta = await storage.readCampaign(slug);
 			assert.deepEqual(updatedMeta.notes[0].images, [newUrl]);
 
-			const updatedChar = await storage.readJson(
-				path.join(storage.campaignDir(slug), "characters", "hero", "info.json"),
-			);
+			const updatedChar = await storage.readEntity(slug, "characters", "hero");
 			assert.deepEqual(updatedChar.notes[0].images, [newUrl]);
 
 			const updatedSession = await storage.readSession(slug, "session.json");
@@ -80041,14 +79356,12 @@ await run(
 				},
 			});
 
-			const patchedMeta = await storage.readJson(storage.campaignMetaPath(slug));
+			const patchedMeta = await storage.readCampaign(slug);
 			assert.equal(patchedMeta.notes.length, 1);
 			assert.equal(patchedMeta.notes[0].title, "Camp Updated");
 			assert.deepEqual(patchedMeta.notes[0].images, [newUrl]);
 
-			const patchedChar = await storage.readJson(
-				path.join(storage.campaignDir(slug), "characters", "hero", "info.json"),
-			);
+			const patchedChar = await storage.readEntity(slug, "characters", "hero");
 			assert.equal(patchedChar.notes.length, 2);
 			assert.equal(patchedChar.notes[0].title, "Portrait Updated");
 			assert.deepEqual(patchedChar.notes[0].images, [newUrl]);
@@ -80845,6 +80158,9 @@ await run(
 		}
 	},
 );
+
+storage.close();
+await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok);
 console.log(

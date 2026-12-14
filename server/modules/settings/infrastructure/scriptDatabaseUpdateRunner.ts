@@ -1,11 +1,11 @@
-const { spawn } = require("child_process");
-const { createHash } = require("crypto");
-const fs = require("fs/promises");
-const path = require("path");
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 
-const PROGRESS_LINE_PREFIX = "__PRM_PROGRESS__:";
+export const PROGRESS_LINE_PREFIX = "__PRM_PROGRESS__:";
 
-const DATABASE_UPDATE_STEPS = Object.freeze({
+export const DATABASE_UPDATE_STEPS: Readonly<Record<string, string>> = Object.freeze({
 	"database:update": path.join("scripts", "update-5etools-data.mjs"),
 	"database:download-tokens": path.join(
 		"scripts",
@@ -13,29 +13,30 @@ const DATABASE_UPDATE_STEPS = Object.freeze({
 	),
 });
 
-function hashDatabaseJson(content) {
-	let normalized;
+function hashDatabaseJson(content: Buffer): Buffer {
+	let normalized: string | Buffer;
 	try {
 		normalized = JSON.stringify(JSON.parse(content.toString("utf8")));
 	} catch (error) {
 		if (!(error instanceof SyntaxError)) throw error;
-		// An update can replace malformed local data with valid JSON.
 		normalized = content;
 	}
 	return createHash("sha256").update(normalized).digest();
 }
 
-function createDatabaseFingerprintReader(rootDir) {
+export function createDatabaseFingerprintReader(rootDir: string) {
 	const databaseDir = path.join(rootDir, "database");
 
-	return async function readDatabaseFingerprint() {
-		const files = await fs.readdir(databaseDir, {
-			recursive: true,
-			withFileTypes: true,
-		}).catch((error) => {
-			if (error.code === "ENOENT" && error.path === databaseDir) return [];
-			throw error;
-		});
+	return async function readDatabaseFingerprint(): Promise<string> {
+		const files = await fs
+			.readdir(databaseDir, {
+				recursive: true,
+				withFileTypes: true,
+			})
+			.catch((error: NodeJS.ErrnoException) => {
+				if (error.code === "ENOENT" && error.path === databaseDir) return [];
+				throw error;
+			});
 		const filePaths = files
 			.filter((entry) => entry.isFile())
 			.map((entry) => path.join(entry.parentPath, entry.name))
@@ -43,7 +44,6 @@ function createDatabaseFingerprintReader(rootDir) {
 		const hash = createHash("sha256");
 		for (const filePath of filePaths) {
 			hash.update(JSON.stringify(path.relative(databaseDir, filePath)));
-			// The updater rewrites JSON and only adds missing token files.
 			if (path.extname(filePath) === ".json") {
 				hash.update(hashDatabaseJson(await fs.readFile(filePath)));
 			}
@@ -52,10 +52,10 @@ function createDatabaseFingerprintReader(rootDir) {
 	};
 }
 
-function createLineReader(onLine) {
+function createLineReader(onLine: (line: string) => void) {
 	let buffer = "";
 	return {
-		push(chunk) {
+		push(chunk: unknown) {
 			buffer += String(chunk || "");
 			const lines = buffer.split(/\r?\n/);
 			buffer = lines.pop() ?? "";
@@ -72,13 +72,25 @@ function createLineReader(onLine) {
 	};
 }
 
-function createScriptDatabaseUpdateRunner({
+export function createScriptDatabaseUpdateRunner({
 	rootDir,
 	execPath = process.execPath,
 	spawnImpl = spawn,
+}: {
+	rootDir: string;
+	execPath?: string;
+	spawnImpl?: typeof spawn;
 }) {
-	return async function runStep({ stepId, onProgress, onLog } = {}) {
-		const scriptRelativePath = DATABASE_UPDATE_STEPS[stepId];
+	return async function runStep({
+		stepId,
+		onProgress,
+		onLog,
+	}: {
+		stepId?: string;
+		onProgress?: (progress: unknown) => void;
+		onLog?: (entry: { stream: "stdout" | "stderr"; text: string }) => void;
+	} = {}): Promise<{ exitCode: number }> {
+		const scriptRelativePath = stepId ? DATABASE_UPDATE_STEPS[stepId] : undefined;
 		if (!scriptRelativePath) {
 			throw new Error(`Unknown database update step: ${String(stepId || "")}`);
 		}
@@ -93,9 +105,9 @@ function createScriptDatabaseUpdateRunner({
 				env: { ...process.env, PRM_PROGRESS: "1" },
 				stdio: ["ignore", "pipe", "pipe"],
 				windowsHide: true,
-			});
+			}) as ChildProcess;
 
-			const handleStdoutLine = (rawLine) => {
+			const handleStdoutLine = (rawLine: string) => {
 				const line = rawLine.replace(/\r$/, "");
 				if (line.startsWith(PROGRESS_LINE_PREFIX)) {
 					const jsonText = line.slice(PROGRESS_LINE_PREFIX.length);
@@ -115,7 +127,7 @@ function createScriptDatabaseUpdateRunner({
 				}
 			};
 
-			const handleStderrLine = (rawLine) => {
+			const handleStderrLine = (rawLine: string) => {
 				const line = rawLine.replace(/\r$/, "");
 				if (!line.trim()) return;
 				lastStderrLine = line.trim();
@@ -159,10 +171,3 @@ function createScriptDatabaseUpdateRunner({
 		});
 	};
 }
-
-module.exports = {
-	PROGRESS_LINE_PREFIX,
-	DATABASE_UPDATE_STEPS,
-	createDatabaseFingerprintReader,
-	createScriptDatabaseUpdateRunner,
-};

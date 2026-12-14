@@ -7,7 +7,7 @@ const http = require("http");
 const path = require("path");
 const os = require("os");
 const fs = require("fs/promises");
-const storage = require("./storage");
+const storage = require("./storage.ts").default;
 const { realtimeMiddleware, setupRealtime } = require("./realtime");
 
 const app = express();
@@ -76,7 +76,8 @@ app.use((err, _req, res, _next) => {
 });
 
 storage
-	.ensureDir(storage.CAMPAIGNS_DIR)
+	.initializeStorage()
+	.then(() => storage.ensureDir(storage.IMAGES_DIR))
 	.then(() => require("./aiResponseHistoryService").recoverPendingChatPlans((error) => console.error(error.message)))
 	.then(() => {
 		const server = http.createServer(app);

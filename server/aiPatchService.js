@@ -1,4 +1,4 @@
-const storage = require("./storage");
+const storage = require("./storage.ts").default;
 const { randomUUID } = require("node:crypto");
 const {
 	compactBestiaryParticipant,
@@ -10,7 +10,7 @@ const {
 	setLinkedParticipantName,
 } = require("../shared/encounterBestiary.mjs");
 const { createSessionCommands } = require("./modules/session/application/sessionCommands");
-const { createFileSessionRepository } = require("./modules/session/infrastructure/fileSessionRepository");
+const { createSqliteSessionRepository } = require("./modules/session/infrastructure/sqliteSessionRepository.ts");
 const { normalizeCustomMonster } = require("./aiCustomMonsterService");
 const {
 	coerceAiText: asText,
@@ -30,7 +30,7 @@ function invalidAiPlan(message) {
 }
 
 const TYPED_BESTIARY_SOURCE = Symbol("typed Bestiary source");
-const typedSessionRepository = createFileSessionRepository(storage);
+const typedSessionRepository = createSqliteSessionRepository(storage);
 const typedSessionCommands = createSessionCommands(typedSessionRepository);
 
 function hasOwn(value, key) {
@@ -3364,10 +3364,7 @@ function applyPendingEncounterLinks(state) {
 
 async function persistChangedCampaignMeta(state, changes) {
 	if (changes.campaignMetaChanged && state.campaignMeta) {
-		await storage.writeJson(
-			storage.campaignMetaPath(state.campaignSlug),
-			state.campaignMeta,
-		);
+		await storage.writeCampaign(state.campaignSlug, state.campaignMeta);
 	}
 }
 
@@ -3375,10 +3372,7 @@ async function persistChangedSession(state, changes, sessionFile) {
 	const effectiveFile = asText(state.sessionFile || sessionFile);
 	if (changes.sessionDataChanged && state.sessionData && effectiveFile) {
 		if (state.typedPlan) return typedSessionRepository.write(state.campaignSlug, effectiveFile, state.sessionData);
-		await storage.writeJson(
-			storage.sessionPath(state.campaignSlug, effectiveFile),
-			state.sessionData,
-		);
+		await storage.writeSession(state.campaignSlug, effectiveFile, state.sessionData);
 		return { ...state.sessionData, fileName: effectiveFile };
 	}
 	return null;

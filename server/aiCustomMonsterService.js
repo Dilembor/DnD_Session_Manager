@@ -1,4 +1,4 @@
-const storage = require("./storage");
+const storage = require("./storage.ts").default;
 const {
 	coerceAiText: asText,
 	sanitizeAiName: sanitizeMonsterName,

@@ -1,6 +1,6 @@
 const fs = require("fs/promises");
 const path = require("path");
-const storage = require("../../../storage");
+const storage = require("../../../storage.ts").default;
 
 const MAX_AI_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_AI_IMAGES = 4;

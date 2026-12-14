@@ -1,22 +1,22 @@
 const express = require("express");
 const router = express.Router();
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const { historyService } = require("../modules/history/runtime");
 const {
 	CAMPAIGN_ENTITY_TYPES,
 	createCampaignEntityCommands,
 } = require("../modules/campaign/application/campaignEntityCommands");
 const {
-	createFileCampaignEntityRepository,
-} = require("../modules/campaign/infrastructure/fileCampaignEntityRepository");
+	createSqliteCampaignEntityRepository,
+} = require("../modules/campaign/infrastructure/sqliteCampaignEntityRepository.ts");
 const {
 	createCampaignCommands,
 } = require("../modules/campaign/application/campaignCommands");
 const {
-	createFileCampaignRepository,
-} = require("../modules/campaign/infrastructure/fileCampaignRepository");
+	createSqliteCampaignRepository,
+} = require("../modules/campaign/infrastructure/sqliteCampaignRepository.ts");
 const { createTransferCampaignEntity } = require("../modules/campaign/application/transferCampaignEntity");
-const { createFileEntityTransferRepository } = require("../modules/campaign/infrastructure/fileEntityTransferRepository");
+const { createSqliteEntityTransferRepository } = require("../modules/campaign/infrastructure/sqliteEntityTransferRepository.ts");
 const {
 	validateCampaignCreate,
 	validateCampaignPatch,
@@ -30,14 +30,14 @@ const {
 	validateHistoryRestoreRequest,
 } = require("../modules/history/http/historyRequestSchemas.ts");
 
-const campaignEntityRepository = createFileCampaignEntityRepository(storage);
+const campaignEntityRepository = createSqliteCampaignEntityRepository(storage);
 const campaignEntityCommands = createCampaignEntityCommands(
 	campaignEntityRepository,
 );
 const campaignCommands = createCampaignCommands(
-	createFileCampaignRepository(storage),
+	createSqliteCampaignRepository(storage),
 );
-const transferCampaignEntity = createTransferCampaignEntity(createFileEntityTransferRepository(storage));
+const transferCampaignEntity = createTransferCampaignEntity(createSqliteEntityTransferRepository(storage));
 const validateEntityMoveBody = validateBody(validateEntityMove);
 
 router.post("/:slug/entities/:type/transfer", async (req, res, next) => {

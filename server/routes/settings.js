@@ -1,32 +1,32 @@
 const express = require("express");
 const path = require("path");
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	createSettingsCommands,
 } = require("../modules/settings/application/settingsCommands");
 const {
-	createFileSettingsRepository,
-} = require("../modules/settings/infrastructure/fileSettingsRepository");
+	createSqliteSettingsRepository,
+} = require("../modules/settings/infrastructure/sqliteSettingsRepository.ts");
 const {
 	createStorageOverviewCommands,
 } = require("../modules/settings/application/storageOverviewCommands");
 const {
-	createFileStorageOverviewRepository,
-} = require("../modules/settings/infrastructure/fileStorageOverviewRepository");
+	createSqliteStorageOverviewRepository,
+} = require("../modules/settings/infrastructure/sqliteStorageOverviewRepository.ts");
 const {
 	createDatabaseUpdateCommands,
 } = require("../modules/settings/application/databaseUpdateCommands");
 const {
 	createDatabaseFingerprintReader,
 	createScriptDatabaseUpdateRunner,
-} = require("../modules/settings/infrastructure/scriptDatabaseUpdateRunner");
+} = require("../modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts");
 
 const router = express.Router();
 const settingsCommands = createSettingsCommands(
-	createFileSettingsRepository(storage),
+	createSqliteSettingsRepository(storage),
 );
 const storageOverviewCommands = createStorageOverviewCommands(
-	createFileStorageOverviewRepository(storage),
+	createSqliteStorageOverviewRepository(storage),
 );
 const rootDir = path.join(__dirname, "..", "..");
 const databaseUpdateCommands = createDatabaseUpdateCommands({

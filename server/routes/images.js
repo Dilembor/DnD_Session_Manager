@@ -1,15 +1,15 @@
 const express = require("express");
 const multer = require("multer");
-const storage = require("../storage");
+const storage = require("../storage.ts").default;
 const {
 	createImageCommands,
 } = require("../modules/images/application/imageCommands");
 const {
-	createFileImageRepository,
-} = require("../modules/images/infrastructure/fileImageRepository");
+	createImageRepository,
+} = require("../modules/images/infrastructure/imageRepository.ts");
 
 const router = express.Router();
-const imageRepository = createFileImageRepository(storage);
+const imageRepository = createImageRepository(storage);
 const imageCommands = createImageCommands(imageRepository);
 
 const upload = multer({
