@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import {
@@ -80579,6 +80580,269 @@ await run(
 			createdResult.session.data.scenes[0].encounterId,
 			"enc-created-1",
 		);
+	},
+);
+
+await run(
+	"SQLite core supports WAL, foreign key cascades, nested savepoints, and FTS5 Ukrainian search",
+	async () => {
+		const { openSqliteDatabase } = await import(
+			"../server/db/sqliteClient.ts"
+		);
+		const { initializeSchema, SQLITE_SCHEMA_VERSION } = await import(
+			"../server/db/schema.ts"
+		);
+		const {
+			deleteCampaignFts,
+			deleteFtsResource,
+			reindexCampaignFts,
+			searchCampaignFts,
+		} = await import("../server/db/searchIndex.ts");
+
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-core-"));
+		const dbPath = path.join(tempDir, "test.sqlite");
+		const db = openSqliteDatabase(dbPath);
+		try {
+			assert.equal(db.isOpen(), true);
+			assert.equal(db.getPath(), dbPath);
+			initializeSchema(db);
+
+			const versionRow = db.get(
+				"SELECT value_json FROM schema_meta WHERE key = ?",
+				"schema_version",
+			);
+			assert.equal(Object.getPrototypeOf(versionRow), Object.prototype);
+			assert.equal(JSON.parse(versionRow.value_json), SQLITE_SCHEMA_VERSION);
+
+			const fkRow = db.get("PRAGMA foreign_keys");
+			assert.equal(fkRow.foreign_keys, 1);
+
+			// Nested transaction with inner savepoint rollback + outer commit
+			db.transaction(() => {
+				db.run(
+					`INSERT INTO campaigns (slug, id, name, data_json) VALUES (?, ?, ?, ?)`,
+					"camp-1",
+					"1",
+					"Кампанія Один",
+					JSON.stringify({ id: 1, slug: "camp-1", name: "Кампанія Один", notes: [{ title: "Портал", text: "Стародавні руїни" }] }),
+				);
+				db.run(
+					`INSERT INTO campaign_entities (campaign_slug, type, slug, id, display_name, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+					"camp-1",
+					"npc",
+					"ilara",
+					"npc-1",
+					"Ілара Вельн",
+					JSON.stringify({ id: "npc-1", slug: "ilara", firstName: "Ілара", lastName: "Вельн", description: "Травниця біля річки" }),
+				);
+				assert.throws(() => {
+					db.transaction(() => {
+						db.run(
+							`INSERT INTO sessions (campaign_slug, file_name, id, name, data_json) VALUES (?, ?, ?, ?, ?)`,
+							"camp-1",
+							"rolled-back.json",
+							"s-rb",
+							"Не повинно зберегтися",
+							"{}",
+						);
+						throw new Error("savepoint abort");
+					});
+				}, /savepoint abort/);
+				db.run(
+					`INSERT INTO sessions (campaign_slug, file_name, id, name, data_json) VALUES (?, ?, ?, ?, ?)`,
+					"camp-1",
+					"session-1.json",
+					"s-1",
+					"Перша сесія",
+					JSON.stringify({ id: "s-1", name: "Перша сесія", data: { result_text: "Врятовано караван" } }),
+				);
+			});
+
+			assert.equal(
+				db.all("SELECT file_name FROM sessions WHERE campaign_slug = ?", "camp-1").length,
+				1,
+			);
+
+			// FK ON UPDATE CASCADE
+			db.run("UPDATE campaigns SET slug = ? WHERE slug = ?", "camp-renamed", "camp-1");
+			assert.equal(
+				db.all("SELECT campaign_slug FROM campaign_entities WHERE campaign_slug = ?", "camp-renamed").length,
+				1,
+			);
+			assert.equal(
+				db.all("SELECT campaign_slug FROM sessions WHERE campaign_slug = ?", "camp-renamed").length,
+				1,
+			);
+
+			// FTS5 reindex + search + delete
+			reindexCampaignFts(db, "camp-renamed");
+			const hits = searchCampaignFts(db, "camp-renamed", "караван");
+			assert.equal(hits.length, 1);
+			assert.equal(hits[0].resourceType, "session");
+			assert.equal(hits[0].resourceKey, "session-1.json");
+
+			const ukEntityHits = searchCampaignFts(db, "camp-renamed", "Травниця");
+			assert.equal(ukEntityHits.length, 1);
+			assert.equal(ukEntityHits[0].resourceType, "entity:npc");
+
+			deleteFtsResource(db, "camp-renamed", "session", "session-1.json");
+			assert.equal(searchCampaignFts(db, "camp-renamed", "караван").length, 0);
+
+			// FK ON DELETE CASCADE + FTS cleanup
+			db.run("DELETE FROM campaigns WHERE slug = ?", "camp-renamed");
+			deleteCampaignFts(db, "camp-renamed");
+			assert.equal(db.all("SELECT * FROM campaign_entities").length, 0);
+			assert.equal(db.all("SELECT * FROM sessions").length, 0);
+		} finally {
+			db.close();
+			assert.equal(db.isOpen(), false);
+			await fs.rm(tempDir, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"migrateLegacyJsonToSqlite migrates complete legacy JSON tree once and preserves images",
+	async () => {
+		const { openSqliteDatabase } = await import(
+			"../server/db/sqliteClient.ts"
+		);
+		const { initializeSchema } = await import(
+			"../server/db/schema.ts"
+		);
+		const { migrateLegacyJsonToSqlite } = await import(
+			"../server/db/migrateFromJson.ts"
+		);
+		const { searchCampaignFts } = await import(
+			"../server/db/searchIndex.ts"
+		);
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-migrate-"));
+		const writeLegacyJson = async (relPath, data) => {
+			const fullPath = path.join(tempRoot, relPath);
+			await fs.mkdir(path.dirname(fullPath), { recursive: true });
+			await fs.writeFile(fullPath, JSON.stringify(data, null, 2), "utf8");
+		};
+		const writeLegacyGz = async (relPath, data) => {
+			const fullPath = path.join(tempRoot, relPath);
+			await fs.mkdir(path.dirname(fullPath), { recursive: true });
+			const buf = await new Promise((resolve, reject) =>
+				zlib.gzip(Buffer.from(JSON.stringify(data), "utf8"), (e, r) => (e ? reject(e) : resolve(r))),
+			);
+			await fs.writeFile(fullPath, buf);
+		};
+
+		try {
+			await writeLegacyJson("settings.json", { language: "uk", theme: "dark" });
+			await writeLegacyJson("custom-bestiary.json", {
+				monster: [{ id: "m-1", name: "Лісовик", source: "CUSTOM" }],
+			});
+			await writeLegacyJson("favorites.json", [{ source: "CUSTOM", name: "Лісовик" }]);
+			await writeLegacyJson("_aiResponses-bestiary.json", [
+				{ id: "br-1", text: "Згенеровано Лісовика", status: "completed", createdAt: "2026-01-01T00:00:00.000Z" },
+			]);
+			await writeLegacyJson("_aiChats-bestiary.json", {
+				version: 2,
+				legacyHistoryMigrated: true,
+				chats: [{ id: "chat-b1", title: "Монстри", updatedAt: 1000, messages: [] }],
+			});
+			await writeLegacyJson("_applicationChangeHistory.json", {
+				version: 1,
+				revision: 3,
+				past: [{ id: "tx-app-1" }],
+				future: [],
+			});
+			await writeLegacyJson("_ai-plan-pending/plan-1.json", {
+				id: "plan-1",
+				campaign: "amber",
+				resources: [],
+			});
+			await writeLegacyGz("_history-pending/campaign-amber/tx-p1.json.gz", { id: "tx-p1" });
+			await writeLegacyGz("_history-tombstones/tx-t1/0-before.json.gz", { slug: "old" });
+			await writeLegacyGz("_history-tombstones/tx-t1/0-before.tree.json.gz", { exists: false, entries: [] });
+
+			await writeLegacyJson("campaigns/amber/_campaign.json", {
+				id: 0,
+				slug: "amber",
+				name: "Бурштиновий шлях",
+				order: 2,
+			});
+			await writeLegacyJson("campaigns/amber/npc/guard/info.json", {
+				id: "npc-guard",
+				firstName: "Тарас",
+				lastName: "Вартовий",
+				description: "Стоїть на воротах",
+			});
+			await writeLegacyJson("campaigns/amber/sessions/session-1.json", {
+				id: "sess-1",
+				name: "Засідка на дорозі",
+				order: 1,
+				data: { scenes: [{ id: "sc-1", texts: { summary: "Міст через яр" } }] },
+			});
+			await writeLegacyJson("campaigns/amber/_aiResponses.json", [
+				{ id: "cr-1", text: "Опис сцени", status: "completed", createdAt: "2026-01-02T00:00:00.000Z" },
+			]);
+			await writeLegacyJson("campaigns/amber/_aiChats.json", {
+				version: 2,
+				legacyHistoryMigrated: false,
+				chats: [{ id: "chat-c1", title: "Сцени", updatedAt: 2000, messages: [] }],
+			});
+			await writeLegacyJson("campaigns/amber/_changeHistory.json", {
+				version: 1,
+				revision: 5,
+				past: [],
+				future: [],
+			});
+
+			const imgPath = path.join(tempRoot, "images", "amber", "scenes", "bridge.png");
+			await fs.mkdir(path.dirname(imgPath), { recursive: true });
+			await fs.writeFile(imgPath, Buffer.from("png-bytes"));
+
+			const db = openSqliteDatabase(path.join(tempRoot, "prm.sqlite"));
+			try {
+				initializeSchema(db);
+				const receipt = await migrateLegacyJsonToSqlite({ dataDir: tempRoot, db });
+				assert.equal(receipt.migrated, true);
+				assert.deepEqual(receipt.counts, {
+					campaigns: 1,
+					entities: 1,
+					sessions: 1,
+					customMonsters: 1,
+					favorites: 1,
+					settings: 1,
+					aiResponses: 2,
+					aiChats: 2,
+					aiPlanJournals: 1,
+					historyJournals: 2,
+					historyPending: 1,
+					historyTombstones: 2,
+				});
+
+				// Numeric 0 campaign ID preserved in JSON
+				const campRow = db.get("SELECT id, data_json FROM campaigns WHERE slug = ?", "amber");
+				assert.equal(campRow.id, "0");
+				assert.equal(JSON.parse(campRow.data_json).id, 0);
+
+				// FTS5 populated during migration
+				assert.equal(searchCampaignFts(db, "amber", "воротах").length, 1);
+				assert.equal(searchCampaignFts(db, "amber", "Міст").length, 1);
+
+				// Images untouched on disk & legacy JSON moved to _migration-backups
+				assert.equal((await fs.readFile(imgPath)).toString(), "png-bytes");
+				assert.ok(receipt.backupDir);
+				await fs.access(path.join(receipt.backupDir, "settings.json"));
+				await assert.rejects(() => fs.access(path.join(tempRoot, "settings.json")));
+
+				// Idempotent second run
+				const second = await migrateLegacyJsonToSqlite({ dataDir: tempRoot, db });
+				assert.equal(second.appliedAt, receipt.appliedAt);
+				assert.equal(db.all("SELECT * FROM campaigns").length, 1);
+			} finally {
+				db.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
 	},
 );
 

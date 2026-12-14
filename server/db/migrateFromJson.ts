@@ -1,0 +1,874 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
+import type { SqliteDatabase } from "./sqliteClient.ts";
+import {
+	upsertCampaignFts,
+	upsertEntityFts,
+	upsertSessionFts,
+} from "./searchIndex.ts";
+
+const gunzip = promisify(zlib.gunzip);
+
+export const JSON_TO_SQLITE_MIGRATION_KEY = "json_to_sqlite_v1";
+
+export interface MigrationCounts {
+	campaigns: number;
+	entities: number;
+	sessions: number;
+	customMonsters: number;
+	favorites: number;
+	settings: number;
+	aiResponses: number;
+	aiChats: number;
+	aiPlanJournals: number;
+	historyJournals: number;
+	historyPending: number;
+	historyTombstones: number;
+}
+
+export interface MigrationReceipt {
+	version: number;
+	migrated: boolean;
+	reason?: string;
+	appliedAt: string;
+	backupDir?: string;
+	counts: MigrationCounts;
+}
+
+export interface MigrateLegacyJsonOptions {
+	dataDir: string;
+	db: SqliteDatabase;
+	normalizeCustomBestiaryMonster?: (monster: Record<string, unknown>) => Record<string, unknown>;
+	normalizeSettings?: (settings: Record<string, unknown>) => Record<string, unknown>;
+	normalizeAiResponses?: (raw: unknown) => Record<string, unknown>[];
+}
+
+const ENTITY_TYPES = ["characters", "npc", "locations"] as const;
+const LEGACY_ENTRIES = [
+	"campaigns",
+	"settings.json",
+	"custom-bestiary.json",
+	"favorites.json",
+	"_aiResponses-bestiary.json",
+	"_aiChats-bestiary.json",
+	"_applicationChangeHistory.json",
+	"_history-pending",
+	"_history-tombstones",
+	"_ai-plan-pending",
+	"_schema.json",
+] as const;
+
+async function pathExists(targetPath: string): Promise<boolean> {
+	try {
+		await fs.access(targetPath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function stripUpdatedAtFields(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map(stripUpdatedAtFields);
+	}
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value)
+			.filter(([key]) => key !== "updatedAt")
+			.map(([key, entryValue]) => [key, stripUpdatedAtFields(entryValue)]),
+	);
+}
+
+async function readJsonSafe(filePath: string): Promise<unknown> {
+	const raw = await fs.readFile(filePath, "utf8");
+	return stripUpdatedAtFields(JSON.parse(raw));
+}
+
+async function readJsonGzSafe(filePath: string): Promise<unknown> {
+	const compressed = await fs.readFile(filePath);
+	const raw = (await gunzip(compressed)).toString("utf8");
+	return JSON.parse(raw);
+}
+
+async function renameWithRetry(oldPath: string, newPath: string, retries = 12, delay = 50): Promise<void> {
+	for (let i = 0; i < retries; i++) {
+		try {
+			await fs.rename(oldPath, newPath);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException)?.code;
+			if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && i < retries - 1) {
+				await new Promise((resolve) => setTimeout(resolve, delay * (i + 1)));
+				continue;
+			}
+			throw error;
+		}
+	}
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+	return value && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
+}
+
+function computeDisplayName(entity: Record<string, unknown>, fallbackSlug: string): string {
+	const first = typeof entity.firstName === "string" ? entity.firstName : "";
+	const last = typeof entity.lastName === "string" ? entity.lastName : "";
+	const person = `${first} ${last}`.trim();
+	return String(entity.name || person || entity.slug || fallbackSlug || "");
+}
+
+function isRestoreArtifactName(name: string): boolean {
+	return /^\..+\.history-restore-[a-f0-9]+\.(stage|previous)$/.test(name);
+}
+
+interface CollectedLegacyData {
+	campaigns: Array<{
+		slug: string;
+		meta: Record<string, unknown>;
+		entities: Array<{ type: string; slug: string; data: Record<string, unknown> }>;
+		sessions: Array<{ fileName: string; data: Record<string, unknown> }>;
+		aiResponses: Record<string, unknown>[];
+		aiChats: Record<string, unknown>[];
+		legacyChatMigrated: boolean;
+		changeHistory: Record<string, unknown> | null;
+	}>;
+	customMonsters: Record<string, unknown>[];
+	favorites: Array<{ source: string; name: string }>;
+	settings: Record<string, unknown> | null;
+	bestiaryAiResponses: Record<string, unknown>[];
+	bestiaryAiChats: Record<string, unknown>[];
+	bestiaryLegacyChatMigrated: boolean;
+	applicationHistory: Record<string, unknown> | null;
+	aiPlanJournals: Array<{ id: string; campaign: string; data: Record<string, unknown> }>;
+	historyPending: Array<{ scope: string; transactionId: string; key: string; data: unknown }>;
+	historyTombstones: Array<{ transactionId: string; key: string; kind: string; data: unknown }>;
+	presentEntries: string[];
+}
+
+function parseAiChatsDoc(raw: unknown): { chats: Record<string, unknown>[]; legacyHistoryMigrated: boolean } {
+	if (Array.isArray(raw)) {
+		return {
+			chats: raw.filter((item): item is Record<string, unknown> => Boolean(asRecord(item))),
+			legacyHistoryMigrated: false,
+		};
+	}
+	const record = asRecord(raw);
+	if (!record) return { chats: [], legacyHistoryMigrated: false };
+	const chats = Array.isArray(record.chats)
+		? record.chats.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)))
+		: [];
+	return {
+		chats,
+		legacyHistoryMigrated: Boolean(record.legacyHistoryMigrated),
+	};
+}
+
+function extractAiResponsesList(
+	raw: unknown,
+	normalizeAiResponses?: (raw: unknown) => Record<string, unknown>[],
+): Record<string, unknown>[] {
+	if (normalizeAiResponses) {
+		return normalizeAiResponses(raw);
+	}
+	const list = Array.isArray(raw)
+		? raw
+		: (asRecord(raw)?.responses as unknown[] | undefined) || [];
+	return list.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)));
+}
+
+async function readPendingHistoryDir(
+	pendingRoot: string,
+	out: Array<{ scope: string; transactionId: string; key: string; data: unknown }>,
+): Promise<void> {
+	if (!(await pathExists(pendingRoot))) return;
+	const scopeDirs = await fs.readdir(pendingRoot, { withFileTypes: true });
+	for (const scopeEntry of scopeDirs) {
+		if (!scopeEntry.isDirectory()) continue;
+		const scopeDir = path.join(pendingRoot, scopeEntry.name);
+		const scope =
+			scopeEntry.name === "application"
+				? "application"
+				: scopeEntry.name.startsWith("campaign-")
+					? `campaign:${scopeEntry.name.slice("campaign-".length)}`
+					: scopeEntry.name;
+		const entries = await fs.readdir(scopeDir, { withFileTypes: true });
+		for (const entry of entries) {
+			if (entry.isFile() && entry.name.endsWith(".json.gz")) {
+				const transactionId = entry.name.slice(0, -".json.gz".length);
+				try {
+					const data = await readJsonGzSafe(path.join(scopeDir, entry.name));
+					out.push({ scope, transactionId, key: "", data });
+				} catch {
+					// Skip corrupted pending recovery artifact.
+				}
+			} else if (entry.isDirectory() && entry.name.endsWith(".trees")) {
+				const transactionId = entry.name.slice(0, -".trees".length);
+				const treeDir = path.join(scopeDir, entry.name);
+				const treeFiles = await fs.readdir(treeDir, { withFileTypes: true });
+				for (const treeFile of treeFiles) {
+					if (!treeFile.isFile() || !treeFile.name.endsWith(".tree.json.gz")) continue;
+					const key = treeFile.name.slice(0, -".tree.json.gz".length);
+					try {
+						const data = await readJsonGzSafe(path.join(treeDir, treeFile.name));
+						out.push({ scope, transactionId, key, data });
+					} catch {
+						// Skip corrupted pending tree archive.
+					}
+				}
+			}
+		}
+	}
+}
+
+async function readTombstonesDir(
+	tombstonesRoot: string,
+	out: Array<{ transactionId: string; key: string; kind: string; data: unknown }>,
+): Promise<void> {
+	if (!(await pathExists(tombstonesRoot))) return;
+	const txDirs = await fs.readdir(tombstonesRoot, { withFileTypes: true });
+	for (const txEntry of txDirs) {
+		if (!txEntry.isDirectory()) continue;
+		const transactionId = txEntry.name;
+		const txDir = path.join(tombstonesRoot, transactionId);
+		const files = await fs.readdir(txDir, { withFileTypes: true });
+		for (const file of files) {
+			if (!file.isFile()) continue;
+			if (file.name.endsWith(".tree.json.gz")) {
+				const key = file.name.slice(0, -".tree.json.gz".length);
+				try {
+					const data = await readJsonGzSafe(path.join(txDir, file.name));
+					out.push({ transactionId, key, kind: "tree", data });
+				} catch {
+					// Skip corrupted tombstone tree archive.
+				}
+			} else if (file.name.endsWith(".json.gz")) {
+				const key = file.name.slice(0, -".json.gz".length);
+				try {
+					const data = await readJsonGzSafe(path.join(txDir, file.name));
+					out.push({ transactionId, key, kind: "snapshot", data });
+				} catch {
+					// Skip corrupted tombstone snapshot.
+				}
+			}
+		}
+	}
+}
+
+async function collectLegacyData(
+	dataDir: string,
+	options: MigrateLegacyJsonOptions,
+): Promise<CollectedLegacyData> {
+	const presentEntries: string[] = [];
+	for (const name of LEGACY_ENTRIES) {
+		if (await pathExists(path.join(dataDir, name))) {
+			presentEntries.push(name);
+		}
+	}
+
+	const collected: CollectedLegacyData = {
+		campaigns: [],
+		customMonsters: [],
+		favorites: [],
+		settings: null,
+		bestiaryAiResponses: [],
+		bestiaryAiChats: [],
+		bestiaryLegacyChatMigrated: false,
+		applicationHistory: null,
+		aiPlanJournals: [],
+		historyPending: [],
+		historyTombstones: [],
+		presentEntries,
+	};
+
+	if (presentEntries.length === 0) {
+		return collected;
+	}
+
+	// Settings
+	const settingsPath = path.join(dataDir, "settings.json");
+	if (await pathExists(settingsPath)) {
+		try {
+			const raw = asRecord(await readJsonSafe(settingsPath));
+			if (raw) {
+				collected.settings = options.normalizeSettings ? options.normalizeSettings(raw) : raw;
+			}
+		} catch {
+			// Ignore malformed settings file; defaults apply.
+		}
+	}
+
+	// Custom Bestiary
+	const bestiaryPath = path.join(dataDir, "custom-bestiary.json");
+	if (await pathExists(bestiaryPath)) {
+		try {
+			const raw = await readJsonSafe(bestiaryPath);
+			const rawList = Array.isArray(raw)
+				? raw
+				: (asRecord(raw)?.monster as unknown[] | undefined) ||
+					(asRecord(raw)?.monsters as unknown[] | undefined) ||
+					(asRecord(raw)?.results as unknown[] | undefined) ||
+					[];
+			const seenIds = new Set<string>();
+			const seenNames = new Set<string>();
+			for (const item of rawList) {
+				const record = asRecord(item);
+				if (!record) continue;
+				const normalized = options.normalizeCustomBestiaryMonster
+					? options.normalizeCustomBestiaryMonster(record)
+					: { ...record, source: "CUSTOM" };
+				const name = String(normalized.name || "").trim();
+				if (!name) continue;
+				const nameKey = name.toLowerCase();
+				if (seenNames.has(nameKey)) continue;
+				seenNames.add(nameKey);
+				let id = String(normalized.id || crypto.randomUUID());
+				if (seenIds.has(id)) id = crypto.randomUUID();
+				seenIds.add(id);
+				collected.customMonsters.push({ ...normalized, id, name, source: "CUSTOM" });
+			}
+		} catch {
+			// Skip unreadable custom bestiary.
+		}
+	}
+
+	// Favorites
+	const favoritesPath = path.join(dataDir, "favorites.json");
+	if (await pathExists(favoritesPath)) {
+		try {
+			const raw = await readJsonSafe(favoritesPath);
+			if (Array.isArray(raw)) {
+				const seen = new Set<string>();
+				for (const item of raw) {
+					const rec = asRecord(item);
+					if (!rec) continue;
+					const source = String(rec.source || "").trim();
+					const name = String(rec.name || "").trim();
+					if (!source || !name) continue;
+					const key = `${source}\u0000${name}`;
+					if (seen.has(key)) continue;
+					seen.add(key);
+					collected.favorites.push({ source, name });
+				}
+			}
+		} catch {
+			// Skip unreadable favorites.
+		}
+	}
+
+	// Bestiary AI responses (canonical + legacy fallback)
+	const rootBestiaryAiPath = path.join(dataDir, "_aiResponses-bestiary.json");
+	const legacyBestiaryAiPath = path.join(dataDir, "campaigns", "bestiary", "_aiResponses.json");
+	const chosenBestiaryAiPath = (await pathExists(rootBestiaryAiPath))
+		? rootBestiaryAiPath
+		: (await pathExists(legacyBestiaryAiPath))
+			? legacyBestiaryAiPath
+			: null;
+	if (chosenBestiaryAiPath) {
+		try {
+			collected.bestiaryAiResponses = extractAiResponsesList(
+				await readJsonSafe(chosenBestiaryAiPath),
+				options.normalizeAiResponses,
+			);
+		} catch {
+			// Skip unreadable bestiary AI responses.
+		}
+	}
+
+	// Bestiary AI chats
+	const bestiaryChatsPath = path.join(dataDir, "_aiChats-bestiary.json");
+	if (await pathExists(bestiaryChatsPath)) {
+		try {
+			const parsed = parseAiChatsDoc(await readJsonSafe(bestiaryChatsPath));
+			collected.bestiaryAiChats = parsed.chats;
+			collected.bestiaryLegacyChatMigrated = parsed.legacyHistoryMigrated;
+		} catch {
+			// Skip unreadable bestiary chats.
+		}
+	}
+
+	// Application change history
+	const appHistoryPath = path.join(dataDir, "_applicationChangeHistory.json");
+	if (await pathExists(appHistoryPath)) {
+		try {
+			const raw = asRecord(await readJsonSafe(appHistoryPath));
+			if (raw) collected.applicationHistory = raw;
+		} catch {
+			// Skip unreadable app history.
+		}
+	}
+
+	// AI plan pending journals
+	const aiPlanPendingDir = path.join(dataDir, "_ai-plan-pending");
+	if (await pathExists(aiPlanPendingDir)) {
+		const entries = await fs.readdir(aiPlanPendingDir, { withFileTypes: true });
+		for (const entry of entries) {
+			if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+			try {
+				const raw = asRecord(await readJsonSafe(path.join(aiPlanPendingDir, entry.name)));
+				if (!raw) continue;
+				const id = String(raw.id || decodeURIComponent(entry.name.slice(0, -".json".length)));
+				const campaign = String(raw.campaign || "");
+				collected.aiPlanJournals.push({ id, campaign, data: raw });
+			} catch {
+				// Skip unreadable plan journal.
+			}
+		}
+	}
+
+	await readPendingHistoryDir(path.join(dataDir, "_history-pending"), collected.historyPending);
+	await readTombstonesDir(path.join(dataDir, "_history-tombstones"), collected.historyTombstones);
+
+	// Campaigns
+	const campaignsDir = path.join(dataDir, "campaigns");
+	if (await pathExists(campaignsDir)) {
+		const campaignEntries = await fs.readdir(campaignsDir, { withFileTypes: true });
+		for (const entry of campaignEntries) {
+			if (!entry.isDirectory() || isRestoreArtifactName(entry.name)) continue;
+			const slug = entry.name;
+			const campaignRoot = path.join(campaignsDir, slug);
+			const metaPath = path.join(campaignRoot, "_campaign.json");
+			if (!(await pathExists(metaPath))) continue;
+
+			let meta: Record<string, unknown> | null = null;
+			try {
+				meta = asRecord(await readJsonSafe(metaPath));
+			} catch {
+				continue;
+			}
+			if (!meta) continue;
+
+			const entities: Array<{ type: string; slug: string; data: Record<string, unknown> }> = [];
+			for (const type of ENTITY_TYPES) {
+				const typeDir = path.join(campaignRoot, type);
+				if (!(await pathExists(typeDir))) continue;
+				const entityEntries = await fs.readdir(typeDir, { withFileTypes: true });
+				for (const entityEntry of entityEntries) {
+					if (!entityEntry.isDirectory()) continue;
+					const infoPath = path.join(typeDir, entityEntry.name, "info.json");
+					if (!(await pathExists(infoPath))) continue;
+					try {
+						const entityData = asRecord(await readJsonSafe(infoPath));
+						if (entityData) {
+							entities.push({
+								type,
+								slug: entityEntry.name,
+								data: { ...entityData, slug: entityEntry.name },
+							});
+						}
+					} catch {
+						// Skip corrupted entity JSON.
+					}
+				}
+			}
+
+			const sessions: Array<{ fileName: string; data: Record<string, unknown> }> = [];
+			const sessionsDir = path.join(campaignRoot, "sessions");
+			if (await pathExists(sessionsDir)) {
+				const sessionEntries = await fs.readdir(sessionsDir, { withFileTypes: true });
+				for (const sessionEntry of sessionEntries) {
+					if (!sessionEntry.isFile() || !sessionEntry.name.endsWith(".json")) continue;
+					try {
+						const sessionData = asRecord(
+							await readJsonSafe(path.join(sessionsDir, sessionEntry.name)),
+						);
+						if (sessionData) {
+							sessions.push({
+								fileName: sessionEntry.name,
+								data: sessionData,
+							});
+						}
+					} catch {
+						// Skip corrupted session JSON.
+					}
+				}
+			}
+
+			let aiResponses: Record<string, unknown>[] = [];
+			const aiResponsesFile = path.join(campaignRoot, "_aiResponses.json");
+			if (await pathExists(aiResponsesFile)) {
+				try {
+					aiResponses = extractAiResponsesList(
+						await readJsonSafe(aiResponsesFile),
+						options.normalizeAiResponses,
+					);
+				} catch {
+					aiResponses = [];
+				}
+			}
+
+			let aiChats: Record<string, unknown>[] = [];
+			let legacyChatMigrated = false;
+			const aiChatsFile = path.join(campaignRoot, "_aiChats.json");
+			if (await pathExists(aiChatsFile)) {
+				try {
+					const parsed = parseAiChatsDoc(await readJsonSafe(aiChatsFile));
+					aiChats = parsed.chats;
+					legacyChatMigrated = parsed.legacyHistoryMigrated;
+				} catch {
+					aiChats = [];
+				}
+			}
+
+			let changeHistory: Record<string, unknown> | null = null;
+			const changeHistoryFile = path.join(campaignRoot, "_changeHistory.json");
+			if (await pathExists(changeHistoryFile)) {
+				try {
+					changeHistory = asRecord(await readJsonSafe(changeHistoryFile));
+				} catch {
+					changeHistory = null;
+				}
+			}
+
+			collected.campaigns.push({
+				slug,
+				meta: { ...meta, slug },
+				entities,
+				sessions,
+				aiResponses,
+				aiChats,
+				legacyChatMigrated,
+				changeHistory,
+			});
+		}
+	}
+
+	return collected;
+}
+
+function emptyCounts(): MigrationCounts {
+	return {
+		campaigns: 0,
+		entities: 0,
+		sessions: 0,
+		customMonsters: 0,
+		favorites: 0,
+		settings: 0,
+		aiResponses: 0,
+		aiChats: 0,
+		aiPlanJournals: 0,
+		historyJournals: 0,
+		historyPending: 0,
+		historyTombstones: 0,
+	};
+}
+
+export async function migrateLegacyJsonToSqlite(
+	options: MigrateLegacyJsonOptions,
+): Promise<MigrationReceipt> {
+	const { dataDir, db } = options;
+	const existing = db.get<{ value_json: string }>(
+		`SELECT value_json FROM schema_meta WHERE key = ?`,
+		JSON_TO_SQLITE_MIGRATION_KEY,
+	);
+	if (existing) {
+		return JSON.parse(existing.value_json) as MigrationReceipt;
+	}
+
+	const collected = await collectLegacyData(dataDir, options);
+	const appliedAt = new Date().toISOString();
+
+	if (collected.presentEntries.length === 0) {
+		const freshReceipt: MigrationReceipt = {
+			version: 1,
+			migrated: false,
+			reason: "fresh_install",
+			appliedAt,
+			counts: emptyCounts(),
+		};
+		db.run(
+			`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+			JSON_TO_SQLITE_MIGRATION_KEY,
+			JSON.stringify(freshReceipt),
+		);
+		return freshReceipt;
+	}
+
+	const counts = emptyCounts();
+	const seenResponseIds = new Set<string>();
+	const seenChatIds = new Set<string>();
+
+	db.transaction(() => {
+		if (collected.settings) {
+			db.run(
+				`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
+				"app",
+				JSON.stringify(collected.settings),
+			);
+			counts.settings = 1;
+		}
+
+		for (const monster of collected.customMonsters) {
+			const id = String(monster.id);
+			const name = String(monster.name);
+			db.run(
+				`INSERT OR REPLACE INTO custom_monsters (id, name, name_normalized, data_json) VALUES (?, ?, ?, ?)`,
+				id,
+				name,
+				name.trim().toLowerCase(),
+				JSON.stringify(monster),
+			);
+			counts.customMonsters += 1;
+		}
+
+		for (const fav of collected.favorites) {
+			db.run(
+				`INSERT OR IGNORE INTO favorites (source, name) VALUES (?, ?)`,
+				fav.source,
+				fav.name,
+			);
+			counts.favorites += 1;
+		}
+
+		collected.bestiaryAiResponses.forEach((entry, index) => {
+			let id = String(entry.id || crypto.randomUUID());
+			if (seenResponseIds.has(id)) id = crypto.randomUUID();
+			seenResponseIds.add(id);
+			const normalizedEntry: Record<string, unknown> = { ...entry, id };
+			db.run(
+				`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+				id,
+				"bestiary",
+				index,
+				String(normalizedEntry.status || "completed"),
+				String(normalizedEntry.createdAt || ""),
+				JSON.stringify(normalizedEntry),
+			);
+			counts.aiResponses += 1;
+		});
+
+		if (collected.bestiaryAiChats.length > 0 || collected.bestiaryLegacyChatMigrated) {
+			db.run(
+				`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
+				"bestiary",
+				collected.bestiaryLegacyChatMigrated ? 1 : 0,
+			);
+		}
+		for (const chat of collected.bestiaryAiChats) {
+			let id = String(chat.id || `chat-${crypto.randomUUID()}`);
+			if (seenChatIds.has(id)) id = `chat-${crypto.randomUUID()}`;
+			seenChatIds.add(id);
+			const normalizedChat: Record<string, unknown> = { ...chat, id };
+			const updatedAt = Number(normalizedChat.updatedAt) || Number(normalizedChat.createdAt) || 0;
+			db.run(
+				`INSERT INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+				id,
+				"bestiary",
+				updatedAt,
+				JSON.stringify(normalizedChat),
+			);
+			counts.aiChats += 1;
+		}
+
+		if (collected.applicationHistory) {
+			const version = Number(collected.applicationHistory.version) || 1;
+			const revision = Number(collected.applicationHistory.revision) || 0;
+			db.run(
+				`INSERT OR REPLACE INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+				"application",
+				version,
+				revision,
+				JSON.stringify(collected.applicationHistory),
+			);
+			counts.historyJournals += 1;
+		}
+
+		for (const journal of collected.aiPlanJournals) {
+			db.run(
+				`INSERT OR REPLACE INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)`,
+				journal.id,
+				journal.campaign,
+				JSON.stringify(journal.data),
+			);
+			counts.aiPlanJournals += 1;
+		}
+
+		for (const pending of collected.historyPending) {
+			db.run(
+				`INSERT OR REPLACE INTO history_pending (scope, transaction_id, key, data_json) VALUES (?, ?, ?, ?)`,
+				pending.scope,
+				pending.transactionId,
+				pending.key,
+				JSON.stringify(pending.data),
+			);
+			counts.historyPending += 1;
+		}
+
+		for (const tombstone of collected.historyTombstones) {
+			db.run(
+				`INSERT OR REPLACE INTO history_tombstones (transaction_id, key, kind, data_json) VALUES (?, ?, ?, ?)`,
+				tombstone.transactionId,
+				tombstone.key,
+				tombstone.kind,
+				JSON.stringify(tombstone.data),
+			);
+			counts.historyTombstones += 1;
+		}
+
+		for (const campaign of collected.campaigns) {
+			const meta = campaign.meta;
+			const id = meta.id == null ? crypto.randomUUID() : String(meta.id);
+			const name = String(meta.name || campaign.slug);
+			const sortOrder = Number.isFinite(Number(meta.order)) ? Number(meta.order) : 0;
+			const completed = meta.completed ? 1 : 0;
+			const completedAt = meta.completedAt == null ? null : String(meta.completedAt);
+			const createdAt = meta.createdAt == null ? null : String(meta.createdAt);
+
+			db.run(
+				`INSERT OR REPLACE INTO campaigns (slug, id, name, sort_order, completed, completed_at, created_at, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				campaign.slug,
+				id,
+				name,
+				sortOrder,
+				completed,
+				completedAt,
+				createdAt,
+				JSON.stringify(meta),
+			);
+			upsertCampaignFts(db, campaign.slug, meta);
+			counts.campaigns += 1;
+
+			for (const entity of campaign.entities) {
+				const entityId = entity.data.id == null ? crypto.randomUUID() : String(entity.data.id);
+				const entityOrder = Number.isFinite(Number(entity.data.order))
+					? Number(entity.data.order)
+					: 0;
+				const displayName = computeDisplayName(entity.data, entity.slug);
+				db.run(
+					`INSERT OR REPLACE INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					campaign.slug,
+					entity.type,
+					entity.slug,
+					entityId,
+					entityOrder,
+					displayName,
+					JSON.stringify(entity.data),
+				);
+				upsertEntityFts(db, campaign.slug, entity.type, entity.slug, entity.data);
+				counts.entities += 1;
+			}
+
+			for (const session of campaign.sessions) {
+				const sessionId = session.data.id == null ? crypto.randomUUID() : String(session.data.id);
+				const sessionName = String(session.data.name || session.fileName);
+				const sessionOrder = Number.isFinite(Number(session.data.order))
+					? Number(session.data.order)
+					: 0;
+				const sessionCreatedAt =
+					session.data.createdAt == null ? null : String(session.data.createdAt);
+				db.run(
+					`INSERT OR REPLACE INTO sessions (campaign_slug, file_name, id, name, sort_order, created_at, data_json)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					campaign.slug,
+					session.fileName,
+					sessionId,
+					sessionName,
+					sessionOrder,
+					sessionCreatedAt,
+					JSON.stringify(session.data),
+				);
+				upsertSessionFts(db, campaign.slug, session.fileName, session.data);
+				counts.sessions += 1;
+			}
+
+			const scope = `campaign:${campaign.slug}`;
+			campaign.aiResponses.forEach((entry, index) => {
+				let entryId = String(entry.id || crypto.randomUUID());
+				if (seenResponseIds.has(entryId)) entryId = crypto.randomUUID();
+				seenResponseIds.add(entryId);
+				const normalizedEntry: Record<string, unknown> = { ...entry, id: entryId };
+				db.run(
+					`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+					entryId,
+					scope,
+					index,
+					String(normalizedEntry.status || "completed"),
+					String(normalizedEntry.createdAt || ""),
+					JSON.stringify(normalizedEntry),
+				);
+				counts.aiResponses += 1;
+			});
+
+			if (campaign.aiChats.length > 0 || campaign.legacyChatMigrated) {
+				db.run(
+					`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
+					scope,
+					campaign.legacyChatMigrated ? 1 : 0,
+				);
+			}
+			for (const chat of campaign.aiChats) {
+				let chatId = String(chat.id || `chat-${crypto.randomUUID()}`);
+				if (seenChatIds.has(chatId)) chatId = `chat-${crypto.randomUUID()}`;
+				seenChatIds.add(chatId);
+				const normalizedChat: Record<string, unknown> = { ...chat, id: chatId };
+				const updatedAt = Number(normalizedChat.updatedAt) || Number(normalizedChat.createdAt) || 0;
+				db.run(
+					`INSERT INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+					chatId,
+					scope,
+					updatedAt,
+					JSON.stringify(normalizedChat),
+				);
+				counts.aiChats += 1;
+			}
+
+			if (campaign.changeHistory) {
+				const version = Number(campaign.changeHistory.version) || 1;
+				const revision = Number(campaign.changeHistory.revision) || 0;
+				db.run(
+					`INSERT OR REPLACE INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+					scope,
+					version,
+					revision,
+					JSON.stringify(campaign.changeHistory),
+				);
+				counts.historyJournals += 1;
+			}
+		}
+
+		// Verify counts inside transaction before committing
+		const dbCampaigns = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM campaigns`)?.count ?? 0;
+		const dbEntities = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM campaign_entities`)?.count ?? 0;
+		const dbSessions = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM sessions`)?.count ?? 0;
+		const dbMonsters = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM custom_monsters`)?.count ?? 0;
+		if (
+			dbCampaigns !== counts.campaigns ||
+			dbEntities !== counts.entities ||
+			dbSessions !== counts.sessions ||
+			dbMonsters !== counts.customMonsters
+		) {
+			throw new Error("SQLite migration count verification failed.");
+		}
+	});
+
+	const backupStamp = appliedAt.replace(/[:.]/g, "-");
+	const backupDir = path.join(dataDir, "_migration-backups", `json-to-sqlite-${backupStamp}`);
+	await fs.mkdir(backupDir, { recursive: true });
+	for (const entryName of collected.presentEntries) {
+		const sourcePath = path.join(dataDir, entryName);
+		const destPath = path.join(backupDir, entryName);
+		if (await pathExists(sourcePath)) {
+			await renameWithRetry(sourcePath, destPath);
+		}
+	}
+
+	const receipt: MigrationReceipt = {
+		version: 1,
+		migrated: true,
+		appliedAt,
+		backupDir,
+		counts,
+	};
+	db.run(
+		`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+		JSON_TO_SQLITE_MIGRATION_KEY,
+		JSON.stringify(receipt),
+	);
+	return receipt;
+}
