@@ -1,5 +1,9 @@
-const crypto = require("crypto");
-const {
+import crypto from "node:crypto";
+import type { SqliteStorage } from "../../../storage.ts";
+import {
+	createSqliteHistoryRepository,
+} from "../infrastructure/sqliteHistoryRepository.ts";
+import {
 	beginHistoryTransaction,
 	clearPendingHistoryTransaction,
 	commitHistoryTransaction,
@@ -10,22 +14,147 @@ const {
 	prepareHistoryRestore,
 	transactionSummary,
 	valuesEqual,
-} = require("./historyStack.ts");
-const {
+	type HistoryDocument,
+	type HistoryPendingState,
+	type HistoryTransactionRecord,
+} from "./historyStack.ts";
+import {
 	applyJsonPatches,
 	buildCampaignResourceChanges,
 	historyValueHash,
 	validateJsonPatches,
-} = require("./resourcePatches");
-const {
-	createSqliteHistoryRepository,
-} = require("../infrastructure/sqliteHistoryRepository.ts");
+	type JsonPatch,
+	type PatchPathSegment,
+	type PatchSide,
+	type ResourceChange,
+	type ResourceLocation,
+} from "./resourcePatches.ts";
 
-function createMutationQueue() {
+interface HttpError extends Error {
+	status?: number;
+}
+
+type TreeResourceName =
+	| "campaign-directory"
+	| "campaign-images"
+	| "general-images";
+
+interface TreeLocation {
+	resource: TreeResourceName;
+	campaignSlug?: string;
+}
+
+interface TreeState {
+	kind?: "pending-tree" | "tree-tombstone";
+	scopeKey?: string;
+	transactionId?: string;
+	key?: string;
+	location: TreeLocation;
+	exists: boolean;
+	fingerprint: string | null;
+	pendingReference?: {
+		scopeKey: string;
+		transactionId: string;
+		key: string;
+	};
+}
+
+interface TombstoneRef {
+	transactionId: string;
+	key: string;
+}
+
+interface LifecycleSnapshotSide {
+	slug: string;
+	fingerprint: string | null;
+	snapshotFingerprint: string;
+	historyFingerprint: string;
+	tombstone: TombstoneRef;
+	tree: TreeState;
+}
+
+interface LifecycleChange extends Record<string, unknown> {
+	id: string;
+	kind: "campaign-lifecycle";
+	before: LifecycleSnapshotSide | null;
+	after: LifecycleSnapshotSide | null;
+}
+
+interface FilesystemTreeSide {
+	fingerprint: string | null;
+	tombstone: TreeState;
+}
+
+interface FilesystemTreeChange extends Record<string, unknown> {
+	kind: "filesystem-tree";
+	resource: TreeResourceName;
+	stableId: string;
+	location: TreeLocation;
+	before: FilesystemTreeSide | null;
+	after: FilesystemTreeSide | null;
+}
+
+type HistoryChange = ResourceChange | LifecycleChange | FilesystemTreeChange;
+
+interface CampaignBundleSnapshot {
+	meta: Record<string, unknown>;
+	sessions: Array<{ fileName?: unknown; content?: unknown }>;
+	entities: Record<string, unknown>;
+	aiResponses?: unknown;
+}
+
+interface ApplicationCampaignSnapshot {
+	slug: string;
+	archive: { bundle: CampaignBundleSnapshot };
+	history: HistoryDocument | null;
+}
+
+interface PendingLifecycle {
+	rootsBefore: TreeLocation[];
+	sourceSlug: string | null;
+	trees: TreeState[];
+}
+
+interface PendingSnapshotRef {
+	scopeKey?: string;
+	transactionId?: string;
+	fingerprint?: string;
+}
+
+interface PendingContextState extends HistoryPendingState {
+	scope: "campaign" | "application";
+	snapshot: PendingSnapshotRef;
+	params?: Record<string, unknown>;
+	captureMode?: "full" | "metadata";
+	lifecycle?: PendingLifecycle | null;
+	before?: unknown;
+}
+
+export interface BeginCampaignContext {
+	kind: "campaign";
+	slug: string;
+	before: CampaignBundleSnapshot | null;
+	pending: PendingContextState;
+	release: () => void;
+}
+
+export interface BeginApplicationContext {
+	kind: "application";
+	before: ApplicationCampaignSnapshot[];
+	captureMode: "full" | "metadata";
+	pending: PendingContextState;
+	release: () => void;
+}
+
+export type HistoryBeginContext =
+	| BeginCampaignContext
+	| BeginApplicationContext;
+
+function createMutationQueue(): () => Promise<() => void> {
 	let tail = Promise.resolve();
 	return async function acquire() {
-		let release;
-		const turn = new Promise((resolve) => {
+		let release!: () => void;
+		const turn = new Promise<void>((resolve) => {
 			release = resolve;
 		});
 		const previous = tail;
@@ -35,62 +164,90 @@ function createMutationQueue() {
 	};
 }
 
-function clone(value) {
-	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+function clone<T>(value: T): T {
+	return (
+		value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+	) as T;
 }
 
-function isLifecycleRestoreArtifactSlug(slug) {
+function isLifecycleRestoreArtifactSlug(slug: unknown): boolean {
 	return /^\..+\.history-restore-[a-f0-9]+\.(stage|previous)$/.test(
 		String(slug || ""),
 	);
 }
 
-function campaignIdentity(snapshot) {
+function campaignIdentity(
+	snapshot: ApplicationCampaignSnapshot | null | undefined,
+): string {
 	const meta = snapshot?.archive?.bundle?.meta;
-	return meta?.id == null ? `slug:${snapshot?.slug}` : `id:${String(meta.id)}`;
+	return meta?.id == null
+		? `slug:${snapshot?.slug}`
+		: `id:${String(meta.id)}`;
 }
 
-function indexApplicationSnapshot(snapshot) {
-	return new Map((snapshot || []).map((item) => [campaignIdentity(item), item]));
+function indexApplicationSnapshot(
+	snapshot: ApplicationCampaignSnapshot[] | null | undefined,
+): Map<string, ApplicationCampaignSnapshot> {
+	return new Map(
+		(snapshot || []).map((item) => [campaignIdentity(item), item]),
+	);
 }
 
-function indexApplicationSnapshotBySlug(snapshot) {
+function indexApplicationSnapshotBySlug(
+	snapshot: ApplicationCampaignSnapshot[] | null | undefined,
+): Map<string, ApplicationCampaignSnapshot> {
 	return new Map((snapshot || []).map((item) => [String(item.slug), item]));
 }
 
-function treeLocation(resource, campaignSlug = null) {
+function treeLocation(
+	resource: TreeResourceName,
+	campaignSlug: string | null = null,
+): TreeLocation {
 	return campaignSlug
 		? { resource, campaignSlug: String(campaignSlug) }
 		: { resource };
 }
 
-function treeLocationKey(location) {
+function treeLocationKey(
+	location: TreeLocation | null | undefined,
+): string {
 	return `${location?.resource || "tree"}:${location?.campaignSlug || ""}`;
 }
 
-function treeStatesEqual(left, right) {
-	return Boolean(left?.exists) === Boolean(right?.exists) &&
-		(!left?.exists || left.fingerprint === right.fingerprint);
-}
-
-function missingTreeState(location) {
-	return { location: clone(location), exists: false, fingerprint: null };
-}
-
-function transactionIds(history) {
-	return new Set(
-		[...(history?.past || []), ...(history?.future || [])]
-			.map((entry) => entry?.id)
-			.filter(Boolean),
+function treeStatesEqual(
+	left: { exists?: boolean; fingerprint?: string | null } | null | undefined,
+	right: { exists?: boolean; fingerprint?: string | null } | null | undefined,
+): boolean {
+	return (
+		Boolean(left?.exists) === Boolean(right?.exists) &&
+		(!left?.exists || left.fingerprint === right?.fingerprint)
 	);
 }
 
-function addPatchAffectedIds(change, encounters) {
+function missingTreeState(location: TreeLocation): TreeState {
+	return { location: clone(location), exists: false, fingerprint: null };
+}
+
+function transactionIds(
+	history: HistoryDocument | null | undefined,
+): Set<string> {
+	return new Set(
+		[...(history?.past || []), ...(history?.future || [])]
+			.map((entry) => entry?.id)
+			.filter((id): id is string => Boolean(id)),
+	);
+}
+
+function addPatchAffectedIds(
+	change: ResourceChange,
+	encounters: Set<string>,
+): void {
 	for (const patch of change.patches || []) {
 		for (const [index, segment] of (patch.path || []).entries()) {
 			if (
 				segment &&
 				typeof segment === "object" &&
+				"by" in segment &&
 				segment.by === "id" &&
 				patch.path[index - 1] === "encounters"
 			) {
@@ -100,11 +257,11 @@ function addPatchAffectedIds(change, encounters) {
 	}
 }
 
-function affectedFromChanges(changes) {
-	const campaigns = new Set();
-	const sessions = new Set();
-	const entities = new Set();
-	const encounters = new Set();
+function affectedFromChanges(changes: HistoryChange[]) {
+	const campaigns = new Set<string>();
+	const sessions = new Set<string>();
+	const entities = new Set<string>();
+	const encounters = new Set<string>();
 	for (const change of changes) {
 		if (change.kind === "campaign-lifecycle") {
 			if (change.before?.slug) campaigns.add(String(change.before.slug));
@@ -132,20 +289,27 @@ function affectedFromChanges(changes) {
 	};
 }
 
-function restoredCampaignSlug(transaction, targetSide) {
-	const lifecycle = (transaction?.changes || []).find(
-		(change) =>
+function restoredCampaignSlug(
+	transaction: HistoryTransactionRecord | null | undefined,
+	targetSide: PatchSide,
+): string | null {
+	const changes = (transaction?.changes || []) as HistoryChange[];
+	const lifecycle = changes.find(
+		(change): change is LifecycleChange =>
 			change.kind === "campaign-lifecycle" &&
 			change.before?.slug !== change.after?.slug,
 	);
 	return lifecycle ? lifecycle[targetSide]?.slug || null : null;
 }
 
-function selectorForCollection(path, collection) {
+function selectorForCollection(
+	path: PatchPathSegment[] | undefined,
+	collection: string,
+): unknown {
 	for (let index = 1; index < (path || []).length; index += 1) {
-		const segment = path[index];
+		const segment = path![index];
 		if (
-			path[index - 1] === collection &&
+			path![index - 1] === collection &&
 			segment &&
 			typeof segment === "object" &&
 			!Array.isArray(segment) &&
@@ -158,11 +322,14 @@ function selectorForCollection(path, collection) {
 	return null;
 }
 
-function selectorIndexForCollection(path, collection) {
+function selectorIndexForCollection(
+	path: PatchPathSegment[] | undefined,
+	collection: string,
+): number {
 	for (let index = (path || []).length - 1; index >= 1; index -= 1) {
-		const segment = path[index];
+		const segment = path![index];
 		if (
-			path[index - 1] === collection &&
+			path![index - 1] === collection &&
 			segment &&
 			typeof segment === "object" &&
 			!Array.isArray(segment)
@@ -181,10 +348,12 @@ const SEMANTIC_COLLECTIONS = [
 	"encounters",
 	"notes",
 	"monsters",
-];
+] as const;
 
-function deepestSemanticSelector(patch) {
-	let selected = null;
+function deepestSemanticSelector(
+	patch: JsonPatch | null | undefined,
+): { collection: string; index: number } | null {
+	let selected: { collection: string; index: number } | null = null;
 	for (const collection of SEMANTIC_COLLECTIONS) {
 		const index = selectorIndexForCollection(patch?.path, collection);
 		if (index >= 0 && (!selected || index > selected.index)) {
@@ -194,7 +363,12 @@ function deepestSemanticSelector(patch) {
 	return selected;
 }
 
-function selectorElementExists(patch, targetSide, collection, resourceExists) {
+function selectorElementExists(
+	patch: JsonPatch | null | undefined,
+	targetSide: PatchSide,
+	collection: string,
+	resourceExists: boolean,
+): boolean {
 	if (!resourceExists) return false;
 	const index = selectorIndexForCollection(patch?.path, collection);
 	if (index < 0) return true;
@@ -204,19 +378,28 @@ function selectorElementExists(patch, targetSide, collection, resourceExists) {
 	return Boolean(patch[targetSide]?.exists);
 }
 
-function patchElementExists(patch, targetSide, resourceExists) {
+function patchElementExists(
+	patch: JsonPatch | null | undefined,
+	targetSide: PatchSide,
+	resourceExists: boolean,
+): boolean {
 	const semantic = deepestSemanticSelector(patch);
 	return semantic
 		? selectorElementExists(
-			patch,
-			targetSide,
-			semantic.collection,
-			resourceExists,
-		)
+				patch,
+				targetSide,
+				semantic.collection,
+				resourceExists,
+			)
 		: resourceExists;
 }
 
-function patchFocusScore(patch, operation, targetSide, resourceExists) {
+function patchFocusScore(
+	patch: JsonPatch | null | undefined,
+	operation: string | undefined,
+	targetSide: PatchSide,
+	resourceExists: boolean,
+): number {
 	const path = patch?.path || [];
 	let score = path.length;
 	if (selectorForCollection(path, "notes") !== null) score += 20;
@@ -233,36 +416,50 @@ function patchFocusScore(patch, operation, targetSide, resourceExists) {
 	return score;
 }
 
-function preferredPatch(change, operation, targetSide) {
-	const resourceExists = Boolean(change?.[`${targetSide}Location`]);
-	return [...(change?.patches || [])].sort(
-		(left, right) =>
-			patchFocusScore(right, operation, targetSide, resourceExists) -
-			patchFocusScore(left, operation, targetSide, resourceExists),
-	)[0] || null;
+function preferredPatch(
+	change: ResourceChange,
+	operation: string | undefined,
+	targetSide: PatchSide,
+): JsonPatch | null {
+	const resourceExists = Boolean(
+		targetSide === "before" ? change.beforeLocation : change.afterLocation,
+	);
+	return (
+		[...(change.patches || [])].sort(
+			(left, right) =>
+				patchFocusScore(right, operation, targetSide, resourceExists) -
+				patchFocusScore(left, operation, targetSide, resourceExists),
+		)[0] || null
+	);
 }
 
-function sessionEntityType(path) {
+function sessionEntityType(
+	path: PatchPathSegment[],
+): "characters" | "npc" | "locations" | null {
 	if (selectorForCollection(path, "characters") !== null) return "characters";
 	if (selectorForCollection(path, "npcs") !== null) return "npc";
 	if (selectorForCollection(path, "locations") !== null) return "locations";
 	return null;
 }
 
-function sessionEntityCollection(entityType) {
+function sessionEntityCollection(
+	entityType: string | null,
+): "characters" | "npcs" | "locations" | null {
 	if (entityType === "characters") return "characters";
 	if (entityType === "npc") return "npcs";
 	return entityType === "locations" ? "locations" : null;
 }
 
-function isSessionReorderTransaction(transaction) {
+function isSessionReorderTransaction(
+	transaction: HistoryTransactionRecord,
+): boolean {
 	return (
 		transaction?.operation === "session.reorder" ||
 		/\/sessions\/reorder$/.test(String(transaction?.params?.path || ""))
 	);
 }
 
-function historyCaretValueRevision(value) {
+function historyCaretValueRevision(value: string): string {
 	let hash = 0x811c9dc5;
 	for (let index = 0; index < value.length; index += 1) {
 		hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193) >>> 0;
@@ -270,7 +467,10 @@ function historyCaretValueRevision(value) {
 	return `${value.length}:${hash.toString(16).padStart(8, "0")}`;
 }
 
-function restoredTextCaretOffset(patch, targetSide) {
+function restoredTextCaretOffset(
+	patch: JsonPatch | null | undefined,
+	targetSide: PatchSide,
+): number | null {
 	if (patch?.kind !== "value") return null;
 	const target = patch[targetSide];
 	const source = patch[targetSide === "before" ? "after" : "before"];
@@ -300,17 +500,24 @@ function restoredTextCaretOffset(patch, targetSide) {
 	return targetValue.length - suffix;
 }
 
-function restoredTextCaretValueRevision(patch, targetSide) {
+function restoredTextCaretValueRevision(
+	patch: JsonPatch | null | undefined,
+	targetSide: PatchSide,
+): string | null {
 	if (patch?.kind !== "value") return null;
 	const target = patch[targetSide];
 	if (!target?.exists || typeof target.value !== "string") return null;
 	return historyCaretValueRevision(target.value);
 }
 
-function changeFocusScore(change, operation, targetSide) {
+function changeFocusScore(
+	change: HistoryChange,
+	operation: string | undefined,
+	targetSide: PatchSide,
+): number {
 	if (change.kind === "campaign-lifecycle") {
 		return ["campaign.create", "campaign.delete", "campaign.rename"].includes(
-			operation,
+			String(operation || ""),
 		)
 			? 2000
 			: 80;
@@ -318,12 +525,13 @@ function changeFocusScore(change, operation, targetSide) {
 	if (change.kind !== "json-resource") return 0;
 	const patch = preferredPatch(change, operation, targetSide);
 	const path = patch?.path || [];
-	const resourceExists = Boolean(change[`${targetSide}Location`]);
+	const resourceExists = Boolean(
+		targetSide === "before" ? change.beforeLocation : change.afterLocation,
+	);
 	const elementExists = patchElementExists(patch, targetSide, resourceExists);
 	const existenceScore = elementExists ? 500 : 0;
-	const embeddedEntityType = change.resource === "session"
-		? sessionEntityType(path)
-		: null;
+	const embeddedEntityType =
+		change.resource === "session" ? sessionEntityType(path) : null;
 	if (
 		String(operation).startsWith("entity.") &&
 		(change.resource === "entity" || embeddedEntityType)
@@ -354,21 +562,29 @@ function changeFocusScore(change, operation, targetSide) {
 	return 10 + existenceScore;
 }
 
-function fieldFromPatch(patch) {
+function fieldFromPatch(patch: JsonPatch | null | undefined): string | null {
 	for (let index = (patch?.path || []).length - 1; index >= 0; index -= 1) {
-		const segment = patch.path[index];
+		const segment = patch!.path[index];
 		if (typeof segment === "string") return segment;
 	}
 	return null;
 }
 
-function historyFocusTarget(transaction, targetSide) {
+function historyFocusTarget(
+	transaction: HistoryTransactionRecord | null | undefined,
+	targetSide: PatchSide,
+) {
 	if (!transaction) return null;
+	const changes = (transaction.changes || []) as HistoryChange[];
 	if (transaction.operation === "campaign.reorder") {
-		const first = (transaction.changes || []).find(
-			(change) => change.resource === "campaign-meta",
+		const first = changes.find(
+			(change): change is ResourceChange =>
+				change.kind === "json-resource" && change.resource === "campaign-meta",
 		);
-		const location = first?.[`${targetSide}Location`] ||
+		const location =
+			(targetSide === "before"
+				? first?.beforeLocation
+				: first?.afterLocation) ||
 			first?.beforeLocation ||
 			first?.afterLocation;
 		return {
@@ -381,10 +597,14 @@ function historyFocusTarget(transaction, targetSide) {
 		};
 	}
 	if (isSessionReorderTransaction(transaction)) {
-		const first = (transaction.changes || []).find(
-			(change) => change.resource === "session",
+		const first = changes.find(
+			(change): change is ResourceChange =>
+				change.kind === "json-resource" && change.resource === "session",
 		);
-		const location = first?.[`${targetSide}Location`] ||
+		const location =
+			(targetSide === "before"
+				? first?.beforeLocation
+				: first?.afterLocation) ||
 			first?.beforeLocation ||
 			first?.afterLocation;
 		return {
@@ -395,7 +615,7 @@ function historyFocusTarget(transaction, targetSide) {
 			exists: true,
 		};
 	}
-	const change = [...(transaction.changes || [])].sort(
+	const change = [...changes].sort(
 		(left, right) =>
 			changeFocusScore(right, transaction.operation, targetSide) -
 			changeFocusScore(left, transaction.operation, targetSide),
@@ -413,22 +633,22 @@ function historyFocusTarget(transaction, targetSide) {
 		};
 	}
 	if (change.kind !== "json-resource") return null;
-	const targetLocation = change[`${targetSide}Location`];
-	const fallbackLocation = change[
-		targetSide === "before" ? "afterLocation" : "beforeLocation"
-	];
-	const location = targetLocation || fallbackLocation || {};
+	const targetLocation =
+		targetSide === "before" ? change.beforeLocation : change.afterLocation;
+	const fallbackLocation =
+		targetSide === "before" ? change.afterLocation : change.beforeLocation;
+	const location: Partial<ResourceLocation> =
+		targetLocation || fallbackLocation || {};
 	const patch = preferredPatch(change, transaction.operation, targetSide);
 	const path = patch?.path || [];
 	const encounterId = selectorForCollection(path, "encounters");
 	const sceneId = selectorForCollection(path, "scenes");
 	const noteId = selectorForCollection(path, "notes");
 	const participantInstanceId = selectorForCollection(path, "monsters");
-	const embeddedEntityType = change.resource === "session"
-		? sessionEntityType(path)
-		: null;
+	const embeddedEntityType =
+		change.resource === "session" ? sessionEntityType(path) : null;
 	const embeddedEntityCollection = sessionEntityCollection(embeddedEntityType);
-	const embeddedEntityId = embeddedEntityType
+	const embeddedEntityId = embeddedEntityCollection
 		? selectorForCollection(path, embeddedEntityCollection)
 		: null;
 	const resourceExists = Boolean(targetLocation);
@@ -442,36 +662,32 @@ function historyFocusTarget(transaction, targetSide) {
 			exists: false,
 		};
 	}
-	const elementExists = patchElementExists(
-		patch,
-		targetSide,
-		resourceExists,
-	);
-	const encounterExists = encounterId === null
-		? null
-		: selectorElementExists(
-			patch,
-			targetSide,
-			"encounters",
-			resourceExists,
-		);
-	const sceneExists = sceneId === null
-		? null
-		: selectorElementExists(patch, targetSide, "scenes", resourceExists);
-	const noteExists = noteId === null
-		? null
-		: selectorElementExists(patch, targetSide, "notes", resourceExists);
-	const participantExists = participantInstanceId === null
-		? null
-		: selectorElementExists(patch, targetSide, "monsters", resourceExists);
-	const embeddedEntityExists = embeddedEntityId === null
-		? null
-		: selectorElementExists(
-			patch,
-			targetSide,
-			embeddedEntityCollection,
-			resourceExists,
-		);
+	const elementExists = patchElementExists(patch, targetSide, resourceExists);
+	const encounterExists =
+		encounterId === null
+			? null
+			: selectorElementExists(patch, targetSide, "encounters", resourceExists);
+	const sceneExists =
+		sceneId === null
+			? null
+			: selectorElementExists(patch, targetSide, "scenes", resourceExists);
+	const noteExists =
+		noteId === null
+			? null
+			: selectorElementExists(patch, targetSide, "notes", resourceExists);
+	const participantExists =
+		participantInstanceId === null
+			? null
+			: selectorElementExists(patch, targetSide, "monsters", resourceExists);
+	const embeddedEntityExists =
+		embeddedEntityId === null || !embeddedEntityCollection
+			? null
+			: selectorElementExists(
+					patch,
+					targetSide,
+					embeddedEntityCollection,
+					resourceExists,
+				);
 	let resource = change.resource;
 	if (encounterId !== null) resource = "encounter";
 	else if (embeddedEntityType) resource = "session-entity";
@@ -484,9 +700,10 @@ function historyFocusTarget(transaction, targetSide) {
 		resourceId: clone(change.stableId),
 		sessionId: change.resource === "session" ? clone(change.stableId) : null,
 		sessionFileName: location.fileName || null,
-		entityId: change.resource === "entity"
-			? clone(change.stableId)
-			: clone(embeddedEntityId),
+		entityId:
+			change.resource === "entity"
+				? clone(change.stableId)
+				: clone(embeddedEntityId),
 		entityType: location.entityType || embeddedEntityType || null,
 		entitySlug: location.entitySlug || null,
 		encounterId,
@@ -506,14 +723,19 @@ function historyFocusTarget(transaction, targetSide) {
 	};
 }
 
-function createHistoryService(storage) {
+export function createHistoryService(storage: SqliteStorage) {
 	const repository = createSqliteHistoryRepository(storage);
 	const acquire = createMutationQueue();
 
-	async function captureCampaign(slug, includeAiResponses = false) {
+	async function captureCampaign(
+		slug: string,
+		includeAiResponses = false,
+	): Promise<CampaignBundleSnapshot | null> {
 		if (!(await storage.campaignExists(slug))) return null;
-		const bundle = await storage.exportCampaignBundle(slug);
-		const result = {
+		const bundle = (await storage.exportCampaignBundle(
+			slug,
+		)) as unknown as CampaignBundleSnapshot;
+		const result: CampaignBundleSnapshot = {
 			meta: bundle.meta,
 			sessions: bundle.sessions,
 			entities: bundle.entities,
@@ -522,11 +744,13 @@ function createHistoryService(storage) {
 		return result;
 	}
 
-	async function captureApplication(mode = "full") {
+	async function captureApplication(
+		mode: "full" | "metadata" = "full",
+	): Promise<ApplicationCampaignSnapshot[]> {
 		const slugs = (await storage.listExportableCampaignSlugs()).filter(
 			(slug) => !isLifecycleRestoreArtifactSlug(slug),
 		);
-		const result = [];
+		const result: ApplicationCampaignSnapshot[] = [];
 		for (const slug of slugs) {
 			await recoverCampaignPending(slug);
 			if (mode === "metadata") {
@@ -545,7 +769,11 @@ function createHistoryService(storage) {
 			} else {
 				result.push({
 					slug,
-					archive: { bundle: await storage.exportCampaignBundle(slug) },
+					archive: {
+						bundle: (await storage.exportCampaignBundle(
+							slug,
+						)) as unknown as CampaignBundleSnapshot,
+					},
 					history: await repository.readCampaign(slug),
 				});
 			}
@@ -554,67 +782,80 @@ function createHistoryService(storage) {
 	}
 
 	async function createPending(
-		scope,
-		scopeKey,
-		operation,
-		params,
-		before,
-		extra = {},
-	) {
+		scope: "campaign" | "application",
+		scopeKey: string,
+		operation: string,
+		params: Record<string, unknown> | undefined,
+		before: unknown,
+		extra: Partial<PendingContextState> = {},
+	): Promise<PendingContextState> {
 		const id = crypto.randomUUID();
 		const snapshot = await repository.writePendingSnapshot(scopeKey, id, before);
 		return {
 			id,
 			scope,
 			operation,
-			params: clone(params || {}),
+			params: clone(params || {}) as Record<string, unknown>,
 			startedAt: new Date().toISOString(),
 			snapshot,
 			...clone(extra),
 		};
 	}
 
-	function createTransaction(pending, changes, status) {
+	function createTransaction(
+		pending: PendingContextState,
+		changes: HistoryChange[],
+		status: string,
+	): HistoryTransactionRecord {
 		return {
 			id: pending.id,
 			createdAt: new Date().toISOString(),
 			operation: pending.operation,
-			params: clone(pending.params || {}),
+			params: clone(pending.params || {}) as Record<string, unknown>,
 			status,
 			changes: clone(changes),
 			affected: affectedFromChanges(changes),
 		};
 	}
 
-	async function readPendingBefore(pending) {
+	async function readPendingBefore(pending: PendingContextState): Promise<unknown> {
 		if (pending?.snapshot) {
 			return repository.readPendingSnapshot(pending.snapshot);
 		}
 		if (pending && Object.prototype.hasOwnProperty.call(pending, "before")) {
 			return clone(pending.before);
 		}
-		const error = new Error("History recovery snapshot is missing.");
+		const error = new Error("History recovery snapshot is missing.") as HttpError;
 		error.status = 409;
 		throw error;
 	}
 
-	async function removePendingSnapshot(pending) {
+	async function removePendingSnapshot(
+		pending: PendingContextState | undefined,
+	): Promise<void> {
 		if (pending?.snapshot) {
 			await repository.removePendingSnapshot(pending.snapshot);
 		}
 	}
 
-	function applicationSourceSlug(operation, params) {
-		if (!["campaign.delete", "campaign.rename"].includes(operation)) return null;
+	function applicationSourceSlug(
+		operation: string | undefined,
+		params: Record<string, unknown> | undefined,
+	): string | null {
+		if (!operation || !["campaign.delete", "campaign.rename"].includes(operation)) {
+			return null;
+		}
 		const slug = params?.campaignSlug || params?.oldSlug || params?.slug;
 		return slug ? String(slug) : null;
 	}
 
-	async function capturePendingLifecycleTrees(pending) {
+	async function capturePendingLifecycleTrees(
+		pending: PendingContextState,
+	): Promise<PendingLifecycle | null> {
 		if (pending.captureMode === "metadata") return null;
-		const rootsBefore = await repository.listLifecycleRoots();
+		const rootsBefore = (await repository.listLifecycleRoots()) as TreeLocation[];
 		const sourceSlug = applicationSourceSlug(pending.operation, pending.params);
-		const locations = [];
+		const locations: TreeLocation[] = [];
 		if (sourceSlug) {
 			locations.push(
 				treeLocation("campaign-directory", sourceSlug),
@@ -627,26 +868,34 @@ function createHistoryService(storage) {
 		) {
 			locations.push(treeLocation("general-images"));
 		}
-		const trees = [];
+		const trees: TreeState[] = [];
 		for (const [index, location] of locations.entries()) {
 			trees.push(
-				await repository.writePendingTree(
+				(await repository.writePendingTree(
 					pending.snapshot,
 					`${index}-${location.resource}-${location.campaignSlug || "general"}`,
 					location,
-				),
+				)) as TreeState,
 			);
 		}
 		return { rootsBefore, sourceSlug, trees };
 	}
 
-	function pendingTreeForLocation(pending, location) {
-		return pending?.lifecycle?.trees?.find(
-			(tree) => treeLocationKey(tree.location) === treeLocationKey(location),
-		) || null;
+	function pendingTreeForLocation(
+		pending: PendingContextState | null | undefined,
+		location: TreeLocation,
+	): TreeState | null {
+		return (
+			pending?.lifecycle?.trees?.find(
+				(tree) => treeLocationKey(tree.location) === treeLocationKey(location),
+			) || null
+		);
 	}
 
-	function rootWasPresent(pending, location) {
+	function rootWasPresent(
+		pending: PendingContextState | null | undefined,
+		location: TreeLocation,
+	): boolean {
 		return Boolean(
 			pending?.lifecycle?.rootsBefore?.some(
 				(root) => treeLocationKey(root) === treeLocationKey(location),
@@ -654,40 +903,54 @@ function createHistoryService(storage) {
 		);
 	}
 
-	function pendingTreeState(pending, location) {
+	function pendingTreeState(
+		pending: PendingContextState | null | undefined,
+		location: TreeLocation,
+	): TreeState {
 		const tree = pendingTreeForLocation(pending, location);
 		if (tree) return tree;
 		if (!rootWasPresent(pending, location)) return missingTreeState(location);
-		const error = new Error("Exact history snapshot is unavailable for a changed path.");
+		const error = new Error(
+			"Exact history snapshot is unavailable for a changed path.",
+		) as HttpError;
 		error.status = 409;
 		throw error;
 	}
 
-	async function currentTreeState(location) {
-		return { location: clone(location), ...await repository.readTreeState(location) };
+	async function currentTreeState(location: TreeLocation): Promise<TreeState> {
+		const state = await repository.readTreeState(location);
+		return {
+			location: clone(location),
+			exists: state.exists,
+			fingerprint: state.fingerprint,
+		};
 	}
 
 	async function materializeTreeSide(
-		transactionId,
-		key,
-		state,
-		pending,
-	) {
+		transactionId: string,
+		key: string,
+		state: TreeState | null | undefined,
+		pending: PendingContextState,
+	): Promise<FilesystemTreeSide | null> {
 		if (!state?.exists) return null;
-		const tombstone = state.kind === "pending-tree"
-			? await repository.promotePendingTree(
-				pending.snapshot,
-				state,
-				transactionId,
-				key,
-			)
-			: await repository.writeLiveTreeTombstone(
-				transactionId,
-				key,
-				state.location,
-			);
+		const tombstone = (
+			state.kind === "pending-tree"
+				? await repository.promotePendingTree(
+						pending.snapshot,
+						state as Parameters<typeof repository.promotePendingTree>[1],
+						transactionId,
+						key,
+					)
+				: await repository.writeLiveTreeTombstone(
+						transactionId,
+						key,
+						state.location,
+					)
+		) as TreeState;
 		if (tombstone.fingerprint !== state.fingerprint) {
-			const error = new Error("History source changed while its snapshot was captured.");
+			const error = new Error(
+				"History source changed while its snapshot was captured.",
+			) as HttpError;
 			error.status = 409;
 			throw error;
 		}
@@ -695,12 +958,12 @@ function createHistoryService(storage) {
 	}
 
 	async function writeLifecycleSnapshot(
-		transactionId,
-		key,
-		snapshot,
-		state,
-		pending,
-	) {
+		transactionId: string,
+		key: string,
+		snapshot: ApplicationCampaignSnapshot | null,
+		state: TreeState | null,
+		pending: PendingContextState,
+	): Promise<LifecycleSnapshotSide | null> {
 		if (!snapshot) return null;
 		const snapshotFingerprint = await repository.writeTombstone(
 			transactionId,
@@ -714,7 +977,9 @@ function createHistoryService(storage) {
 			pending,
 		);
 		if (!exact) {
-			const error = new Error("Campaign lifecycle snapshot directory is missing.");
+			const error = new Error(
+				"Campaign lifecycle snapshot directory is missing.",
+			) as HttpError;
 			error.status = 409;
 			throw error;
 		}
@@ -729,13 +994,13 @@ function createHistoryService(storage) {
 	}
 
 	async function buildFilesystemTreeChange(
-		transactionId,
-		index,
-		location,
-		beforeState,
-		afterState,
-		pending,
-	) {
+		transactionId: string,
+		index: number,
+		location: TreeLocation,
+		beforeState: TreeState,
+		afterState: TreeState,
+		pending: PendingContextState,
+	): Promise<FilesystemTreeChange | null> {
 		if (treeStatesEqual(beforeState, afterState)) return null;
 		const key = `${index}-${location.resource}-${location.campaignSlug || "general"}`;
 		return {
@@ -758,13 +1023,18 @@ function createHistoryService(storage) {
 		};
 	}
 
-	async function buildApplicationChanges(transactionId, before, after, pending) {
+	async function buildApplicationChanges(
+		transactionId: string,
+		before: ApplicationCampaignSnapshot[],
+		after: ApplicationCampaignSnapshot[],
+		pending: PendingContextState,
+	): Promise<HistoryChange[]> {
 		const beforeIndex = indexApplicationSnapshot(before);
 		const afterIndex = indexApplicationSnapshot(after);
 		const keys = new Set([...beforeIndex.keys(), ...afterIndex.keys()]);
-		const changes = [];
-		const coveredCampaignRoots = new Set();
-		const lifecycleSlugs = new Set();
+		const changes: HistoryChange[] = [];
+		const coveredCampaignRoots = new Set<string>();
+		const lifecycleSlugs = new Set<string>();
 		let lifecycleIndex = 0;
 		for (const key of keys) {
 			const previous = beforeIndex.get(key) || null;
@@ -793,7 +1063,7 @@ function createHistoryService(storage) {
 						transactionId,
 						beforeKey,
 						previous,
-						previous
+						previous && beforeLocation
 							? pendingTreeState(pending, beforeLocation)
 							: null,
 						pending,
@@ -802,7 +1072,9 @@ function createHistoryService(storage) {
 						transactionId,
 						afterKey,
 						next,
-						next ? await currentTreeState(afterLocation) : null,
+						next && afterLocation
+							? await currentTreeState(afterLocation)
+							: null,
 						pending,
 					),
 				});
@@ -840,7 +1112,7 @@ function createHistoryService(storage) {
 		}
 		if (!pending?.lifecycle) return changes;
 
-		const rootsAfter = await repository.listLifecycleRoots();
+		const rootsAfter = (await repository.listLifecycleRoots()) as TreeLocation[];
 		const beforeRootKeys = new Set(
 			(pending?.lifecycle?.rootsBefore || []).map(treeLocationKey),
 		);
@@ -852,15 +1124,17 @@ function createHistoryService(storage) {
 		);
 		const sourceSlug = pending?.lifecycle?.sourceSlug;
 		if (sourceSlug) {
-			changedRootKeys.add(treeLocationKey(
-				treeLocation("campaign-directory", sourceSlug),
-			));
-			changedRootKeys.add(treeLocationKey(
-				treeLocation("campaign-images", sourceSlug),
-			));
+			changedRootKeys.add(
+				treeLocationKey(treeLocation("campaign-directory", sourceSlug)),
+			);
+			changedRootKeys.add(
+				treeLocationKey(treeLocation("campaign-images", sourceSlug)),
+			);
 		}
 		for (const slug of lifecycleSlugs) {
-			changedRootKeys.add(treeLocationKey(treeLocation("campaign-images", slug)));
+			changedRootKeys.add(
+				treeLocationKey(treeLocation("campaign-images", slug)),
+			);
 		}
 		if (
 			pending?.operation === "campaign.delete" &&
@@ -869,7 +1143,7 @@ function createHistoryService(storage) {
 			changedRootKeys.add(treeLocationKey(treeLocation("general-images")));
 		}
 
-		const locations = new Map();
+		const locations = new Map<string, TreeLocation>();
 		for (const location of [
 			...(pending?.lifecycle?.rootsBefore || []),
 			...rootsAfter,
@@ -877,7 +1151,10 @@ function createHistoryService(storage) {
 			locations.set(treeLocationKey(location), location);
 		}
 		if (sourceSlug) {
-			for (const resource of ["campaign-directory", "campaign-images"]) {
+			for (const resource of [
+				"campaign-directory",
+				"campaign-images",
+			] as const) {
 				const location = treeLocation(resource, sourceSlug);
 				locations.set(treeLocationKey(location), location);
 			}
@@ -915,16 +1192,23 @@ function createHistoryService(storage) {
 		return changes;
 	}
 
-	async function purgeUnreachableTombstones(previousHistory, nextHistory) {
+	async function purgeUnreachableTombstones(
+		previousHistory: HistoryDocument,
+		nextHistory: HistoryDocument,
+	): Promise<void> {
 		const retained = transactionIds(nextHistory);
 		for (const id of transactionIds(previousHistory)) {
 			if (!retained.has(id)) await repository.removeTombstones(id);
 		}
 	}
 
-	async function beginCampaign(slug, operation, params) {
+	async function beginCampaign(
+		slug: string,
+		operation: string,
+		params?: Record<string, unknown>,
+	): Promise<BeginCampaignContext> {
 		const release = await acquire();
-		let pending;
+		let pending: PendingContextState | undefined;
 		try {
 			if ((await recoverApplicationPending()).restoring) {
 				throw historyConflict(
@@ -933,7 +1217,13 @@ function createHistoryService(storage) {
 			}
 			const history = await recoverCampaignPending(slug);
 			const before = await captureCampaign(slug);
-			pending = await createPending("campaign", `campaign-${slug}`, operation, params, before);
+			pending = await createPending(
+				"campaign",
+				`campaign-${slug}`,
+				operation,
+				params,
+				before,
+			);
 			await repository.writeCampaign(
 				slug,
 				beginHistoryTransaction(history, pending),
@@ -946,9 +1236,12 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function beginApplication(operation, params) {
+	async function beginApplication(
+		operation: string,
+		params?: Record<string, unknown>,
+	): Promise<BeginApplicationContext> {
 		const release = await acquire();
-		let pending;
+		let pending: PendingContextState | undefined;
 		try {
 			const history = await recoverApplicationPending();
 			if (history.restoring) {
@@ -963,7 +1256,8 @@ function createHistoryService(storage) {
 					);
 				}
 			}
-			const captureMode = operation === "campaign.reorder" ? "metadata" : "full";
+			const captureMode =
+				operation === "campaign.reorder" ? "metadata" : "full";
 			const before = await captureApplication(captureMode);
 			pending = await createPending(
 				"application",
@@ -985,7 +1279,10 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function finishCampaign(context, failed) {
+	async function finishCampaign(
+		context: BeginCampaignContext,
+		failed = false,
+	): Promise<void> {
 		try {
 			const after = await captureCampaign(context.slug);
 			const changes = buildCampaignResourceChanges(
@@ -994,16 +1291,17 @@ function createHistoryService(storage) {
 				context.slug,
 			);
 			let history = await repository.readCampaign(context.slug);
-			history = changes.length === 0
-				? clearPendingHistoryTransaction(history)
-				: commitHistoryTransaction(
-					history,
-					createTransaction(
-						context.pending,
-						changes,
-						failed ? "partial" : "committed",
-					),
-				);
+			history =
+				changes.length === 0
+					? clearPendingHistoryTransaction(history)
+					: commitHistoryTransaction(
+							history,
+							createTransaction(
+								context.pending,
+								changes,
+								failed ? "partial" : "committed",
+							),
+						);
 			await repository.writeCampaign(context.slug, history);
 			await removePendingSnapshot(context.pending).catch(() => {});
 		} finally {
@@ -1011,7 +1309,10 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function finishApplication(context, failed) {
+	async function finishApplication(
+		context: BeginApplicationContext,
+		failed = false,
+	): Promise<void> {
 		try {
 			const after = await captureApplication(context.captureMode);
 			let history = await repository.readApplication();
@@ -1022,16 +1323,17 @@ function createHistoryService(storage) {
 				after,
 				context.pending,
 			);
-			history = changes.length === 0
-				? clearPendingHistoryTransaction(history)
-				: commitHistoryTransaction(
-					history,
-					createTransaction(
-						context.pending,
-						changes,
-						failed ? "partial" : "committed",
-					),
-				);
+			history =
+				changes.length === 0
+					? clearPendingHistoryTransaction(history)
+					: commitHistoryTransaction(
+							history,
+							createTransaction(
+								context.pending,
+								changes,
+								failed ? "partial" : "committed",
+							),
+						);
 			await repository.writeApplication(history);
 			await removePendingSnapshot(context.pending).catch(() => {});
 			await purgeUnreachableTombstones(previousHistory, history);
@@ -1040,29 +1342,34 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function recoverCampaignPending(slug) {
+	async function recoverCampaignPending(slug: string): Promise<HistoryDocument> {
 		let history = await repository.readCampaign(slug);
 		if (!history.pending) return history;
-		const pending = history.pending;
-		const before = await readPendingBefore(pending);
+		const pending = history.pending as unknown as PendingContextState;
+		const before = (await readPendingBefore(
+			pending,
+		)) as CampaignBundleSnapshot | null;
 		const after = await captureCampaign(slug);
 		const changes = buildCampaignResourceChanges(before, after, slug);
-		history = changes.length === 0
-			? clearPendingHistoryTransaction(history)
-			: commitHistoryTransaction(
-				history,
-				createTransaction(pending, changes, "interrupted"),
-			);
+		history =
+			changes.length === 0
+				? clearPendingHistoryTransaction(history)
+				: commitHistoryTransaction(
+						history,
+						createTransaction(pending, changes, "interrupted"),
+					);
 		await repository.writeCampaign(slug, history);
 		await removePendingSnapshot(pending).catch(() => {});
 		return history;
 	}
 
-	async function recoverApplicationPending() {
+	async function recoverApplicationPending(): Promise<HistoryDocument> {
 		let history = await repository.readApplication();
 		if (!history.pending) return history;
-		const pending = history.pending;
-		const before = await readPendingBefore(pending);
+		const pending = history.pending as unknown as PendingContextState;
+		const before = (await readPendingBefore(
+			pending,
+		)) as ApplicationCampaignSnapshot[];
 		const after = await captureApplication(pending.captureMode || "full");
 		const changes = await buildApplicationChanges(
 			pending.id,
@@ -1070,44 +1377,62 @@ function createHistoryService(storage) {
 			after,
 			pending,
 		);
-		history = changes.length === 0
-			? clearPendingHistoryTransaction(history)
-			: commitHistoryTransaction(
-				history,
-				createTransaction(pending, changes, "interrupted"),
-			);
+		history =
+			changes.length === 0
+				? clearPendingHistoryTransaction(history)
+				: commitHistoryTransaction(
+						history,
+						createTransaction(pending, changes, "interrupted"),
+					);
 		await repository.writeApplication(history);
 		await removePendingSnapshot(pending).catch(() => {});
 		return history;
 	}
 
-	function historyConflict(message) {
-		const error = new Error(message);
+	function historyConflict(message: string): HttpError {
+		const error = new Error(message) as HttpError;
 		error.status = 409;
 		return error;
 	}
 
-	function locationsEqual(left, right) {
+	function locationsEqual(
+		left: ResourceLocation | null,
+		right: ResourceLocation | null,
+	): boolean {
 		return valuesEqual(left, right);
 	}
 
-	async function validateResourceChange(change, expectedSide, targetSide) {
-		const expectedLocation = change[`${expectedSide}Location`];
-		const targetLocation = change[`${targetSide}Location`];
+	async function validateResourceChange(
+		change: ResourceChange,
+		expectedSide: PatchSide,
+		targetSide: PatchSide,
+	) {
+		const expectedLocation =
+			expectedSide === "before" ? change.beforeLocation : change.afterLocation;
+		const targetLocation =
+			targetSide === "before" ? change.beforeLocation : change.afterLocation;
 		const readLocation = expectedLocation || targetLocation;
-		const current = await repository.readResource(readLocation);
+		const current = readLocation
+			? await repository.readResource(readLocation)
+			: undefined;
 		const exists = current !== undefined;
-		if (historyValueHash(current, exists) !== change[`${expectedSide}Hash`]) {
+		const expectedHash =
+			expectedSide === "before" ? change.beforeHash : change.afterHash;
+		if (historyValueHash(current, exists) !== expectedHash) {
 			throw historyConflict("Resource changed after this history entry.");
 		}
 		if (!validateJsonPatches(current, change.patches || [], expectedSide)) {
 			throw historyConflict("Resource no longer matches this history entry.");
 		}
+		const currentId =
+			current && typeof current === "object"
+				? (current as Record<string, unknown>).id
+				: undefined;
 		if (
 			expectedLocation &&
-			current?.id !== null &&
-			current?.id !== undefined &&
-			String(current.id) !== String(change.stableId)
+			currentId !== null &&
+			currentId !== undefined &&
+			String(currentId) !== String(change.stableId)
 		) {
 			throw historyConflict("History resource identity has changed.");
 		}
@@ -1122,12 +1447,14 @@ function createHistoryService(storage) {
 	}
 
 	async function validateActiveMovedResourceChange(
-		change,
-		expectedSide,
-		targetSide,
+		change: ResourceChange,
+		expectedSide: PatchSide,
+		targetSide: PatchSide,
 	) {
-		const sourceLocation = change[`${expectedSide}Location`];
-		const targetLocation = change[`${targetSide}Location`];
+		const sourceLocation =
+			expectedSide === "before" ? change.beforeLocation : change.afterLocation;
+		const targetLocation =
+			targetSide === "before" ? change.beforeLocation : change.afterLocation;
 		if (
 			!sourceLocation ||
 			!targetLocation ||
@@ -1138,16 +1465,22 @@ function createHistoryService(storage) {
 		}
 		const current = await repository.readResource(targetLocation);
 		const exists = current !== undefined;
+		const expectedHash =
+			expectedSide === "before" ? change.beforeHash : change.afterHash;
 		if (
-			historyValueHash(current, exists) !== change[`${expectedSide}Hash`] ||
+			historyValueHash(current, exists) !== expectedHash ||
 			!validateJsonPatches(current, change.patches || [], expectedSide)
 		) {
 			throw historyConflict("Active history resource is in an unknown state.");
 		}
+		const currentId =
+			current && typeof current === "object"
+				? (current as Record<string, unknown>).id
+				: undefined;
 		if (
-			current?.id !== null &&
-			current?.id !== undefined &&
-			String(current.id) !== String(change.stableId)
+			currentId !== null &&
+			currentId !== undefined &&
+			String(currentId) !== String(change.stableId)
 		) {
 			throw historyConflict("History resource identity has changed.");
 		}
@@ -1160,17 +1493,30 @@ function createHistoryService(storage) {
 		};
 	}
 
-	async function applyValidatedResourceChange(state) {
-		const { change, current, expectedLocation, targetLocation, targetSide } = state;
+	async function applyValidatedResourceChange(state: {
+		change: ResourceChange;
+		current: unknown;
+		expectedLocation: ResourceLocation | null;
+		targetLocation: ResourceLocation | null;
+		targetSide: PatchSide;
+	}): Promise<void> {
+		const { change, current, expectedLocation, targetLocation, targetSide } =
+			state;
 		const targetExists = Boolean(targetLocation);
-		const targetValue = applyJsonPatches(current, change.patches || [], targetSide);
-		if (
-			historyValueHash(targetValue, targetExists) !== change[`${targetSide}Hash`]
-		) {
-			throw historyConflict("History patch does not produce the expected resource.");
+		const targetValue = applyJsonPatches(
+			current,
+			change.patches || [],
+			targetSide,
+		);
+		const targetHash =
+			targetSide === "before" ? change.beforeHash : change.afterHash;
+		if (historyValueHash(targetValue, targetExists) !== targetHash) {
+			throw historyConflict(
+				"History patch does not produce the expected resource.",
+			);
 		}
 		if (!targetLocation) {
-			await repository.removeResource(expectedLocation);
+			if (expectedLocation) await repository.removeResource(expectedLocation);
 			return;
 		}
 		if (!expectedLocation) {
@@ -1183,7 +1529,15 @@ function createHistoryService(storage) {
 		await repository.writeResource(targetLocation, targetValue);
 	}
 
-	async function validateLifecycleChange(change, expectedSide, targetSide, snapshots) {
+	async function validateLifecycleChange(
+		change: LifecycleChange,
+		expectedSide: PatchSide,
+		targetSide: PatchSide,
+		snapshots: {
+			byIdentity: Map<string, ApplicationCampaignSnapshot>;
+			bySlug: Map<string, ApplicationCampaignSnapshot>;
+		},
+	) {
 		const expected = change[expectedSide];
 		const target = change[targetSide];
 		const actual = snapshots.byIdentity.get(change.id) || null;
@@ -1192,7 +1546,9 @@ function createHistoryService(storage) {
 		}
 		if (expected !== null) {
 			if (!actual || String(actual.slug) !== String(expected.slug)) {
-				throw historyConflict("Application data changed after this history entry.");
+				throw historyConflict(
+					"Application data changed after this history entry.",
+				);
 			}
 			const currentState = await repository.readTreeState(
 				treeLocation("campaign-directory", expected.slug),
@@ -1220,24 +1576,28 @@ function createHistoryService(storage) {
 			}
 		}
 		const expectedSnapshot = expected
-			? await repository.readTombstone(
-				expected.tombstone.transactionId,
-				expected.tombstone.key,
-				expected.snapshotFingerprint,
-			)
+			? ((await repository.readTombstone(
+					expected.tombstone.transactionId,
+					expected.tombstone.key,
+					expected.snapshotFingerprint,
+				)) as ApplicationCampaignSnapshot)
 			: null;
 		const expectedTree = expected
-			? await repository.readTreeTombstone(expected.tree)
+			? await repository.readTreeTombstone(
+					expected.tree as Parameters<typeof repository.readTreeTombstone>[0],
+				)
 			: null;
 		const targetSnapshot = target
-			? await repository.readTombstone(
-				target.tombstone.transactionId,
-				target.tombstone.key,
-				target.snapshotFingerprint,
-			)
+			? ((await repository.readTombstone(
+					target.tombstone.transactionId,
+					target.tombstone.key,
+					target.snapshotFingerprint,
+				)) as ApplicationCampaignSnapshot)
 			: null;
 		const targetTree = target
-			? await repository.readTreeTombstone(target.tree)
+			? await repository.readTreeTombstone(
+					target.tree as Parameters<typeof repository.readTreeTombstone>[0],
+				)
 			: null;
 		return {
 			change,
@@ -1250,7 +1610,11 @@ function createHistoryService(storage) {
 		};
 	}
 
-	async function validateActiveLifecycleChange(change, expectedSide, targetSide) {
+	async function validateActiveLifecycleChange(
+		change: LifecycleChange,
+		expectedSide: PatchSide,
+		targetSide: PatchSide,
+	) {
 		const expected = change[expectedSide];
 		const target = change[targetSide];
 		const sourceLocation = expected
@@ -1266,11 +1630,14 @@ function createHistoryService(storage) {
 			? await repository.readTreeState(targetLocation)
 			: { exists: false, fingerprint: null };
 		if (sourceLocation && sourceState.exists) {
-			throw historyConflict("Active campaign restoration source is not recoverable.");
+			throw historyConflict(
+				"Active campaign restoration source is not recoverable.",
+			);
 		}
 		if (
 			targetLocation &&
 			targetState.exists &&
+			target &&
 			targetState.fingerprint !== target.fingerprint
 		) {
 			throw historyConflict("Active campaign restoration target has changed.");
@@ -1278,30 +1645,37 @@ function createHistoryService(storage) {
 		if (
 			targetLocation &&
 			targetState.exists &&
+			target &&
 			historyValueHash(await repository.readCampaign(target.slug)) !==
 				target.historyFingerprint
 		) {
-			throw historyConflict("Active campaign restoration has newer local history.");
+			throw historyConflict(
+				"Active campaign restoration has newer local history.",
+			);
 		}
 		const expectedSnapshot = expected
-			? await repository.readTombstone(
-				expected.tombstone.transactionId,
-				expected.tombstone.key,
-				expected.snapshotFingerprint,
-			)
+			? ((await repository.readTombstone(
+					expected.tombstone.transactionId,
+					expected.tombstone.key,
+					expected.snapshotFingerprint,
+				)) as ApplicationCampaignSnapshot)
 			: null;
 		const expectedTree = expected
-			? await repository.readTreeTombstone(expected.tree)
+			? await repository.readTreeTombstone(
+					expected.tree as Parameters<typeof repository.readTreeTombstone>[0],
+				)
 			: null;
 		const targetSnapshot = target
-			? await repository.readTombstone(
-				target.tombstone.transactionId,
-				target.tombstone.key,
-				target.snapshotFingerprint,
-			)
+			? ((await repository.readTombstone(
+					target.tombstone.transactionId,
+					target.tombstone.key,
+					target.snapshotFingerprint,
+				)) as ApplicationCampaignSnapshot)
 			: null;
 		const targetTree = target
-			? await repository.readTreeTombstone(target.tree)
+			? await repository.readTreeTombstone(
+					target.tree as Parameters<typeof repository.readTreeTombstone>[0],
+				)
 			: null;
 		return {
 			change,
@@ -1314,22 +1688,27 @@ function createHistoryService(storage) {
 		};
 	}
 
-	async function applyValidatedLifecycleChange(state, restoreToken) {
+	async function applyValidatedLifecycleChange(
+		state: Awaited<ReturnType<typeof validateLifecycleChange>>,
+		restoreToken: string,
+	): Promise<void> {
 		const { expected, target } = state;
 		await repository.restoreLifecycleTree(
-			expected
-				? treeLocation("campaign-directory", expected.slug)
-				: null,
-			target
-				? treeLocation("campaign-directory", target.slug)
-				: null,
-			target?.tree || null,
+			expected ? treeLocation("campaign-directory", expected.slug) : null,
+			target ? treeLocation("campaign-directory", target.slug) : null,
+			(target?.tree || null) as Parameters<
+				typeof repository.restoreLifecycleTree
+			>[2],
 			restoreToken,
-			target ? state.targetSnapshot.history : undefined,
+			target ? state.targetSnapshot?.history || undefined : undefined,
 		);
 	}
 
-	async function validateFilesystemTreeChange(change, expectedSide, targetSide) {
+	async function validateFilesystemTreeChange(
+		change: FilesystemTreeChange,
+		expectedSide: PatchSide,
+		targetSide: PatchSide,
+	) {
 		const expected = change[expectedSide];
 		const target = change[targetSide];
 		const current = await repository.readTreeState(change.location);
@@ -1337,18 +1716,31 @@ function createHistoryService(storage) {
 			Boolean(current.exists) !== Boolean(expected) ||
 			(expected && current.fingerprint !== expected.fingerprint)
 		) {
-			throw historyConflict("Filesystem resource changed after this history entry.");
+			throw historyConflict(
+				"Filesystem resource changed after this history entry.",
+			);
 		}
 		const expectedTree = expected
-			? await repository.readTreeTombstone(expected.tombstone)
+			? await repository.readTreeTombstone(
+					expected.tombstone as Parameters<
+						typeof repository.readTreeTombstone
+					>[0],
+				)
 			: null;
 		const targetTree = target
-			? await repository.readTreeTombstone(target.tombstone)
+			? await repository.readTreeTombstone(
+					target.tombstone as Parameters<
+						typeof repository.readTreeTombstone
+					>[0],
+				)
 			: null;
 		return { change, expected, target, expectedTree, targetTree };
 	}
 
-	async function validateActiveFilesystemTreeChange(change, targetSide) {
+	async function validateActiveFilesystemTreeChange(
+		change: FilesystemTreeChange,
+		targetSide: PatchSide,
+	) {
 		const target = change[targetSide];
 		const current = await repository.readTreeState(change.location);
 		if (current.exists) {
@@ -1356,23 +1748,40 @@ function createHistoryService(storage) {
 		}
 		const expected = change[targetSide === "before" ? "after" : "before"];
 		const expectedTree = expected
-			? await repository.readTreeTombstone(expected.tombstone)
+			? await repository.readTreeTombstone(
+					expected.tombstone as Parameters<
+						typeof repository.readTreeTombstone
+					>[0],
+				)
 			: null;
 		const targetTree = target
-			? await repository.readTreeTombstone(target.tombstone)
+			? await repository.readTreeTombstone(
+					target.tombstone as Parameters<
+						typeof repository.readTreeTombstone
+					>[0],
+				)
 			: null;
 		return { change, expected, target, expectedTree, targetTree };
 	}
 
-	async function applyValidatedFilesystemTreeChange(state, restoreToken) {
+	async function applyValidatedFilesystemTreeChange(
+		state: Awaited<ReturnType<typeof validateFilesystemTreeChange>>,
+		restoreToken: string,
+	): Promise<void> {
 		await repository.restoreTree(
 			state.change.location,
-			state.target?.tombstone || null,
+			(state.target?.tombstone || null) as Parameters<
+				typeof repository.restoreTree
+			>[1],
 			restoreToken,
 		);
 	}
 
-	async function applyCampaignHistory(slug, direction, expectedRevision) {
+	async function applyCampaignHistory(
+		slug: string,
+		direction: "undo" | "redo",
+		expectedRevision?: number,
+	) {
 		const release = await acquire();
 		try {
 			const history = await recoverCampaignPending(slug);
@@ -1384,13 +1793,17 @@ function createHistoryService(storage) {
 					focus: null,
 				};
 			}
-			const expectedSide = direction === "undo" ? "after" : "before";
-			const targetSide = direction === "undo" ? "before" : "after";
+			const expectedSide: PatchSide = direction === "undo" ? "after" : "before";
+			const targetSide: PatchSide = direction === "undo" ? "before" : "after";
 			const retrying = Boolean(history.restoring);
 			let progressHistory = prepared.history;
 			const completed = new Set(progressHistory.restoring?.completed || []);
-			const validated = new Map();
-			for (const [index, change] of prepared.transaction.changes.entries()) {
+			const validated = new Map<
+				number,
+				Awaited<ReturnType<typeof validateResourceChange>>
+			>();
+			const changes = (prepared.transaction.changes || []) as HistoryChange[];
+			for (const [index, change] of changes.entries()) {
 				if (change.kind !== "json-resource") {
 					throw historyConflict("Unsupported campaign history entry.");
 				}
@@ -1404,7 +1817,8 @@ function createHistoryService(storage) {
 						await validateResourceChange(change, expectedSide, targetSide),
 					);
 				} catch (error) {
-					if (!retrying || error.status !== 409) throw error;
+					const httpError = error as HttpError;
+					if (!retrying || httpError.status !== 409) throw error;
 					try {
 						await validateResourceChange(change, targetSide, expectedSide);
 						completed.add(index);
@@ -1448,7 +1862,10 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function applyApplicationHistory(direction, expectedRevision) {
+	async function applyApplicationHistory(
+		direction: "undo" | "redo",
+		expectedRevision?: number,
+	) {
 		const release = await acquire();
 		try {
 			const history = await recoverApplicationPending();
@@ -1460,12 +1877,13 @@ function createHistoryService(storage) {
 					focus: null,
 				};
 			}
-			const expectedSide = direction === "undo" ? "after" : "before";
-			const targetSide = direction === "undo" ? "before" : "after";
+			const expectedSide: PatchSide = direction === "undo" ? "after" : "before";
+			const targetSide: PatchSide = direction === "undo" ? "before" : "after";
 			const retrying = Boolean(history.restoring);
 			let progressHistory = prepared.history;
 			const completed = new Set(progressHistory.restoring?.completed || []);
-			const needsLifecycleSnapshot = prepared.transaction.changes.some(
+			const changes = (prepared.transaction.changes || []) as HistoryChange[];
+			const needsLifecycleSnapshot = changes.some(
 				(change) => change.kind === "campaign-lifecycle",
 			);
 			const current = needsLifecycleSnapshot
@@ -1475,9 +1893,25 @@ function createHistoryService(storage) {
 				byIdentity: indexApplicationSnapshot(current),
 				bySlug: indexApplicationSnapshotBySlug(current),
 			};
-			const validated = new Map();
-			for (const [index, change] of prepared.transaction.changes.entries()) {
-				const validate = async (sourceSide, destinationSide) => {
+			type ValidatedItem =
+				| {
+						kind: "lifecycle";
+						state: Awaited<ReturnType<typeof validateLifecycleChange>>;
+				  }
+				| {
+						kind: "resource";
+						state: Awaited<ReturnType<typeof validateResourceChange>>;
+				  }
+				| {
+						kind: "tree";
+						state: Awaited<ReturnType<typeof validateFilesystemTreeChange>>;
+				  };
+			const validated = new Map<number, ValidatedItem>();
+			for (const [index, change] of changes.entries()) {
+				const validate = async (
+					sourceSide: PatchSide,
+					destinationSide: PatchSide,
+				): Promise<ValidatedItem> => {
 					if (change.kind === "campaign-lifecycle") {
 						return {
 							kind: "lifecycle",
@@ -1518,7 +1952,8 @@ function createHistoryService(storage) {
 				try {
 					validated.set(index, await validate(expectedSide, targetSide));
 				} catch (error) {
-					if (!retrying || error.status !== 409) throw error;
+					const httpError = error as HttpError;
+					if (!retrying || httpError.status !== 409) throw error;
 					try {
 						await validate(targetSide, expectedSide);
 						completed.add(index);
@@ -1594,7 +2029,7 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function getCampaignStatus(slug) {
+	async function getCampaignStatus(slug: string) {
 		const release = await acquire();
 		try {
 			return getHistoryStatus(await recoverCampaignPending(slug));
@@ -1612,7 +2047,7 @@ function createHistoryService(storage) {
 		}
 	}
 
-	async function clearCampaignHistory(slug) {
+	async function clearCampaignHistory(slug: string) {
 		const release = await acquire();
 		try {
 			await repository.removeCampaign(slug);
@@ -1661,4 +2096,4 @@ function createHistoryService(storage) {
 	});
 }
 
-module.exports = { createHistoryService };
+export type HistoryService = ReturnType<typeof createHistoryService>;

@@ -1,5 +1,5 @@
 const express = require("express");
-const { historyService } = require("../modules/history/runtime");
+const { historyService } = require("../modules/history/runtime.ts");
 const { validateBody } = require("../http/requestValidation.ts");
 const {
 	validateHistoryRestoreRequest,

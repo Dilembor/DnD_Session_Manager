@@ -1036,11 +1036,9 @@ const { Linter } = require("eslint");
 const TEST_DATA_ROOT = fsSync.mkdtempSync(path.join(os.tmpdir(), "prm-test-data-"));
 process.env.PRM_DATA_DIR = TEST_DATA_ROOT;
 const { storage, createSqliteStorage } = require("../server/storage.ts");
-const historyRuntime = require("../server/modules/history/runtime.js");
-const { historyService: runtimeHistoryService } = historyRuntime;
 const {
 	createHistoryService,
-} = require("../server/modules/history/application/historyService.js");
+} = require("../server/modules/history/application/historyService.ts");
 const {
 	HISTORY_LIMIT,
 	commitHistoryTransaction,
@@ -1052,11 +1050,11 @@ const {
 	applyJsonPatches,
 	createJsonPatches,
 	validateJsonPatches,
-} = require("../server/modules/history/application/resourcePatches.js");
+} = require("../server/modules/history/application/resourcePatches.ts");
 const {
 	validateHistoryRestoreRequest,
 } = require("../server/modules/history/http/historyRequestSchemas.ts");
-const historyTracking = require("../server/modules/history/http/historyTrackingMiddleware.js");
+const historyTracking = require("../server/modules/history/http/historyTrackingMiddleware.ts");
 const bestiaryUtils = require("../shared/bestiaryUtils.cjs");
 const searchResults = require("../server/modules/search/application/searchResults.ts");
 const campaignMentionReferences = require("../server/modules/campaign/infrastructure/campaignMentionReferences.ts");
@@ -1185,12 +1183,12 @@ const {
 	CAMPAIGN_ENTITY_TYPES,
 	createCampaignEntityCommands,
 	getEntityDisplayName: getServerCampaignEntityDisplayName,
-} = require("../server/modules/campaign/application/campaignEntityCommands.js");
+} = require("../server/modules/campaign/application/campaignEntityCommands.ts");
 const {
 	createCampaignCommands,
-} = require("../server/modules/campaign/application/campaignCommands.js");
+} = require("../server/modules/campaign/application/campaignCommands.ts");
 const bestiaryCommandsModule = require(
-	"../server/modules/bestiary/application/bestiaryCommands.js",
+	"../server/modules/bestiary/application/bestiaryCommands.ts",
 );
 const {
 	CUSTOM_SOURCE: BESTIARY_CUSTOM_SOURCE,
@@ -1202,14 +1200,14 @@ const {
 } = bestiaryCommandsModule;
 const {
 	createSettingsCommands,
-} = require("../server/modules/settings/application/settingsCommands.js");
+} = require("../server/modules/settings/application/settingsCommands.ts");
 const {
 	createStorageOverviewCommands,
-} = require("../server/modules/settings/application/storageOverviewCommands.js");
+} = require("../server/modules/settings/application/storageOverviewCommands.ts");
 const {
 	DATABASE_UPDATE_STEP_IDS,
 	createDatabaseUpdateCommands,
-} = require("../server/modules/settings/application/databaseUpdateCommands.js");
+} = require("../server/modules/settings/application/databaseUpdateCommands.ts");
 const {
 	PROGRESS_LINE_PREFIX,
 	createDatabaseFingerprintReader,
@@ -1221,17 +1219,17 @@ const {
 const {
 	createImageCommands,
 	parseGalleryQuery,
-} = require("../server/modules/images/application/imageCommands.js");
+} = require("../server/modules/images/application/imageCommands.ts");
 const {
 	createReferenceCommands,
 	getSourcePriority,
 	normalizeNamedReferenceRecords,
 	pickPreferredRecord,
-} = require("../server/modules/reference/application/referenceCommands.js");
+} = require("../server/modules/reference/application/referenceCommands.ts");
 const {
 	createBackupCommands,
 	parseArchivePayload,
-} = require("../server/modules/backups/application/backupCommands.js");
+} = require("../server/modules/backups/application/backupCommands.ts");
 const archiveRequestSchemas = require(
 	"../server/modules/backups/http/archiveRequestSchemas.ts",
 );
@@ -1257,9 +1255,9 @@ const {
 const archiveImageRestoration = require("../server/modules/backups/infrastructure/archiveImageRestoration.ts");
 const {
 	createCampaignEntityScopeCommands,
-} = require("../server/modules/campaign/application/campaignEntityScopeCommands.js");
+} = require("../server/modules/campaign/application/campaignEntityScopeCommands.ts");
 const sceneEncounterCommandModule = require(
-	"../server/modules/session/application/createSceneEncounter.js",
+	"../server/modules/session/application/createSceneEncounter.ts",
 );
 const {
 	createSceneEncounterCommand,
@@ -1267,13 +1265,13 @@ const {
 } = sceneEncounterCommandModule;
 const {
 	createUpdateEncounterCommand,
-} = require("../server/modules/session/application/updateEncounter.js");
+} = require("../server/modules/session/application/updateEncounter.ts");
 const {
 	createAddEncounterMonsterCommand,
-} = require("../server/modules/session/application/addEncounterMonster.js");
+} = require("../server/modules/session/application/addEncounterMonster.ts");
 const {
 	createSessionCommands,
-} = require("../server/modules/session/application/sessionCommands.js");
+} = require("../server/modules/session/application/sessionCommands.ts");
 const {
 	createSqliteCampaignEntityRepository,
 } = require("../server/modules/campaign/infrastructure/sqliteCampaignEntityRepository.ts");
@@ -67221,19 +67219,18 @@ await run(
 		const originalImportCampaignBundle = storage.importCampaignBundle;
 		const originalImportCampaignPartialArchiveBundle =
 			storage.importCampaignPartialArchiveBundle;
-		const backupsModulePath = require.resolve("../server/routes/backups.js");
-		const cachedBackupsModule = require.cache[backupsModulePath];
+		const { createBackupsRouter } = require("../server/routes/backups.js");
 		let activeEvents = [];
-		historyRuntime.historyService = {
-			clearApplicationHistory: async () => {
-				activeEvents.push("clear-application");
+		const isolatedBackupsRouter = createBackupsRouter({
+			historyService: {
+				clearApplicationHistory: async () => {
+					activeEvents.push("clear-application");
+				},
+				clearCampaignHistory: async (slug) => {
+					activeEvents.push(`clear-campaign:${slug}`);
+				},
 			},
-			clearCampaignHistory: async (slug) => {
-				activeEvents.push(`clear-campaign:${slug}`);
-			},
-		};
-		delete require.cache[backupsModulePath];
-		const isolatedBackupsRouter = require(backupsModulePath);
+		});
 		const bundle = {
 			meta: {
 				id: "replace-id",
@@ -67323,11 +67320,6 @@ await run(
 				"import-full",
 			]);
 		} finally {
-			historyRuntime.historyService = runtimeHistoryService;
-			delete require.cache[backupsModulePath];
-			if (cachedBackupsModule) {
-				require.cache[backupsModulePath] = cachedBackupsModule;
-			}
 			storage.findCampaignSlugById = originalFindCampaignSlugById;
 			storage.importCampaignBundle = originalImportCampaignBundle;
 			storage.importCampaignPartialArchiveBundle =
@@ -73171,7 +73163,7 @@ await run("history labels identify cross-campaign entity transfers", async () =>
 
 await run("application history undoes and redoes a cross-campaign entity transfer", async () => {
 	const os = await import("node:os");
-	const tracking = require("../server/modules/history/http/historyTrackingMiddleware.js").__test;
+	const tracking = require("../server/modules/history/http/historyTrackingMiddleware.ts").__test;
 	const realtime = require("../server/realtime.js").__test;
 	const request = { method: "POST", path: "/api/campaigns/one/entities/npc/transfer", body: {} };
 	assert.deepEqual(tracking.getTrackingTarget(request), { kind: "application" });
@@ -73181,7 +73173,7 @@ await run("application history undoes and redoes a cross-campaign entity transfe
 	assert.equal(notification.campaignSlug, null);
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-entity-transfer-"));
 	const isolated = createIsolatedHistoryStorage(root);
-	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
+	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.ts");
 	try {
 		for (const slug of ["one", "two"]) await isolated.writeCampaign(slug, { id: slug, slug, name: slug });
 		await isolated.writeEntity("one", "npc", "mira", { id: "n1", firstName: "Міра" });
@@ -73220,7 +73212,7 @@ await run("application history restores location transfers between sessions", as
 	const os = await import("node:os");
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-location-transfer-"));
 	const isolated = createIsolatedHistoryStorage(root);
-	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
+	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.ts");
 	const readSession = (slug, fileName) => isolated.readSession(slug, fileName);
 	const entity = { id: 0, name: "Стара вежа", description: "Занедбана", notes: [{ id: "note", text: "Таємний хід" }] };
 	try {
@@ -73310,7 +73302,7 @@ await run("campaign entity save tracking waits by scope and retains unresolved f
 });
 
 await run("entity transfers preserve campaign and session data across destinations", async () => {
-	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
+	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.ts");
 	for (const type of ["npc", "locations"]) {
 		for (const sourceScope of ["campaign", "session"]) {
 			for (const targetScope of ["campaign", "session"]) {
@@ -73349,7 +73341,7 @@ await run("entity transfers preserve campaign and session data across destinatio
 });
 
 await run("entity transfers preserve identity and compensate failed source writes", async () => {
-	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.js");
+	const { createTransferCampaignEntity } = require("../server/modules/campaign/application/transferCampaignEntity.ts");
 	const campaigns = new Set(["one", "two"]);
 	const entities = new Map([["one:npc:hero", { id: 0, slug: "hero", firstName: "Міра" }]]);
 	const sessions = new Map([["one:a.json", { data: { npcs: [] } }], ["two:b.json", { data: { npcs: [] } }]]);
@@ -73645,7 +73637,7 @@ await run(
 	"Settings storage overview and history cleanup report exact sizes and clear scoped AI and Undo/Redo data",
 	async () => {
 		const os = await import("node:os");
-		const tracking = require("../server/modules/history/http/historyTrackingMiddleware.js").__test;
+		const tracking = require("../server/modules/history/http/historyTrackingMiddleware.ts").__test;
 		const realtime = require("../server/realtime.js").__test;
 		assert.equal(
 			tracking.getTrackingTarget({
@@ -74766,7 +74758,7 @@ await run("AI chat HTTP tools search and rename a note through a saved plan", as
 	const express = require("express");
 	const { geminiGateway } = require("../server/modules/ai/infrastructure/geminiGateway");
 	const aiService = require("../server/aiService");
-	const { historyTrackingMiddleware } = require("../server/modules/history/http/historyTrackingMiddleware");
+	const { historyTrackingMiddleware } = require("../server/modules/history/http/historyTrackingMiddleware.ts");
 	const originalTurn = geminiGateway.generateChatToolTurn;
 	const originalModels = aiService.listAvailableModels;
 	const originalKey = process.env.GEMINI_API_KEY;

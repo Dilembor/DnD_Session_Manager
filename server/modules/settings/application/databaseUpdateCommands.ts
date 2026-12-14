@@ -1,13 +1,68 @@
-const DATABASE_UPDATE_STEP_IDS = Object.freeze([
+export const DATABASE_UPDATE_STEP_IDS = Object.freeze([
 	"database:update",
 	"database:download-tokens",
-]);
+] as const);
 
-function clamp(value, min, max) {
+export type DatabaseUpdateStepId = (typeof DATABASE_UPDATE_STEP_IDS)[number];
+
+export interface DatabaseUpdateProgress {
+	phase?: string;
+	completed?: number;
+	total?: number;
+	[key: string]: unknown;
+}
+
+export interface DatabaseUpdateLogEntry {
+	id: number;
+	stepId: DatabaseUpdateStepId;
+	stream: "stdout" | "stderr";
+	text: string;
+	timestamp: string;
+}
+
+export interface DatabaseUpdateStepState {
+	id: DatabaseUpdateStepId;
+	status: "pending" | "running" | "completed" | "failed" | "skipped";
+	percent: number;
+	startedAt: string | null;
+	finishedAt: string | null;
+	exitCode: number | null;
+	summary: string | null;
+	highlights: string[];
+	error: string | null;
+	progress: DatabaseUpdateProgress | null;
+	logs: DatabaseUpdateLogEntry[];
+	truncatedLogsCount: number;
+}
+
+export interface DatabaseUpdateState {
+	runId: number;
+	status: "idle" | "running" | "completed" | "failed";
+	changed: boolean;
+	percent: number;
+	currentStepId: DatabaseUpdateStepId | null;
+	startedAt: string | null;
+	finishedAt: string | null;
+	error: string | null;
+	steps: DatabaseUpdateStepState[];
+}
+
+export interface DatabaseUpdateCommandDeps {
+	runStep: (options: {
+		stepId: DatabaseUpdateStepId;
+		onProgress: (progress: DatabaseUpdateProgress) => void;
+		onLog: (entry: { stream?: string; text?: string }) => void;
+	}) => Promise<{ exitCode?: number } | null | undefined>;
+	readDatabaseFingerprint: () => Promise<string>;
+	now?: () => string;
+	maxLogsPerStep?: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
 
-function createPendingStep(id) {
+function createPendingStep(id: DatabaseUpdateStepId): DatabaseUpdateStepState {
 	return {
 		id,
 		status: "pending",
@@ -24,7 +79,7 @@ function createPendingStep(id) {
 	};
 }
 
-function createIdleState() {
+function createIdleState(): DatabaseUpdateState {
 	return {
 		runId: 0,
 		status: "idle",
@@ -38,7 +93,7 @@ function createIdleState() {
 	};
 }
 
-function cloneState(state) {
+function cloneState(state: DatabaseUpdateState): DatabaseUpdateState {
 	return {
 		...state,
 		steps: state.steps.map((step) => ({
@@ -50,7 +105,11 @@ function cloneState(state) {
 	};
 }
 
-function computeStepPercent(stepId, progress, currentPercent) {
+function computeStepPercent(
+	stepId: DatabaseUpdateStepId,
+	progress: DatabaseUpdateProgress | null | undefined,
+	currentPercent: number,
+): number {
 	if (!progress || typeof progress !== "object") return currentPercent;
 	const phase = typeof progress.phase === "string" ? progress.phase : "";
 	const completed = Number(progress.completed) || 0;
@@ -115,23 +174,23 @@ function computeStepPercent(stepId, progress, currentPercent) {
 	return Math.max(currentPercent, computed);
 }
 
-function computeOverallPercent(steps) {
+function computeOverallPercent(steps: DatabaseUpdateStepState[]): number {
 	if (steps.length === 0) return 0;
 	const sum = steps.reduce((acc, step) => acc + (Number(step.percent) || 0), 0);
 	return Math.round(sum / steps.length);
 }
 
-function createDatabaseUpdateCommands({
+export function createDatabaseUpdateCommands({
 	runStep,
 	readDatabaseFingerprint,
 	now = () => new Date().toISOString(),
 	maxLogsPerStep = 250,
-}) {
+}: DatabaseUpdateCommandDeps) {
 	let state = createIdleState();
-	const listeners = new Set();
+	const listeners = new Set<(snapshot: DatabaseUpdateState) => void>();
 	let logSeq = 0;
 
-	function emit() {
+	function emit(): void {
 		const snapshot = cloneState(state);
 		for (const listener of listeners) {
 			try {
@@ -142,7 +201,11 @@ function createDatabaseUpdateCommands({
 		}
 	}
 
-	function appendStepLog(step, stream, text) {
+	function appendStepLog(
+		step: DatabaseUpdateStepState,
+		stream: string | undefined,
+		text: string | undefined,
+	): void {
 		const normalizedText = String(text || "");
 		if (!normalizedText) return;
 		logSeq += 1;
@@ -168,7 +231,7 @@ function createDatabaseUpdateCommands({
 		}
 	}
 
-	function getLastStdoutLine(step) {
+	function getLastStdoutLine(step: DatabaseUpdateStepState): string | null {
 		for (let index = step.logs.length - 1; index >= 0; index -= 1) {
 			if (step.logs[index].stream === "stdout") {
 				return step.logs[index].text;
@@ -177,8 +240,8 @@ function createDatabaseUpdateCommands({
 		return null;
 	}
 
-	async function runPipeline() {
-		let initialFingerprint;
+	async function runPipeline(): Promise<void> {
+		let initialFingerprint: string | undefined;
 		let changed = false;
 		for (let index = 0; index < state.steps.length; index += 1) {
 			const step = state.steps[index];
@@ -219,7 +282,8 @@ function createDatabaseUpdateCommands({
 				state.percent = computeOverallPercent(state.steps);
 				emit();
 			} catch (error) {
-				const errorMessage = error?.message || "Command failed.";
+				const errorMessage =
+					error instanceof Error && error.message ? error.message : "Command failed.";
 				step.status = "failed";
 				step.error = errorMessage;
 				step.finishedAt = now();
@@ -245,10 +309,10 @@ function createDatabaseUpdateCommands({
 	}
 
 	return {
-		getState() {
+		getState(): DatabaseUpdateState {
 			return cloneState(state);
 		},
-		subscribe(listener) {
+		subscribe(listener: (snapshot: DatabaseUpdateState) => void): () => void {
 			if (typeof listener !== "function") return () => {};
 			listeners.add(listener);
 			return () => {
@@ -285,8 +349,3 @@ function createDatabaseUpdateCommands({
 		},
 	};
 }
-
-module.exports = {
-	DATABASE_UPDATE_STEP_IDS,
-	createDatabaseUpdateCommands,
-};

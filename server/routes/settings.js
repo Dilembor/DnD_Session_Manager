@@ -3,19 +3,19 @@ const path = require("path");
 const storage = require("../storage.ts").default;
 const {
 	createSettingsCommands,
-} = require("../modules/settings/application/settingsCommands");
+} = require("../modules/settings/application/settingsCommands.ts");
 const {
 	createSqliteSettingsRepository,
 } = require("../modules/settings/infrastructure/sqliteSettingsRepository.ts");
 const {
 	createStorageOverviewCommands,
-} = require("../modules/settings/application/storageOverviewCommands");
+} = require("../modules/settings/application/storageOverviewCommands.ts");
 const {
 	createSqliteStorageOverviewRepository,
 } = require("../modules/settings/infrastructure/sqliteStorageOverviewRepository.ts");
 const {
 	createDatabaseUpdateCommands,
-} = require("../modules/settings/application/databaseUpdateCommands");
+} = require("../modules/settings/application/databaseUpdateCommands.ts");
 const {
 	createDatabaseFingerprintReader,
 	createScriptDatabaseUpdateRunner,

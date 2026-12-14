@@ -3,7 +3,7 @@ const multer = require("multer");
 const storage = require("../storage.ts").default;
 const {
 	createImageCommands,
-} = require("../modules/images/application/imageCommands");
+} = require("../modules/images/application/imageCommands.ts");
 const {
 	createImageRepository,
 } = require("../modules/images/infrastructure/imageRepository.ts");

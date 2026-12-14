@@ -1,21 +1,21 @@
 const express = require("express");
 const router = express.Router();
 const storage = require("../storage.ts").default;
-const { historyService } = require("../modules/history/runtime");
+const { historyService } = require("../modules/history/runtime.ts");
 const {
 	CAMPAIGN_ENTITY_TYPES,
 	createCampaignEntityCommands,
-} = require("../modules/campaign/application/campaignEntityCommands");
+} = require("../modules/campaign/application/campaignEntityCommands.ts");
 const {
 	createSqliteCampaignEntityRepository,
 } = require("../modules/campaign/infrastructure/sqliteCampaignEntityRepository.ts");
 const {
 	createCampaignCommands,
-} = require("../modules/campaign/application/campaignCommands");
+} = require("../modules/campaign/application/campaignCommands.ts");
 const {
 	createSqliteCampaignRepository,
 } = require("../modules/campaign/infrastructure/sqliteCampaignRepository.ts");
-const { createTransferCampaignEntity } = require("../modules/campaign/application/transferCampaignEntity");
+const { createTransferCampaignEntity } = require("../modules/campaign/application/transferCampaignEntity.ts");
 const { createSqliteEntityTransferRepository } = require("../modules/campaign/infrastructure/sqliteEntityTransferRepository.ts");
 const {
 	validateCampaignCreate,

@@ -6,7 +6,7 @@ const {
 	buildReplacementCustomMonster,
 	createBestiaryCommands,
 	normalizeSource,
-} = require("../modules/bestiary/application/bestiaryCommands");
+} = require("../modules/bestiary/application/bestiaryCommands.ts");
 const {
 	createSqliteBestiaryRepository,
 } = require("../modules/bestiary/infrastructure/sqliteBestiaryRepository.ts");

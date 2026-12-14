@@ -3,22 +3,22 @@ const router = express.Router();
 const storage = require("../storage.ts").default;
 const {
 	createCampaignEntityScopeCommands,
-} = require("../modules/campaign/application/campaignEntityScopeCommands");
+} = require("../modules/campaign/application/campaignEntityScopeCommands.ts");
 const {
 	createSqliteCampaignEntityScopeRepository,
 } = require("../modules/campaign/infrastructure/sqliteCampaignEntityScopeRepository.ts");
 const {
 	createSceneEncounterCommand,
-} = require("../modules/session/application/createSceneEncounter");
+} = require("../modules/session/application/createSceneEncounter.ts");
 const {
 	createUpdateEncounterCommand,
-} = require("../modules/session/application/updateEncounter");
+} = require("../modules/session/application/updateEncounter.ts");
 const {
 	createAddEncounterMonsterCommand,
-} = require("../modules/session/application/addEncounterMonster");
+} = require("../modules/session/application/addEncounterMonster.ts");
 const {
 	createSessionCommands,
-} = require("../modules/session/application/sessionCommands");
+} = require("../modules/session/application/sessionCommands.ts");
 const {
 	createSqliteSessionRepository,
 } = require("../modules/session/infrastructure/sqliteSessionRepository.ts");

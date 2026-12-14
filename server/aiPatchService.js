@@ -9,7 +9,7 @@ const {
 	resolveBestiaryRefs,
 	setLinkedParticipantName,
 } = require("../shared/encounterBestiary.mjs");
-const { createSessionCommands } = require("./modules/session/application/sessionCommands");
+const { createSessionCommands } = require("./modules/session/application/sessionCommands.ts");
 const { createSqliteSessionRepository } = require("./modules/session/infrastructure/sqliteSessionRepository.ts");
 const { normalizeCustomMonster } = require("./aiCustomMonsterService");
 const {

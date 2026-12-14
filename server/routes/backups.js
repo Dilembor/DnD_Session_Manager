@@ -1,13 +1,13 @@
 const express = require("express");
 const multer = require("multer");
 const storage = require("../storage.ts").default;
-const { historyService } = require("../modules/history/runtime");
+const { historyService } = require("../modules/history/runtime.ts");
 const {
 	createBackupCommands,
 	normalizeImportStrategy,
 	parseArchivePayload,
 	parseList,
-} = require("../modules/backups/application/backupCommands");
+} = require("../modules/backups/application/backupCommands.ts");
 const {
 	createSqliteBackupRepository,
 } = require("../modules/backups/infrastructure/sqliteBackupRepository.ts");
@@ -23,12 +23,16 @@ const {
 	validationIssue,
 } = require("../http/requestValidation.ts");
 
-const router = express.Router();
 const backupCommands = createBackupCommands(createSqliteBackupRepository(storage));
 const archiveUpload = multer({
 	storage: multer.memoryStorage(),
 	limits: { fileSize: 200 * 1024 * 1024 },
 });
+
+function createBackupsRouter({
+	historyService: activeHistoryService = historyService,
+} = {}) {
+const router = express.Router();
 
 function asciiFallbackFilename(filename) {
 	return (
@@ -113,9 +117,9 @@ async function findReplacedCampaignSlugs(payload, strategy) {
 
 async function resetImportedChangeHistory(payload, strategy) {
 	const affectedCampaigns = await findReplacedCampaignSlugs(payload, strategy);
-	await historyService.clearApplicationHistory();
+	await activeHistoryService.clearApplicationHistory();
 	for (const slug of affectedCampaigns) {
-		await historyService.clearCampaignHistory(slug);
+		await activeHistoryService.clearCampaignHistory(slug);
 	}
 }
 
@@ -180,8 +184,8 @@ router.post(
 				validatePartialArchiveBundle,
 				"archive",
 			);
-			await historyService.clearApplicationHistory();
-			await historyService.clearCampaignHistory(req.params.slug);
+			await activeHistoryService.clearApplicationHistory();
+			await activeHistoryService.clearCampaignHistory(req.params.slug);
 			const result = await backupCommands.importPartialArchive({
 				slug: req.params.slug,
 				payload: validatedArchive,
@@ -239,4 +243,10 @@ router.post(
 	},
 );
 
-module.exports = router;
+	return router;
+}
+
+const defaultRouter = createBackupsRouter();
+defaultRouter.createBackupsRouter = createBackupsRouter;
+
+module.exports = defaultRouter;

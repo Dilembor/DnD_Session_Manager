@@ -1,8 +1,8 @@
-const express = require("express");
+﻿const express = require("express");
 const storage = require("../storage.ts").default;
 const {
 	createReferenceCommands,
-} = require("../modules/reference/application/referenceCommands");
+} = require("../modules/reference/application/referenceCommands.ts");
 const {
 	createReferenceRepository,
 } = require("../modules/reference/infrastructure/referenceRepository.ts");

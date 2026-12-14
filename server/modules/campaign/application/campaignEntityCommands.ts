@@ -1,49 +1,73 @@
-const CAMPAIGN_ENTITY_TYPES = Object.freeze(["characters", "npc", "locations"]);
-const CHARACTER_TYPE_MOVE_TARGETS = Object.freeze({
-	characters: "npc",
-	npc: "characters",
-});
+import type {
+	CampaignEntityId,
+	CampaignEntityRecord,
+	CampaignEntityRepository,
+	CampaignEntityType,
+} from "./ports/campaignEntityRepository.ts";
 
-function assertEntityType(type) {
+interface HttpError extends Error {
+	status?: number;
+}
+
+export const CAMPAIGN_ENTITY_TYPES: readonly CampaignEntityType[] =
+	Object.freeze(["characters", "npc", "locations"]);
+
+const CHARACTER_TYPE_MOVE_TARGETS: Readonly<Record<string, string>> =
+	Object.freeze({
+		characters: "npc",
+		npc: "characters",
+	});
+
+function assertEntityType(type: CampaignEntityType): void {
 	if (CAMPAIGN_ENTITY_TYPES.includes(type)) return;
-	const error = new Error("Unknown entity type.");
+	const error = new Error("Unknown entity type.") as HttpError;
 	error.status = 400;
 	throw error;
 }
 
-function isLocationEntityType(type) {
+function isLocationEntityType(type: CampaignEntityType): boolean {
 	return type === "locations";
 }
 
-function getOptionalEntityProperty(entity, property) {
+function getOptionalEntityProperty(
+	entity: CampaignEntityRecord | null | undefined,
+	property: string,
+): unknown {
 	return entity?.[property];
 }
 
 function getFirstTruthyOptionalEntityProperty(
-	entity,
-	firstProperty,
-	secondProperty,
-) {
+	entity: CampaignEntityRecord | null | undefined,
+	firstProperty: string,
+	secondProperty: string,
+): unknown {
 	const firstValue = getOptionalEntityProperty(entity, firstProperty);
 	if (firstValue) return firstValue;
 	return getOptionalEntityProperty(entity, secondProperty);
 }
 
-function normalizeEntityDisplayValue(value) {
+function normalizeEntityDisplayValue(value: unknown): string {
 	return String(value || "").trim();
 }
 
-function getLocationEntityDisplayName(entity) {
+function getLocationEntityDisplayName(
+	entity: CampaignEntityRecord | null | undefined,
+): string {
 	return normalizeEntityDisplayValue(
 		getFirstTruthyOptionalEntityProperty(entity, "name", "title"),
 	);
 }
 
-function getPersonEntityNamePart(entity, property) {
+function getPersonEntityNamePart(
+	entity: CampaignEntityRecord | null | undefined,
+	property: string,
+): unknown {
 	return getOptionalEntityProperty(entity, property) || "";
 }
 
-function getPersonEntityDisplayName(entity) {
+function getPersonEntityDisplayName(
+	entity: CampaignEntityRecord | null | undefined,
+): string {
 	const fullName =
 		`${getPersonEntityNamePart(entity, "firstName")} ${getPersonEntityNamePart(
 			entity,
@@ -53,44 +77,58 @@ function getPersonEntityDisplayName(entity) {
 	return getLocationEntityDisplayName(entity);
 }
 
-function getEntityDisplayName(entity, type) {
+export function getEntityDisplayName(
+	entity: CampaignEntityRecord | null | undefined,
+	type: CampaignEntityType,
+): string {
 	return isLocationEntityType(type)
 		? getLocationEntityDisplayName(entity)
 		: getPersonEntityDisplayName(entity);
 }
 
-function getTruthyPayloadProperty(payload, property, fallbackValue) {
+function getTruthyPayloadProperty(
+	payload: Record<string, unknown>,
+	property: string,
+	fallbackValue: unknown,
+): unknown {
 	return payload[property] || fallbackValue;
 }
 
 function getFirstTruthyPayloadProperty(
-	payload,
-	firstProperty,
-	secondProperty,
-) {
+	payload: Record<string, unknown>,
+	firstProperty: string,
+	secondProperty: string,
+): unknown {
 	const firstValue = payload[firstProperty];
 	if (firstValue) return firstValue;
 	return payload[secondProperty];
 }
 
-function getCreateEntityNameCandidate(type, payload) {
+function getCreateEntityNameCandidate(
+	type: CampaignEntityType,
+	payload: Record<string, unknown>,
+): unknown {
 	if (isLocationEntityType(type)) return payload.name;
 	return getFirstTruthyPayloadProperty(payload, "firstName", "name");
 }
 
-function assertEntityName(name) {
+function assertEntityName(name: string): void {
 	if (name) return;
-	const error = new Error("Name is required.");
+	const error = new Error("Name is required.") as HttpError;
 	error.status = 400;
 	throw error;
 }
 
-function getPersonEntityLevel(payload) {
+function getPersonEntityLevel(payload: Record<string, unknown>): unknown {
 	if (payload.level === "") return "";
 	return payload.level || 1;
 }
 
-function createLocationEntityData(payload, name, createId) {
+function createLocationEntityData(
+	payload: Record<string, unknown>,
+	name: string,
+	createId: () => CampaignEntityId,
+): CampaignEntityRecord {
 	return {
 		description: "",
 		notes: [],
@@ -99,14 +137,18 @@ function createLocationEntityData(payload, name, createId) {
 		isNotesCollapsed: false,
 		...payload,
 		id: createId(),
-		name: getTruthyPayloadProperty(payload, "name", name),
+		name: String(getTruthyPayloadProperty(payload, "name", name)),
 	};
 }
 
-function createPersonEntityData(payload, name, createId) {
+function createPersonEntityData(
+	payload: Record<string, unknown>,
+	name: string,
+	createId: () => CampaignEntityId,
+): CampaignEntityRecord {
 	return {
-		firstName: getTruthyPayloadProperty(payload, "firstName", name),
-		lastName: getTruthyPayloadProperty(payload, "lastName", ""),
+		firstName: String(getTruthyPayloadProperty(payload, "firstName", name)),
+		lastName: String(getTruthyPayloadProperty(payload, "lastName", "")),
 		race: getTruthyPayloadProperty(payload, "race", ""),
 		class: getTruthyPayloadProperty(payload, "class", ""),
 		level: getPersonEntityLevel(payload),
@@ -119,17 +161,22 @@ function createPersonEntityData(payload, name, createId) {
 	};
 }
 
-function createEntityData(type, payload, name, createId) {
+function createEntityData(
+	type: CampaignEntityType,
+	payload: Record<string, unknown>,
+	name: string,
+	createId: () => CampaignEntityId,
+): CampaignEntityRecord {
 	return isLocationEntityType(type)
 		? createLocationEntityData(payload, name, createId)
 		: createPersonEntityData(payload, name, createId);
 }
 
-function getReplacementEntities(entities) {
-	return Array.isArray(entities) ? entities : [];
+function getReplacementEntities(entities: unknown): CampaignEntityRecord[] {
+	return Array.isArray(entities) ? (entities as CampaignEntityRecord[]) : [];
 }
 
-function getReplacementSlugCandidate(entity) {
+function getReplacementSlugCandidate(entity: CampaignEntityRecord): unknown {
 	const explicitSlug = getOptionalEntityProperty(entity, "slug");
 	if (explicitSlug) return explicitSlug;
 	const name = getOptionalEntityProperty(entity, "name");
@@ -137,11 +184,17 @@ function getReplacementSlugCandidate(entity) {
 	return getOptionalEntityProperty(entity, "firstName");
 }
 
-function getReplacementSlug(repository, entity) {
-	return repository.toSlug(getReplacementSlugCandidate(entity));
+function getReplacementSlug(
+	repository: CampaignEntityRepository,
+	entity: CampaignEntityRecord,
+): string {
+	return repository.toSlug(getReplacementSlugCandidate(entity) as string);
 }
 
-function createTargetSlugSet(repository, requested) {
+function createTargetSlugSet(
+	repository: CampaignEntityRepository,
+	requested: CampaignEntityRecord[],
+): Set<string> {
 	const slugs = requested.map((entity) =>
 		getReplacementSlug(repository, entity),
 	);
@@ -154,9 +207,15 @@ async function deleteStaleEntities({
 	type,
 	current,
 	targetSlugs,
-}) {
+}: {
+	repository: CampaignEntityRepository;
+	campaignSlug: string;
+	type: CampaignEntityType;
+	current: CampaignEntityRecord[];
+	targetSlugs: Set<string>;
+}): Promise<void> {
 	for (const entity of current) {
-		if (!targetSlugs.has(entity.slug)) {
+		if (entity.slug && !targetSlugs.has(entity.slug)) {
 			await repository.delete(campaignSlug, type, entity.slug);
 		}
 	}
@@ -167,7 +226,12 @@ async function writeReplacementEntities({
 	campaignSlug,
 	type,
 	requested,
-}) {
+}: {
+	repository: CampaignEntityRepository;
+	campaignSlug: string;
+	type: CampaignEntityType;
+	requested: CampaignEntityRecord[];
+}): Promise<void> {
 	for (const [order, entity] of requested.entries()) {
 		const slug = getReplacementSlug(repository, entity);
 		if (!slug) continue;
@@ -178,22 +242,41 @@ async function writeReplacementEntities({
 	}
 }
 
-function assertCharacterTypeMove(type, targetType) {
+function assertCharacterTypeMove(
+	type: CampaignEntityType,
+	targetType: CampaignEntityType,
+): void {
 	if (CHARACTER_TYPE_MOVE_TARGETS[type] === targetType) return;
 	const error = new Error(
 		"Entity can only be moved between characters and NPC.",
-	);
+	) as HttpError;
 	error.status = 400;
 	throw error;
 }
 
-function createCampaignEntityCommands(repository) {
+export function createCampaignEntityCommands(
+	repository: CampaignEntityRepository,
+) {
 	return {
-		async list({ campaignSlug, type }) {
+		async list({
+			campaignSlug,
+			type,
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+		}) {
 			assertEntityType(type);
 			return repository.list(campaignSlug, type);
 		},
-		async create({ campaignSlug, type, payload = {} }) {
+		async create({
+			campaignSlug,
+			type,
+			payload = {},
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+			payload?: Record<string, unknown>;
+		}) {
 			assertEntityType(type);
 			const name = repository.sanitizeName(
 				getCreateEntityNameCandidate(type, payload),
@@ -211,7 +294,17 @@ function createCampaignEntityCommands(repository) {
 				createEntityData(type, payload, name, repository.createId),
 			);
 		},
-		async update({ campaignSlug, type, entitySlug, payload = {} }) {
+		async update({
+			campaignSlug,
+			type,
+			entitySlug,
+			payload = {},
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+			entitySlug: string;
+			payload?: Record<string, unknown>;
+		}) {
 			assertEntityType(type);
 			const {
 				_updateMentionReferences: updateMentionReferences,
@@ -236,11 +329,27 @@ function createCampaignEntityCommands(repository) {
 			}
 			return repository.read(campaignSlug, type, saved.slug);
 		},
-		async delete({ campaignSlug, type, entitySlug }) {
+		async delete({
+			campaignSlug,
+			type,
+			entitySlug,
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+			entitySlug: string;
+		}) {
 			assertEntityType(type);
 			await repository.delete(campaignSlug, type, entitySlug);
 		},
-		async replaceAll({ campaignSlug, type, entities = [] }) {
+		async replaceAll({
+			campaignSlug,
+			type,
+			entities = [],
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+			entities?: unknown;
+		}) {
 			assertEntityType(type);
 			const requested = getReplacementEntities(entities);
 			const current = await repository.list(campaignSlug, type);
@@ -265,6 +374,11 @@ function createCampaignEntityCommands(repository) {
 			type,
 			entitySlug,
 			targetType,
+		}: {
+			campaignSlug: string;
+			type: CampaignEntityType;
+			entitySlug: string;
+			targetType: CampaignEntityType;
 		}) {
 			assertEntityType(type);
 			assertEntityType(targetType);
@@ -273,9 +387,3 @@ function createCampaignEntityCommands(repository) {
 		},
 	};
 }
-
-module.exports = {
-	CAMPAIGN_ENTITY_TYPES,
-	createCampaignEntityCommands,
-	getEntityDisplayName,
-};
