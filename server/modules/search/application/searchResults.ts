@@ -1,32 +1,36 @@
-function getLoweredSearchResultName(item) {
+export interface NamedSearchItem {
+	name?: string | null;
+}
+
+function getLoweredSearchResultName(item: NamedSearchItem): string {
 	return item.name?.toLowerCase() || "";
 }
 
-function getExclusiveSearchPriority(leftMatches, rightMatches) {
+function getExclusiveSearchPriority(leftMatches: boolean, rightMatches: boolean): number {
 	if (leftMatches === rightMatches) return 0;
 	return leftMatches ? -1 : 1;
 }
 
-function getExactSearchPriority(leftName, rightName, nameQuery) {
+function getExactSearchPriority(leftName: string, rightName: string, nameQuery: string): number {
 	return getExclusiveSearchPriority(
 		leftName === nameQuery,
 		rightName === nameQuery,
 	);
 }
 
-function getPrefixSearchPriority(leftName, rightName, nameQuery) {
+function getPrefixSearchPriority(leftName: string, rightName: string, nameQuery: string): number {
 	return getExclusiveSearchPriority(
 		leftName.startsWith(nameQuery),
 		rightName.startsWith(nameQuery),
 	);
 }
 
-function getSearchLengthPriority(leftName, rightName) {
+function getSearchLengthPriority(leftName: string, rightName: string): number {
 	if (leftName.length === rightName.length) return 0;
 	return leftName.length - rightName.length;
 }
 
-function compareNameQueryResults(left, right, nameQuery) {
+function compareNameQueryResults(left: NamedSearchItem, right: NamedSearchItem, nameQuery: string): number {
 	const leftName = getLoweredSearchResultName(left);
 	const rightName = getLoweredSearchResultName(right);
 	const exactPriority = getExactSearchPriority(leftName, rightName, nameQuery);
@@ -38,15 +42,12 @@ function compareNameQueryResults(left, right, nameQuery) {
 	return leftName.localeCompare(rightName);
 }
 
-function createNameQueryComparator(nameQuery) {
-	return (left, right) => compareNameQueryResults(left, right, nameQuery);
+function createNameQueryComparator(nameQuery: string) {
+	return (left: NamedSearchItem, right: NamedSearchItem) =>
+		compareNameQueryResults(left, right, nameQuery);
 }
 
-function sortByNameQuery(results, nameQuery) {
+export function sortByNameQuery<T extends NamedSearchItem>(results: T[], nameQuery: string): void {
 	if (!nameQuery) return;
 	results.sort(createNameQueryComparator(nameQuery));
 }
-
-module.exports = {
-	sortByNameQuery,
-};

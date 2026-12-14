@@ -1,6 +1,6 @@
 const {
 	sortByNameQuery,
-} = require("../../search/application/searchResults");
+} = require("../../search/application/searchResults.ts");
 
 const SOURCE_PRIORITIES = new Map([
 	["XPHB", 3],

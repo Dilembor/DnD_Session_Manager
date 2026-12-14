@@ -1054,7 +1054,7 @@ const {
 } = require("../server/modules/history/http/historyRequestSchemas.js");
 const historyTracking = require("../server/modules/history/http/historyTrackingMiddleware.js");
 const bestiaryUtils = require("../shared/bestiaryUtils.cjs");
-const searchResults = require("../server/modules/search/application/searchResults.js");
+const searchResults = require("../server/modules/search/application/searchResults.ts");
 const campaignMentionReferences = require("../server/modules/campaign/infrastructure/campaignMentionReferences.js");
 const { realtimeMiddleware, setupRealtime } = require("../server/realtime.js");
 const spellsRouter = require("../server/routes/spells.js");

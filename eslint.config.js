@@ -650,6 +650,23 @@ export default [
     },
   },
   {
+    files: ['server/**/*.ts'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', {
+        vars: 'all',
+        args: 'after-used',
+        ignoreRestSiblings: true,
+        argsIgnorePattern: '^_',
+        varsIgnorePattern: '^_',
+      }],
+    },
+  },
+  {
     files: ['src/**/*.{js,jsx,ts,tsx}'],
     plugins: {
       'fsd-boundaries': FSD_BOUNDARY_PLUGIN,

@@ -6,7 +6,7 @@ const {
 } = require("../../../../shared/bestiaryUtils.cjs");
 const {
 	sortByNameQuery,
-} = require("../../search/application/searchResults");
+} = require("../../search/application/searchResults.ts");
 
 const CUSTOM_SOURCE = "CUSTOM";
 const LEGENDARY_ARRAY_MODES = Object.freeze([
