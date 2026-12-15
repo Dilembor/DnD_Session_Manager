@@ -1,11 +1,26 @@
-const crypto = require("crypto");
-const { URL } = require("url");
+import crypto from "node:crypto";
+import type http from "node:http";
+import type net from "node:net";
+import { URL } from "node:url";
+import type { NextFunction, Request, Response } from "express";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const clients = new Map();
+const clients = new Map<string, net.Socket>();
 let eventSeq = 1;
 
-function createFrame(payload) {
+interface ChangeEvent {
+	type: string;
+	version: number;
+	method: string;
+	path: string;
+	resource: string;
+	campaignSlug: string | null;
+	sessionFileName: string | null;
+	entityType: string | null;
+	entitySlug: string | null;
+}
+
+function createFrame(payload: string): Buffer {
 	const data = Buffer.from(payload);
 	const length = data.length;
 
@@ -28,17 +43,21 @@ function createFrame(payload) {
 	return Buffer.concat([header, data]);
 }
 
-function send(socket, payload) {
+function send(socket: net.Socket, payload: unknown): void {
 	if (socket.destroyed) return;
 	socket.write(createFrame(JSON.stringify(payload)));
 }
 
-function closeSocket(socket, clientId) {
+function closeSocket(socket: net.Socket, clientId: string): void {
 	clients.delete(clientId);
 	if (!socket.destroyed) socket.destroy();
 }
 
-function handleClientFrame(socket, clientId, chunk) {
+function handleClientFrame(
+	socket: net.Socket,
+	clientId: string,
+	chunk: Buffer,
+): void {
 	if (chunk.length < 2) return;
 	const opcode = chunk[0] & 0x0f;
 	if (opcode === 0x8) {
@@ -46,9 +65,9 @@ function handleClientFrame(socket, clientId, chunk) {
 	}
 }
 
-function setupRealtime(server) {
-	server.on("upgrade", (req, socket) => {
-		const parsedUrl = new URL(req.url, "http://localhost");
+export function setupRealtime(server: http.Server): void {
+	server.on("upgrade", (req: http.IncomingMessage, socket: net.Socket) => {
+		const parsedUrl = new URL(req.url || "/", "http://localhost");
 		if (parsedUrl.pathname !== "/api/sync") {
 			socket.destroy();
 			return;
@@ -79,7 +98,9 @@ function setupRealtime(server) {
 		);
 
 		clients.set(clientId, socket);
-		socket.on("data", (chunk) => handleClientFrame(socket, clientId, chunk));
+		socket.on("data", (chunk: Buffer) =>
+			handleClientFrame(socket, clientId, chunk),
+		);
 		socket.on("close", () => clients.delete(clientId));
 		socket.on("error", () => clients.delete(clientId));
 
@@ -91,16 +112,19 @@ function setupRealtime(server) {
 	});
 }
 
-function getPathSegments(originalUrl = "") {
+function getPathSegments(originalUrl = ""): string[] {
 	const parsedUrl = new URL(originalUrl, "http://localhost");
 	return parsedUrl.pathname.split("/").filter(Boolean);
 }
 
-function getRequestUrl(req) {
-	return req.originalUrl || req.url;
+function getRequestUrl(req: { originalUrl?: string; url?: string }): string {
+	return req.originalUrl || req.url || "";
 }
 
-function createChangeEvent(req, requestUrl) {
+function createChangeEvent(
+	req: { method: string },
+	requestUrl: string,
+): ChangeEvent {
 	return {
 		type: "data:changed",
 		version: eventSeq++,
@@ -114,7 +138,11 @@ function createChangeEvent(req, requestUrl) {
 	};
 }
 
-function describeSettingsChange(event, segments = [], requestUrl = "") {
+function describeSettingsChange(
+	event: ChangeEvent,
+	segments: string[] = [],
+	requestUrl = "",
+): void {
 	if (segments[2] === "storage" && segments[3] === "ai-history") {
 		event.resource = "ai";
 		const parsedUrl = new URL(requestUrl, "http://localhost");
@@ -124,34 +152,44 @@ function describeSettingsChange(event, segments = [], requestUrl = "") {
 	event.resource = "settings";
 }
 
-function describeBestiaryChange(event, segments) {
+function describeBestiaryChange(event: ChangeEvent, segments: string[]): void {
 	event.resource = segments[2] === "custom" ? "custom-bestiary" : "bestiary";
 }
 
-function describeImagesChange(event) {
+function describeImagesChange(event: ChangeEvent): void {
 	event.resource = "images";
 }
 
-function describeAiChange(event, _segments, requestUrl) {
+function describeAiChange(
+	event: ChangeEvent,
+	_segments: string[],
+	requestUrl: string,
+): void {
 	event.resource = "ai";
 	const parsedUrl = new URL(requestUrl, "http://localhost");
 	event.campaignSlug = parsedUrl.searchParams.get("campaign");
 }
 
-function describeHistoryChange(event) {
+function describeHistoryChange(event: ChangeEvent): void {
 	event.resource = "history";
 }
 
-function describeImportChange(event) {
+function describeImportChange(event: ChangeEvent): void {
 	event.resource = "import";
 }
 
-function describeCampaignSessionChange(event, segments) {
+function describeCampaignSessionChange(
+	event: ChangeEvent,
+	segments: string[],
+): void {
 	event.resource = "sessions";
 	event.sessionFileName = segments[4] || null;
 }
 
-function describeCampaignEntityChange(event, segments) {
+function describeCampaignEntityChange(
+	event: ChangeEvent,
+	segments: string[],
+): void {
 	if (segments[5] === "transfer") {
 		event.resource = "history";
 		event.campaignSlug = null;
@@ -162,7 +200,10 @@ function describeCampaignEntityChange(event, segments) {
 	event.entitySlug = segments[5] || null;
 }
 
-function describeCampaignNestedChange(event, segments) {
+function describeCampaignNestedChange(
+	event: ChangeEvent,
+	segments: string[],
+): void {
 	if (segments[3] === "history") {
 		describeHistoryChange(event);
 		return;
@@ -182,13 +223,19 @@ function describeCampaignNestedChange(event, segments) {
 	if (segments.includes("import")) event.resource = "import";
 }
 
-function describeCampaignChange(event, segments) {
+function describeCampaignChange(event: ChangeEvent, segments: string[]): void {
 	event.resource = "campaigns";
 	event.campaignSlug = segments[2] || null;
 	describeCampaignNestedChange(event, segments);
 }
 
-const CHANGE_DESCRIBERS = new Map([
+type ChangeDescriber = (
+	event: ChangeEvent,
+	segments: string[],
+	requestUrl: string,
+) => void;
+
+const CHANGE_DESCRIBERS = new Map<string, ChangeDescriber>([
 	["settings", describeSettingsChange],
 	["bestiary", describeBestiaryChange],
 	["images", describeImagesChange],
@@ -199,11 +246,19 @@ const CHANGE_DESCRIBERS = new Map([
 	["campaigns", describeCampaignChange],
 ]);
 
-function describeApiChange(event, segments, requestUrl) {
+function describeApiChange(
+	event: ChangeEvent,
+	segments: string[],
+	requestUrl: string,
+): void {
 	CHANGE_DESCRIBERS.get(segments[1])?.(event, segments, requestUrl);
 }
 
-function describeChange(req) {
+function describeChange(req: {
+	originalUrl?: string;
+	url?: string;
+	method: string;
+}): ChangeEvent {
 	const requestUrl = getRequestUrl(req);
 	const segments = getPathSegments(requestUrl);
 	const event = createChangeEvent(req, requestUrl);
@@ -213,7 +268,7 @@ function describeChange(req) {
 	return event;
 }
 
-function notifyChange(req) {
+function notifyChange(req: Request): void {
 	const sourceClientId = req.headers["x-sync-client-id"];
 	const payload = describeChange(req);
 
@@ -223,22 +278,22 @@ function notifyChange(req) {
 	}
 }
 
-function shouldNotifyRealtimeChange(req, res) {
+function shouldNotifyRealtimeChange(req: Request, res: Response): boolean {
 	if (!req.originalUrl?.startsWith("/api/")) return false;
 	if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return false;
 	if (res.locals?.readOnly) return false;
 	return !(res.statusCode >= 400);
 }
 
-function realtimeMiddleware(req, res, next) {
+export function realtimeMiddleware(
+	req: Request,
+	res: Response,
+	next: NextFunction,
+): void {
 	res.on("finish", () => {
 		if (shouldNotifyRealtimeChange(req, res)) notifyChange(req);
 	});
 	next();
 }
 
-module.exports = {
-	realtimeMiddleware,
-	setupRealtime,
-};
-Object.defineProperty(module.exports, "__test", { value: { describeChange } });
+export const __test = { describeChange };

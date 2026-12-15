@@ -1,25 +1,16 @@
-const express = require("express");
-const path = require("path");
-const storage = require("../storage.ts").default;
-const {
-	createSettingsCommands,
-} = require("../modules/settings/application/settingsCommands.ts");
-const {
-	createSqliteSettingsRepository,
-} = require("../modules/settings/infrastructure/sqliteSettingsRepository.ts");
-const {
-	createStorageOverviewCommands,
-} = require("../modules/settings/application/storageOverviewCommands.ts");
-const {
-	createSqliteStorageOverviewRepository,
-} = require("../modules/settings/infrastructure/sqliteStorageOverviewRepository.ts");
-const {
-	createDatabaseUpdateCommands,
-} = require("../modules/settings/application/databaseUpdateCommands.ts");
-const {
+import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import storage from "../storage.ts";
+import { createSettingsCommands } from "../modules/settings/application/settingsCommands.ts";
+import { createSqliteSettingsRepository } from "../modules/settings/infrastructure/sqliteSettingsRepository.ts";
+import { createStorageOverviewCommands } from "../modules/settings/application/storageOverviewCommands.ts";
+import { createSqliteStorageOverviewRepository } from "../modules/settings/infrastructure/sqliteStorageOverviewRepository.ts";
+import { createDatabaseUpdateCommands } from "../modules/settings/application/databaseUpdateCommands.ts";
+import {
 	createDatabaseFingerprintReader,
 	createScriptDatabaseUpdateRunner,
-} = require("../modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts");
+} from "../modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts";
 
 const router = express.Router();
 const settingsCommands = createSettingsCommands(
@@ -28,9 +19,9 @@ const settingsCommands = createSettingsCommands(
 const storageOverviewCommands = createStorageOverviewCommands(
 	createSqliteStorageOverviewRepository(storage),
 );
-const rootDir = path.join(__dirname, "..", "..");
+const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const databaseUpdateCommands = createDatabaseUpdateCommands({
-	runStep: createScriptDatabaseUpdateRunner({ rootDir }),
+	runStep: createScriptDatabaseUpdateRunner({ rootDir }) as never,
 	readDatabaseFingerprint: createDatabaseFingerprintReader(rootDir),
 });
 
@@ -62,11 +53,10 @@ router.delete("/storage/ai-history", async (req, res, next) => {
 	try {
 		res.json(
 			await storageOverviewCommands.clearAiHistory({
-				scope: req.query?.scope ?? req.body?.scope,
-				campaignSlug:
-					req.query?.campaign ??
+				scope: (req.query?.scope ?? req.body?.scope) as never,
+				campaignSlug: (req.query?.campaign ??
 					req.body?.campaignSlug ??
-					req.body?.campaign,
+					req.body?.campaign) as never,
 			}),
 		);
 	} catch (error) {
@@ -90,7 +80,7 @@ router.get("/database/update/stream", (req, res) => {
 	res.setHeader("X-Accel-Buffering", "no");
 	res.flushHeaders?.();
 
-	const writeState = (snapshot) => {
+	const writeState = (snapshot: unknown) => {
 		if (res.writableEnded) return;
 		res.write(`event: state\ndata: ${JSON.stringify(snapshot)}\n\n`);
 	};
@@ -111,4 +101,4 @@ router.get("/database/update/stream", (req, res) => {
 	req.on("close", cleanup);
 });
 
-module.exports = router;
+export default router;

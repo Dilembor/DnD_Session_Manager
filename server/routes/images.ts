@@ -1,12 +1,8 @@
-const express = require("express");
-const multer = require("multer");
-const storage = require("../storage.ts").default;
-const {
-	createImageCommands,
-} = require("../modules/images/application/imageCommands.ts");
-const {
-	createImageRepository,
-} = require("../modules/images/infrastructure/imageRepository.ts");
+import express from "express";
+import multer from "multer";
+import storage from "../storage.ts";
+import { createImageCommands } from "../modules/images/application/imageCommands.ts";
+import { createImageRepository } from "../modules/images/infrastructure/imageRepository.ts";
 
 const router = express.Router();
 const imageRepository = createImageRepository(storage);
@@ -19,27 +15,28 @@ const upload = multer({
 				cb(
 					null,
 					await imageRepository.ensureUploadDirectory({
-						slug: req.params.slug,
-						category: req.params.category,
+						slug: req.params.slug as string,
+						category: req.params.category as string,
 						subcategory: req.body.subcategory || "",
 					}),
 				);
 			} catch (error) {
-				cb(error);
+				cb(error as Error, "");
 			}
 		},
 		filename: (req, file, cb) => {
-			imageRepository
-				.resolveUploadFileName(
+			Promise.resolve(
+				imageRepository.resolveUploadFileName(
 					{
-						slug: req.params.slug,
-						category: req.params.category,
+						slug: req.params.slug as string,
+						category: req.params.category as string,
 						subcategory: req.body.subcategory || "",
 					},
 					file.originalname,
-				)
+				),
+			)
 				.then((name) => cb(null, name))
-				.catch((err) => cb(err));
+				.catch((err: unknown) => cb(err as Error, ""));
 		},
 	}),
 });
@@ -50,7 +47,7 @@ router.get("/campaigns/:slug/images/:category", async (req, res, next) => {
 			await imageCommands.list({
 				slug: req.params.slug,
 				category: req.params.category,
-				subcategory: req.query.subcategory,
+				subcategory: req.query.subcategory as string | undefined,
 			}),
 		);
 	} catch (error) {
@@ -60,7 +57,11 @@ router.get("/campaigns/:slug/images/:category", async (req, res, next) => {
 
 router.get("/images/stats", async (req, res, next) => {
 	try {
-		res.json(await imageCommands.stats({ query: req.query }));
+		res.json(
+			await imageCommands.stats({
+				query: req.query as Record<string, unknown>,
+			}),
+		);
 	} catch (error) {
 		next(error);
 	}
@@ -68,7 +69,11 @@ router.get("/images/stats", async (req, res, next) => {
 
 router.get("/images/bestiary-tokens", async (req, res, next) => {
 	try {
-		res.json(await imageCommands.listBestiaryTokens({ query: req.query }));
+		res.json(
+			await imageCommands.listBestiaryTokens({
+				query: req.query as Record<string, unknown>,
+			}),
+		);
 	} catch (error) {
 		next(error);
 	}
@@ -76,7 +81,11 @@ router.get("/images/bestiary-tokens", async (req, res, next) => {
 
 router.get("/images/search", async (req, res, next) => {
 	try {
-		res.json(await imageCommands.search({ query: req.query }));
+		res.json(
+			await imageCommands.search({
+				query: req.query as Record<string, unknown>,
+			}),
+		);
 	} catch (error) {
 		next(error);
 	}
@@ -89,11 +98,11 @@ router.post(
 		const sub = req.body.subcategory
 			? `/${encodeURIComponent(req.body.subcategory)}`
 			: "";
-		const slug = encodeURIComponent(req.params.slug);
-		const cat = encodeURIComponent(req.params.category);
+		const slug = encodeURIComponent(req.params.slug as string);
+		const cat = encodeURIComponent(req.params.category as string);
 		res.status(201).json({
-			name: req.file.filename,
-			url: `/api/images/${slug}/${cat}${sub}/${encodeURIComponent(req.file.filename)}`,
+			name: req.file!.filename,
+			url: `/api/images/${slug}/${cat}${sub}/${encodeURIComponent(req.file!.filename)}`,
 		});
 	},
 );
@@ -106,7 +115,7 @@ router.get(
 				await imageCommands.listSubcategories({
 					slug: req.params.slug,
 					category: req.params.category,
-					query: req.query,
+					query: req.query as Record<string, unknown>,
 				}),
 			);
 		} catch (error) {
@@ -186,4 +195,4 @@ router.post("/images/delete", async (req, res, next) => {
 	}
 });
 
-module.exports = router;
+export default router;

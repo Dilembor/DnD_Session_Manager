@@ -1058,14 +1058,14 @@ const historyTracking = require("../server/modules/history/http/historyTrackingM
 const bestiaryUtils = require("../shared/bestiaryUtils.cjs");
 const searchResults = require("../server/modules/search/application/searchResults.ts");
 const campaignMentionReferences = require("../server/modules/campaign/infrastructure/campaignMentionReferences.ts");
-const { realtimeMiddleware, setupRealtime } = require("../server/realtime.js");
-const spellsRouter = require("../server/routes/spells.js");
-const backupsRouter = require("../server/routes/backups.js");
-const campaignsRouter = require("../server/routes/campaigns.js");
-const sessionsRouter = require("../server/routes/sessions.js");
-const aiRouter = require("../server/routes/ai.js");
+const { realtimeMiddleware, setupRealtime } = require("../server/realtime.ts");
+const spellsRouter = require("../server/routes/spells.ts").default;
+const backupsRouter = require("../server/routes/backups.ts").default;
+const campaignsRouter = require("../server/routes/campaigns.ts").default;
+const sessionsRouter = require("../server/routes/sessions.ts").default;
+const aiRouter = require("../server/routes/ai.ts").default;
 const mentionProcessing = require("../server/modules/ai/application/mentionProcessing.ts");
-const bestiaryRouter = require("../server/routes/bestiary.js");
+const bestiaryRouter = require("../server/routes/bestiary.ts").default;
 const aiService = require("../server/aiService.ts");
 const {
 	buildPromptContext,
@@ -67219,7 +67219,7 @@ await run(
 		const originalImportCampaignBundle = storage.importCampaignBundle;
 		const originalImportCampaignPartialArchiveBundle =
 			storage.importCampaignPartialArchiveBundle;
-		const { createBackupsRouter } = require("../server/routes/backups.js");
+		const { createBackupsRouter } = require("../server/routes/backups.ts");
 		let activeEvents = [];
 		const isolatedBackupsRouter = createBackupsRouter({
 			historyService: {
@@ -73164,7 +73164,7 @@ await run("history labels identify cross-campaign entity transfers", async () =>
 await run("application history undoes and redoes a cross-campaign entity transfer", async () => {
 	const os = await import("node:os");
 	const tracking = require("../server/modules/history/http/historyTrackingMiddleware.ts").__test;
-	const realtime = require("../server/realtime.js").__test;
+	const realtime = require("../server/realtime.ts").__test;
 	const request = { method: "POST", path: "/api/campaigns/one/entities/npc/transfer", body: {} };
 	assert.deepEqual(tracking.getTrackingTarget(request), { kind: "application" });
 	assert.equal(tracking.getOperation(request, request.path), "entity.transfer");
@@ -73638,7 +73638,7 @@ await run(
 	async () => {
 		const os = await import("node:os");
 		const tracking = require("../server/modules/history/http/historyTrackingMiddleware.ts").__test;
-		const realtime = require("../server/realtime.js").__test;
+		const realtime = require("../server/realtime.ts").__test;
 		assert.equal(
 			tracking.getTrackingTarget({
 				method: "DELETE",
@@ -80146,6 +80146,214 @@ await run(
 				db.close();
 			}
 		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"SQLite transaction rolls back writes and FTS5 changes on failure",
+	async () => {
+		const os = await import("node:os");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-tx-rollback-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+			await isolated.writeCampaign("tx-camp", {
+				id: "camp-tx",
+				slug: "tx-camp",
+				name: "Стара кампанія",
+				description: "Початковий опис",
+			});
+			await isolated.writeEntity("tx-camp", "npc", "guide", {
+				id: "npc-guide",
+				slug: "guide",
+				firstName: "Старий",
+				lastName: "Провідник",
+			});
+			await isolated.writeSession("tx-camp", "s1.json", {
+				id: "sess-tx",
+				name: "Перша сесія",
+				data: {
+					notes: [{ id: "n1", title: "Нотатка", text: "Старий запис" }],
+				},
+			});
+
+			assert.ok(isolated.searchCampaignContent("tx-camp", "Старий").length >= 1);
+			const db = isolated.getDb();
+
+			assert.throws(() => {
+				db.transaction(() => {
+					db.run(
+						`UPDATE campaigns SET name = ?, data_json = ? WHERE slug = ?`,
+						"Зруйнована кампанія",
+						JSON.stringify({ id: "camp-tx", slug: "tx-camp", name: "Зруйнована кампанія" }),
+						"tx-camp",
+					);
+					db.run(
+						`DELETE FROM campaign_entities WHERE campaign_slug = ?`,
+						"tx-camp",
+					);
+					db.run(
+						`UPDATE sessions SET name = ? WHERE campaign_slug = ?`,
+						"Змінена сесія",
+						"tx-camp",
+					);
+					db.run(
+						`DELETE FROM search_fts WHERE campaign_slug = ?`,
+						"tx-camp",
+					);
+					throw new Error("simulated transaction failure");
+				});
+			}, /simulated transaction failure/);
+
+			const campaign = await isolated.readCampaign("tx-camp");
+			assert.equal(campaign.name, "Стара кампанія");
+			assert.equal(campaign.description, "Початковий опис");
+			const entities = await isolated.listEntities("tx-camp", "npc");
+			assert.equal(entities.length, 1);
+			assert.equal(entities[0].firstName, "Старий");
+			const session = await isolated.readSession("tx-camp", "s1.json");
+			assert.equal(session.name, "Перша сесія");
+			assert.ok(isolated.searchCampaignContent("tx-camp", "Старий").length >= 1);
+		} finally {
+			isolated.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"withCampaignPreview isolates campaign, session, and entity mutations from persisted SQLite store",
+	async () => {
+		const os = await import("node:os");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-preview-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+			await isolated.writeCampaign("prev-camp", {
+				id: "camp-prev",
+				slug: "prev-camp",
+				name: "Кампанія",
+				description: "Оригінальний опис",
+			});
+			await isolated.writeEntity("prev-camp", "npc", "keeper", {
+				id: "npc-keeper",
+				slug: "keeper",
+				firstName: "Хранитель",
+				lastName: "",
+			});
+			await isolated.writeSession("prev-camp", "s1.json", {
+				id: "sess-prev",
+				name: "Оригінальна сесія",
+				data: { scenes: [] },
+			});
+
+			const previewBundle = await isolated.withCampaignPreview(
+				"prev-camp",
+				async () => {
+					await isolated.writeCampaign("prev-camp", {
+						id: "camp-prev",
+						slug: "prev-camp",
+						name: "Кампанія",
+						description: "Чернетковий опис",
+					});
+					await isolated.deleteEntity("prev-camp", "npc", "keeper");
+					await isolated.writeEntity("prev-camp", "locations", "tavern", {
+						id: "loc-tavern",
+						slug: "tavern",
+						name: "Корчма",
+					});
+					await isolated.writeSession("prev-camp", "s1.json", {
+						id: "sess-prev",
+						name: "Чернеткова сесія",
+						data: { scenes: [] },
+					});
+					return isolated.exportCampaignBundle("prev-camp");
+				},
+			);
+
+			assert.equal(previewBundle.meta.description, "Чернетковий опис");
+			assert.equal(previewBundle.entities.npc.length, 0);
+			assert.equal(previewBundle.entities.locations.length, 1);
+			assert.equal(previewBundle.sessions[0].content.name, "Чернеткова сесія");
+
+			const persistedCampaign = await isolated.readCampaign("prev-camp");
+			assert.equal(persistedCampaign.description, "Оригінальний опис");
+			const persistedNpcs = await isolated.listEntities("prev-camp", "npc");
+			assert.equal(persistedNpcs.length, 1);
+			assert.equal(persistedNpcs[0].slug, "keeper");
+			assert.equal((await isolated.listEntities("prev-camp", "locations")).length, 0);
+			const persistedSession = await isolated.readSession("prev-camp", "s1.json");
+			assert.equal(persistedSession.name, "Оригінальна сесія");
+		} finally {
+			isolated.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"SQLite storage overview aggregates non-zero byte sizes across SQLite tables",
+	async () => {
+		const os = await import("node:os");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-overview-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+			await isolated.writeCampaign("ov-camp", {
+				id: "camp-ov",
+				slug: "ov-camp",
+				name: "Оглядова кампанія",
+			});
+			await isolated.writeEntity("ov-camp", "characters", "hero", {
+				id: "char-hero",
+				slug: "hero",
+				firstName: "Герой",
+				lastName: "",
+			});
+			await isolated.writeSession("ov-camp", "s1.json", {
+				id: "sess-ov",
+				name: "Сесія огляду",
+				data: { notes: [{ id: "n1", title: "Привіт", text: "Контент" }] },
+			});
+			await isolated.writeCustomBestiaryMonsters([
+				{ id: "cm-1", name: "Дракоша", ac: [{ ac: 15 }], hp: { average: 42 } },
+			]);
+			await isolated.writeFavorites([{ name: "Goblin", source: "MM" }]);
+			await isolated.updateSettings({ language: "uk" });
+			await isolated.writeAiResponses("ov-camp", [
+				{ id: "r1", text: "AI відповідь для кампанії" },
+			]);
+			const db = isolated.getDb();
+			db.run(
+				`INSERT INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+				"chat-ov",
+				"campaign:ov-camp",
+				1000,
+				JSON.stringify({ id: "chat-ov", title: "Діалог", messages: [] }),
+			);
+			db.run(
+				`INSERT INTO history_journals (scope, version, revision, data_json) VALUES (?, ?, ?, ?)`,
+				"campaign:ov-camp",
+				1,
+				1,
+				JSON.stringify({ version: 1, revision: 1, limit: 100, past: [{ id: "h1" }], future: [] }),
+			);
+
+			const overview = await createStorageOverviewCommands(
+				createSqliteStorageOverviewRepository(isolated),
+			).getOverview();
+			assert.ok(overview.project.totalBytes > 0);
+			assert.ok(overview.project.contentBytes > 0);
+			assert.ok(overview.project.appDataBytes > 0);
+			assert.ok(overview.project.aiHistory.bytes > 0);
+			assert.ok(overview.project.undoRedo.bytes > 0);
+			assert.equal(overview.campaigns.length, 1);
+			assert.equal(overview.campaigns[0].slug, "ov-camp");
+			assert.ok(overview.campaigns[0].contentBytes > 0);
+		} finally {
+			isolated.close();
 			await fs.rm(tempRoot, { recursive: true, force: true });
 		}
 	},

@@ -1,21 +1,19 @@
-const express = require("express");
-const router = express.Router();
-const storage = require("../storage.ts").default;
-const {
+import express, { type Response } from "express";
+import storage from "../storage.ts";
+import {
 	CUSTOM_SOURCE,
 	buildReplacementCustomMonster,
 	createBestiaryCommands,
 	normalizeSource,
-} = require("../modules/bestiary/application/bestiaryCommands.ts");
-const {
-	createSqliteBestiaryRepository,
-} = require("../modules/bestiary/infrastructure/sqliteBestiaryRepository.ts");
+} from "../modules/bestiary/application/bestiaryCommands.ts";
+import { createSqliteBestiaryRepository } from "../modules/bestiary/infrastructure/sqliteBestiaryRepository.ts";
 
+const router = express.Router();
 const bestiaryCommands = createBestiaryCommands(
 	createSqliteBestiaryRepository(storage),
 );
 
-function disableResponseCache(res) {
+function disableResponseCache(res: Response): void {
 	res.set(
 		"Cache-Control",
 		"no-store, no-cache, must-revalidate, proxy-revalidate",
@@ -27,7 +25,9 @@ function disableResponseCache(res) {
 
 router.get("/search", async (req, res, next) => {
 	try {
-		res.json(await bestiaryCommands.search(req.query));
+		res.json(
+			await bestiaryCommands.search(req.query as Record<string, unknown>),
+		);
 	} catch (error) {
 		next(error);
 	}
@@ -42,7 +42,7 @@ router.post("/resolve-references", async (req, res, next) => {
 	}
 });
 
-router.get("/favorites", async (req, res, next) => {
+router.get("/favorites", async (_req, res, next) => {
 	try {
 		res.json(await bestiaryCommands.listFavorites());
 	} catch (error) {
@@ -94,7 +94,7 @@ router.delete("/custom/:name", async (req, res, next) => {
 	}
 });
 
-router.get("/sources", async (req, res, next) => {
+router.get("/sources", async (_req, res, next) => {
 	try {
 		res.json(await bestiaryCommands.listSources());
 	} catch (error) {
@@ -102,7 +102,7 @@ router.get("/sources", async (req, res, next) => {
 	}
 });
 
-router.get("/legendarygroups", async (req, res, next) => {
+router.get("/legendarygroups", async (_req, res, next) => {
 	try {
 		res.json(await bestiaryCommands.listLegendaryGroups());
 	} catch (error) {
@@ -127,4 +127,4 @@ Object.defineProperty(router, "__test", {
 	},
 });
 
-module.exports = router;
+export default router;

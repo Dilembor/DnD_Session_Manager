@@ -1,11 +1,7 @@
-﻿const express = require("express");
-const storage = require("../storage.ts").default;
-const {
-	createReferenceCommands,
-} = require("../modules/reference/application/referenceCommands.ts");
-const {
-	createReferenceRepository,
-} = require("../modules/reference/infrastructure/referenceRepository.ts");
+import express from "express";
+import storage from "../storage.ts";
+import { createReferenceCommands } from "../modules/reference/application/referenceCommands.ts";
+import { createReferenceRepository } from "../modules/reference/infrastructure/referenceRepository.ts";
 
 const router = express.Router();
 const referenceCommands = createReferenceCommands(
@@ -14,7 +10,11 @@ const referenceCommands = createReferenceCommands(
 
 router.get("/search", async (req, res, next) => {
 	try {
-		res.json(await referenceCommands.searchSpells(req.query));
+		res.json(
+			await referenceCommands.searchSpells(
+				req.query as Record<string, unknown>,
+			),
+		);
 	} catch (error) {
 		next(error);
 	}
@@ -86,4 +86,4 @@ router.get("/:source", async (req, res, next) => {
 	}
 });
 
-module.exports = router;
+export default router;

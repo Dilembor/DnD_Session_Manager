@@ -1,89 +1,70 @@
-const express = require("express");
-const fs = require("fs/promises");
-const path = require("path");
-const router = express.Router();
-const storage = require("../../../storage.ts").default;
-const { aiService } = require("../../../aiService.ts");
-const { AiHistoryWriter, asText } = require("../../../ai/AiHistoryWriter.ts");
-const {
-	EncounterLocalMonsterAiFlow,
-} = require("../../../ai/EncounterLocalMonsterAiFlow.ts");
-const { CustomMonsterAiFlow } = require("../../../ai/CustomMonsterAiFlow.ts");
-const { CampaignAiFlow } = require("../../../ai/CampaignAiFlow.ts");
-const {
-	assertAiGeneratedContentContract,
-	validateAiGeneratedContent,
-} = require("../domain/aiPayloadSchemas.ts");
-const {
+import crypto from "node:crypto";
+import express, { type NextFunction, type Request, type Response } from "express";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { aiService } from "../../../aiService.ts";
+import { AiHistoryWriter, asText } from "../../../ai/AiHistoryWriter.ts";
+import { buildAiChangeSummary } from "../../../ai/aiChangeSummary.ts";
+import { CampaignAiFlow } from "../../../ai/CampaignAiFlow.ts";
+import { CustomMonsterAiFlow } from "../../../ai/CustomMonsterAiFlow.ts";
+import { EncounterLocalMonsterAiFlow } from "../../../ai/EncounterLocalMonsterAiFlow.ts";
+import { applyAiOperations } from "../../../aiPatchService.ts";
+import {
 	buildCustomMonsterChangeResources,
-	restoreAiResponseSnapshot,
 	rejectSavedChatPlan,
-} = require("../../../aiResponseHistoryService.ts");
-const { applyAiOperations } = require("../../../aiPatchService.ts");
-const {
-	buildAiChangeSummary,
-} = require("../../../ai/aiChangeSummary.ts");
-const {
-	getGenerateRequestPath,
-	isBestiaryImagePromptRequestPayload,
-	prepareGenerateAiRequest,
-} = require("../application/prepareGenerateAiRequest.ts");
-const {
-	createGenerateBestiaryImagePrompt,
-} = require("../application/generateBestiaryImagePrompt.ts");
-const {
-	createGenerateCustomMonster,
-} = require("../application/generateCustomMonster.ts");
-const {
-	createGenerateCampaignContent,
-} = require("../application/generateCampaignContent.ts");
-const {
+	restoreAiResponseSnapshot,
+} from "../../../aiResponseHistoryService.ts";
+import storage from "../../../storage.ts";
+import { createAiChatCommands } from "../application/aiChatCommands.ts";
+import { createAiHistoryCommands } from "../application/aiHistoryCommands.ts";
+import {
+	createAppendConfiguredCampaignContext,
+	filterSessionDataForAiContext,
+} from "../application/campaignContext.ts";
+import { fillCurrentTargetIds } from "../application/fillCurrentTargetIds.ts";
+import { createGenerateAiRequest } from "../application/generateAiRequest.ts";
+import { createGenerateBestiaryImagePrompt } from "../application/generateBestiaryImagePrompt.ts";
+import { createGenerateCampaignContent } from "../application/generateCampaignContent.ts";
+import { createGenerateCustomMonster } from "../application/generateCustomMonster.ts";
+import {
 	applyMentionsToGeneratedContent,
 	collectMentionCandidates,
 	processGeneratedTextMentions,
-} = require("../application/mentionProcessing.ts");
-const {
-	fillCurrentTargetIds,
-} = require("../application/fillCurrentTargetIds.ts");
-const {
-	createAppendConfiguredCampaignContext,
-	filterSessionDataForAiContext,
-} = require("../application/campaignContext.ts");
-const {
-	createSqliteAiHistoryRepository,
-} = require("../infrastructure/sqliteAiHistoryRepository.ts");
-const {
-	createAiHistoryCommands,
-} = require("../application/aiHistoryCommands.ts");
-const {
-	createGenerateAiRequest,
-} = require("../application/generateAiRequest.ts");
-const {
-	createSaveGeminiApiKey,
-} = require("../application/saveGeminiApiKey.ts");
-const {
-	createEnvApiKeyStore,
-} = require("../infrastructure/envApiKeyStore.ts");
-const { geminiGateway } = require("../infrastructure/geminiGateway.ts");
-const {
-	buildFileParts,
-	buildImageParts,
-} = require("../infrastructure/attachmentParts.ts");
-const {
-	createSqliteAiChatRepository,
-} = require("../infrastructure/sqliteAiChatRepository.ts");
-const {
-	createLegacyAiHistoryChatMigration,
-} = require("../infrastructure/legacyAiHistoryChatMigration.ts");
-const {
-	createAiChatCommands,
-} = require("../application/aiChatCommands.ts");
-const {
+} from "../application/mentionProcessing.ts";
+import {
 	extractFirstJsonObject,
 	normalizeEscapedNewLines,
-} = require("../application/parseAiResponse.ts");
+} from "../application/parseAiResponse.ts";
+import {
+	getGenerateRequestPath,
+	isBestiaryImagePromptRequestPayload,
+	prepareGenerateAiRequest,
+} from "../application/prepareGenerateAiRequest.ts";
+import { createSaveGeminiApiKey } from "../application/saveGeminiApiKey.ts";
+import {
+	assertAiGeneratedContentContract,
+	validateAiGeneratedContent,
+} from "../domain/aiPayloadSchemas.ts";
+import {
+	buildFileParts,
+	buildImageParts,
+} from "../infrastructure/attachmentParts.ts";
+import { createEnvApiKeyStore } from "../infrastructure/envApiKeyStore.ts";
+import { geminiGateway } from "../infrastructure/geminiGateway.ts";
+import { createLegacyAiHistoryChatMigration } from "../infrastructure/legacyAiHistoryChatMigration.ts";
+import { createSqliteAiChatRepository } from "../infrastructure/sqliteAiChatRepository.ts";
+import { createSqliteAiHistoryRepository } from "../infrastructure/sqliteAiHistoryRepository.ts";
 
-const ENV_PATH = path.join(__dirname, "..", "..", "..", "..", ".env");
+interface HttpError extends Error {
+	status?: number;
+	code?: string;
+	details?: unknown[];
+}
+
+const router = express.Router();
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const ENV_PATH = path.join(currentDir, "..", "..", "..", "..", ".env");
 const envApiKeyStore = createEnvApiKeyStore({
 	filePath: ENV_PATH,
 	fileSystem: fs,
@@ -93,8 +74,8 @@ const aiHistoryWriter = new AiHistoryWriter();
 const aiHistoryRepository = createSqliteAiHistoryRepository(storage);
 const aiHistoryCommands = createAiHistoryCommands({
 	repository: aiHistoryRepository,
-	restoreSnapshot: restoreAiResponseSnapshot,
-	buildChangeSummary: buildAiChangeSummary,
+	restoreSnapshot: restoreAiResponseSnapshot as never,
+	buildChangeSummary: buildAiChangeSummary as never,
 });
 const aiChatRepository = createSqliteAiChatRepository({ storage });
 const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
@@ -102,25 +83,25 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	chatRepository: aiChatRepository,
 });
 const aiChatCommands = createAiChatCommands({
-	chatRepository: aiChatRepository,
+	chatRepository: aiChatRepository as never,
 	legacyMigration: legacyAiHistoryChatMigration,
 	storage,
-	aiService,
+	aiService: aiService as never,
 	geminiGateway,
-	historyWriter: aiHistoryWriter,
-	applyAiOperations,
-	restoreAiResponseSnapshot,
-	rejectSavedChatPlan,
-	buildCustomMonsterChangeResources,
+	historyWriter: aiHistoryWriter as never,
+	applyAiOperations: applyAiOperations as never,
+	restoreAiResponseSnapshot: restoreAiResponseSnapshot as never,
+	rejectSavedChatPlan: rejectSavedChatPlan as never,
+	buildCustomMonsterChangeResources: buildCustomMonsterChangeResources as never,
 	filterSessionDataForAiContext,
 	fillCurrentTargetIds,
 	applyMentionsToGeneratedContent,
 	processGeneratedTextMentions,
-	validateAiGeneratedContent,
+	validateAiGeneratedContent: validateAiGeneratedContent as never,
 	extractFirstJsonObject,
 	normalizeEscapedNewLines,
-	buildImageParts,
-	buildFileParts,
+	buildImageParts: buildImageParts as never,
+	buildFileParts: buildFileParts as never,
 	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
 });
 const encounterLocalMonsterAiFlow = new EncounterLocalMonsterAiFlow({
@@ -128,53 +109,60 @@ const encounterLocalMonsterAiFlow = new EncounterLocalMonsterAiFlow({
 	buildAiChangeSummary,
 });
 const customMonsterAiFlow = new CustomMonsterAiFlow({
-	historyWriter: aiHistoryWriter,
+	historyWriter: aiHistoryWriter as never,
 	buildAiChangeSummary,
 });
 const campaignAiFlow = new CampaignAiFlow({
-	historyWriter: aiHistoryWriter,
+	historyWriter: aiHistoryWriter as never,
 });
-const appendConfiguredCampaignContext =
-	createAppendConfiguredCampaignContext({
-		listEntities: (campaignSlug, type) =>
-			storage.listEntities(campaignSlug, type),
-		readSession: (campaignSlug, sessionSlug) =>
-			storage.readSession(campaignSlug, sessionSlug),
-	});
+const appendConfiguredCampaignContext = createAppendConfiguredCampaignContext({
+	listEntities: (campaignSlug, type) => storage.listEntities(campaignSlug, type),
+	readSession: (campaignSlug, sessionSlug) =>
+		storage.readSession(campaignSlug, sessionSlug),
+});
 const generateBestiaryImagePrompt = createGenerateBestiaryImagePrompt({
-	generateContent: (request) => aiService.generateContent(request),
-	addAiResponse: (entry) => aiHistoryRepository.add(entry),
-	historyWriter: aiHistoryWriter,
+	generateContent: (request) =>
+		aiService.generateContent(request) as Promise<Record<string, unknown>>,
+	addAiResponse: (entry) => aiHistoryRepository.add(entry as never),
+	historyWriter: aiHistoryWriter as never,
 });
 const generateCustomMonster = createGenerateCustomMonster({
 	readCustomBestiary: () => storage.readCustomBestiary(),
 	writeCustomBestiaryMonsters: (monsters) =>
-		storage.writeCustomBestiaryMonsters(monsters),
+		storage.writeCustomBestiaryMonsters(monsters as never),
 	readCampaign: (slug) => storage.readCampaign(slug),
 	readSession: (campaignSlug, sessionSlug) =>
 		storage.readSession(campaignSlug, sessionSlug),
-	appendCampaignContext: (...args) => appendConfiguredCampaignContext(...args),
-	generateContent: (request) => aiService.generateContent(request),
+	appendCampaignContext: ((...args: unknown[]) =>
+		appendConfiguredCampaignContext(
+			...(args as Parameters<typeof appendConfiguredCampaignContext>),
+		)) as never,
+	generateContent: (request) =>
+		aiService.generateContent(request) as Promise<Record<string, unknown>>,
 	fillCurrentTargetIds,
-	assertGeneratedContent: assertAiGeneratedContentContract,
-	historyWriter: aiHistoryWriter,
-	encounterLocalFlow: encounterLocalMonsterAiFlow,
-	customMonsterFlow: customMonsterAiFlow,
+	assertGeneratedContent: assertAiGeneratedContentContract as never,
+	historyWriter: aiHistoryWriter as never,
+	encounterLocalFlow: encounterLocalMonsterAiFlow as never,
+	customMonsterFlow: customMonsterAiFlow as never,
 });
 const generateCampaignContent = createGenerateCampaignContent({
 	readCampaign: (slug) => storage.readCampaign(slug),
 	readSession: (campaignSlug, sessionSlug) =>
 		storage.readSession(campaignSlug, sessionSlug),
 	readCustomBestiary: () => storage.readCustomBestiary(),
-	appendCampaignContext: (...args) => appendConfiguredCampaignContext(...args),
-	filterSessionData: filterSessionDataForAiContext,
-	generateContent: (request) => aiService.generateContent(request),
+	appendCampaignContext: ((...args: unknown[]) =>
+		appendConfiguredCampaignContext(
+			...(args as Parameters<typeof appendConfiguredCampaignContext>),
+		)) as never,
+	filterSessionData: filterSessionDataForAiContext as never,
+	generateContent: (request) =>
+		aiService.generateContent(request) as Promise<Record<string, unknown>>,
 	fillCurrentTargetIds,
 	collectMentionCandidates,
 	applyMentionsToGeneratedContent,
-	assertGeneratedContent: assertAiGeneratedContentContract,
-	historyWriter: aiHistoryWriter,
-	campaignFlow: campaignAiFlow,
+	assertGeneratedContent: assertAiGeneratedContentContract as never,
+	historyWriter: aiHistoryWriter as never,
+	campaignFlow: campaignAiFlow as never,
 });
 const generateAiRequest = createGenerateAiRequest({
 	prepareRequest: (input) =>
@@ -182,10 +170,10 @@ const generateAiRequest = createGenerateAiRequest({
 			...input,
 			readCampaign: (slug) => storage.readCampaign(slug),
 		}),
-	generateCustomMonster,
-	generateBestiaryImagePrompt,
-	generateCampaignContent,
-	historyWriter: aiHistoryWriter,
+	generateCustomMonster: generateCustomMonster as never,
+	generateBestiaryImagePrompt: generateBestiaryImagePrompt as never,
+	generateCampaignContent: generateCampaignContent as never,
+	historyWriter: aiHistoryWriter as never,
 	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
 	readSettings: () => storage.readSettings(),
 });
@@ -194,24 +182,28 @@ const saveGeminiApiKey = createSaveGeminiApiKey({
 	clearModelCache: () => aiService.clearModelCache(),
 });
 
-
-
-
-function getAiHistoryCampaignSlug(req) {
+function getAiHistoryCampaignSlug(req: Request): string {
 	return String(req.query?.campaign || req.body?.campaign || "").trim();
 }
 
-
-async function handleAiHistoryRequest(req, res, next, handler) {
+async function handleAiHistoryRequest(
+	req: Request,
+	res: Response,
+	next: NextFunction,
+	handler: (campaignSlug: string) => Promise<unknown>,
+): Promise<void> {
 	try {
 		const campaignSlug = getAiHistoryCampaignSlug(req);
 		if (!campaignSlug) {
-			return res.status(400).json({ error: "campaign is required." });
+			res.status(400).json({ error: "campaign is required." });
+			return;
 		}
-		return res.json(await handler(campaignSlug));
+		res.json(await handler(campaignSlug));
 	} catch (error) {
-		if (error.status) {
-			return res.status(error.status).json({ error: error.message });
+		const httpError = error as HttpError;
+		if (httpError?.status) {
+			res.status(httpError.status).json({ error: httpError.message });
+			return;
 		}
 		next(error);
 	}
@@ -227,11 +219,15 @@ router.get("/models", async (_req, res, next) => {
 });
 
 router.post("/generate-image", async (req, res, next) => {
-	const sendImageFailure = async (status, errorOrMessage) => {
+	const sendImageFailure = async (
+		status: number,
+		errorOrMessage: unknown,
+	): Promise<boolean> => {
+		const err = errorOrMessage as HttpError | undefined;
 		const message =
 			typeof errorOrMessage === "string"
 				? errorOrMessage
-				: errorOrMessage?.message || "Image generation failed.";
+				: err?.message || "Image generation failed.";
 		if (req.body?.responseId) {
 			const historySlug = path.basename(
 				String(req.body?.historyCampaign || req.body?.campaign || "").trim(),
@@ -253,13 +249,15 @@ router.post("/generate-image", async (req, res, next) => {
 				)
 				.catch(() => null);
 			if (aiResponse) {
-				return res.status(status).json({ error: message, aiResponse });
+				res.status(status).json({ error: message, aiResponse });
+				return true;
 			}
 		}
 		if (typeof errorOrMessage === "string") {
-			return res.status(status).json({ error: message });
+			res.status(status).json({ error: message });
+			return true;
 		}
-		return null;
+		return false;
 	};
 
 	try {
@@ -273,43 +271,73 @@ router.post("/generate-image", async (req, res, next) => {
 		} = req.body || {};
 		const text = String(prompt || "").trim();
 		if (!text || text.length > 10000) {
-			return sendImageFailure(
+			await sendImageFailure(
 				400,
 				"Image prompt must contain 1–10000 characters.",
 			);
+			return;
 		}
 		if (!process.env.GEMINI_API_KEY) {
-			return sendImageFailure(400, "Gemini API key is required.");
+			await sendImageFailure(400, "Gemini API key is required.");
+			return;
 		}
 		const available = await aiService.listAvailableModels();
 		const model = available.imageModels?.find((item) => item.name === modelName);
 		if (!model) {
-			return sendImageFailure(400, "Select an available image model.");
+			await sendImageFailure(400, "Select an available image model.");
+			return;
 		}
 		const slug = path.basename(String(campaign || "").trim());
 		if (!slug || slug === ".") {
-			return sendImageFailure(400, "Campaign is required.");
+			await sendImageFailure(400, "Campaign is required.");
+			return;
 		}
 		const historySlug = path.basename(String(historyCampaign || slug).trim());
 		if (!historySlug || historySlug === "." || historySlug === "..") {
-			return sendImageFailure(400, "Invalid AI history scope.");
+			await sendImageFailure(400, "Invalid AI history scope.");
+			return;
 		}
-		const attachmentParts = await buildImageParts(Array.isArray(attachedImages) ? attachedImages : []);
-		const result = await geminiGateway.generateImage({ modelName: model.name, prompt: text, attachmentParts });
+		const attachmentParts = await buildImageParts(
+			Array.isArray(attachedImages) ? attachedImages : [],
+		);
+		const result = await geminiGateway.generateImage({
+			modelName: model.name,
+			prompt: text,
+			attachmentParts,
+		});
 		const imageBuffer = Buffer.from(result.data, "base64");
-		if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) throw new Error("Generated image is empty or too large.");
-		const extension = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[result.mimeType];
-		const fileName = `ai-${Date.now()}-${require("crypto").randomUUID()}.${extension}`;
+		if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) {
+			throw new Error("Generated image is empty or too large.");
+		}
+		const extension = (
+			{
+				"image/png": "png",
+				"image/jpeg": "jpg",
+				"image/webp": "webp",
+			} as Record<string, string>
+		)[result.mimeType];
+		const fileName = `ai-${Date.now()}-${crypto.randomUUID()}.${extension}`;
 		const category = "attachments";
 		const directory = storage.campaignImagesDir(slug, category);
 		await storage.ensureDir(directory);
-		await fs.writeFile(path.join(directory, fileName), imageBuffer, { flag: "wx" });
+		await fs.writeFile(path.join(directory, fileName), imageBuffer, {
+			flag: "wx",
+		});
 		const imageUrl = `/api/images/${encodeURIComponent(slug)}/${category}/${encodeURIComponent(fileName)}`;
-		const aiResponse = await aiHistoryRepository.add({ responseId, text: result.text || text, imageUrl, path: { campaign: historySlug }, type: "generated-image", modelName: model.name, userInstructions: text });
+		const aiResponse = await aiHistoryRepository.add({
+			responseId,
+			text: result.text || text,
+			imageUrl,
+			path: { campaign: historySlug },
+			type: "generated-image",
+			modelName: model.name,
+			userInstructions: text,
+		} as never);
 		res.json({ aiResponse, imageUrl });
 	} catch (error) {
-		const handled = await sendImageFailure(error?.status || 500, error);
-		if (handled) return handled;
+		const httpError = error as HttpError;
+		const handled = await sendImageFailure(httpError?.status || 500, error);
+		if (handled) return;
 		next(error);
 	}
 });
@@ -332,12 +360,15 @@ router.post("/responses", async (req, res, next) => {
 			: payload;
 		const aiResponse = await aiHistoryWriter.savePending(nextPayload);
 		if (!aiResponse) {
-			return res.status(400).json({ error: "campaign is required." });
+			res.status(400).json({ error: "campaign is required." });
+			return;
 		}
-		return res.status(201).json(aiResponse);
+		res.status(201).json(aiResponse);
 	} catch (error) {
-		if (error.status) {
-			return res.status(error.status).json({ error: error.message });
+		const httpError = error as HttpError;
+		if (httpError?.status) {
+			res.status(httpError.status).json({ error: httpError.message });
+			return;
 		}
 		next(error);
 	}
@@ -357,7 +388,7 @@ router.get("/responses/stats", (req, res, next) =>
 
 router.delete("/responses/:id", (req, res, next) =>
 	handleAiHistoryRequest(req, res, next, (campaignSlug) =>
-		aiHistoryRepository.delete(campaignSlug, req.params.id),
+		aiHistoryRepository.delete(campaignSlug, req.params.id as string),
 	),
 );
 
@@ -371,7 +402,7 @@ router.patch("/responses/:id", (req, res, next) =>
 	handleAiHistoryRequest(req, res, next, (campaignSlug) =>
 		aiHistoryCommands.patchDraft({
 			campaignSlug,
-			id: req.params.id,
+			id: req.params.id as string,
 			resources: req.body?.resources,
 		}),
 	),
@@ -381,7 +412,7 @@ router.post("/responses/:id/apply", (req, res, next) =>
 	handleAiHistoryRequest(req, res, next, (campaignSlug) =>
 		aiHistoryCommands.apply({
 			campaignSlug,
-			id: req.params.id,
+			id: req.params.id as string,
 			resourceIds: req.body?.resourceIds,
 		}),
 	),
@@ -391,27 +422,36 @@ router.post("/responses/:id/undo", (req, res, next) =>
 	handleAiHistoryRequest(req, res, next, (campaignSlug) =>
 		aiHistoryCommands.undo({
 			campaignSlug,
-			id: req.params.id,
+			id: req.params.id as string,
 			resourceIds: req.body?.resourceIds,
 		}),
 	),
 );
 
-async function handleAiChatRequest(req, res, next, handler, successStatus = 200) {
+async function handleAiChatRequest(
+	req: Request,
+	res: Response,
+	next: NextFunction,
+	handler: (campaignSlug: string) => Promise<unknown>,
+	successStatus = 200,
+): Promise<void> {
 	try {
 		const campaignSlug = getAiHistoryCampaignSlug(req);
 		if (!campaignSlug) {
-			return res.status(400).json({ error: "campaign is required." });
+			res.status(400).json({ error: "campaign is required." });
+			return;
 		}
 		const result = await handler(campaignSlug);
-		return res.status(successStatus).json(result);
+		res.status(successStatus).json(result);
 	} catch (error) {
-		if (error?.status) {
-			return res.status(error.status).json({
-				error: error.message,
-				...(error.code ? { code: error.code } : {}),
-				...(error.details ? { details: error.details } : {}),
+		const httpError = error as HttpError;
+		if (httpError?.status) {
+			res.status(httpError.status).json({
+				error: httpError.message,
+				...(httpError.code ? { code: httpError.code } : {}),
+				...(httpError.details ? { details: httpError.details } : {}),
 			});
+			return;
 		}
 		next(error);
 	}
@@ -450,7 +490,7 @@ router.get("/chats/:chatId", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.getChat({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 		}),
 	),
 );
@@ -459,7 +499,7 @@ router.patch("/chats/:chatId", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.updateChat({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
 	),
@@ -469,7 +509,7 @@ router.delete("/chats/:chatId", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.deleteChat({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 		}),
 	),
 );
@@ -478,7 +518,7 @@ router.post("/chats/:chatId/compact", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.compactContext({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
 	),
@@ -488,7 +528,7 @@ router.post("/chats/:chatId/messages", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.sendMessage({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
 	),
@@ -498,7 +538,7 @@ router.post("/chats/:chatId/generate-image", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.generateImage({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
 	),
@@ -507,7 +547,8 @@ router.post("/chats/:chatId/generate-image", (req, res, next) =>
 router.post("/chats/:chatId/messages/stream", async (req, res) => {
 	const campaignSlug = getAiHistoryCampaignSlug(req);
 	if (!campaignSlug) {
-		return res.status(400).json({ error: "campaign is required." });
+		res.status(400).json({ error: "campaign is required." });
+		return;
 	}
 
 	res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -524,7 +565,7 @@ router.post("/chats/:chatId/messages/stream", async (req, res) => {
 	};
 	res.on("close", handleClose);
 
-	const writeEvent = (eventName, data) => {
+	const writeEvent = (eventName: string, data: unknown) => {
 		if (res.writableEnded || abortController.signal.aborted) return;
 		res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
 	};
@@ -532,9 +573,10 @@ router.post("/chats/:chatId/messages/stream", async (req, res) => {
 	try {
 		const result = await aiChatCommands.sendMessage({
 			campaignSlug,
-			chatId: req.params.chatId,
+			chatId: req.params.chatId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
-			onStreamEvent: (ev) => writeEvent(ev.type, ev),
+			onStreamEvent: (ev: Record<string, unknown>) =>
+				writeEvent(String(ev.type || ""), ev),
 			signal: abortController.signal,
 		});
 		writeEvent("done", result);
@@ -542,11 +584,12 @@ router.post("/chats/:chatId/messages/stream", async (req, res) => {
 			res.end();
 		}
 	} catch (error) {
+		const httpError = error as HttpError;
 		if (!abortController.signal.aborted && !res.writableEnded) {
 			writeEvent("error", {
-				error: error?.message || "AI request failed.",
-				...(error?.code ? { code: error.code } : {}),
-				status: error?.status || 500,
+				error: httpError?.message || "AI request failed.",
+				...(httpError?.code ? { code: httpError.code } : {}),
+				status: httpError?.status || 500,
 			});
 			res.end();
 		}
@@ -559,8 +602,8 @@ router.post("/chats/:chatId/actions/:actionId/apply", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.applyAction({
 			campaignSlug,
-			chatId: req.params.chatId,
-			actionId: req.params.actionId,
+			chatId: req.params.chatId as string,
+			actionId: req.params.actionId as string,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
 	),
@@ -570,8 +613,8 @@ router.post("/chats/:chatId/actions/:actionId/undo", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.undoAction({
 			campaignSlug,
-			chatId: req.params.chatId,
-			actionId: req.params.actionId,
+			chatId: req.params.chatId as string,
+			actionId: req.params.actionId as string,
 		}),
 	),
 );
@@ -580,8 +623,8 @@ router.post("/chats/:chatId/actions/:actionId/reject", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.rejectAction({
 			campaignSlug,
-			chatId: req.params.chatId,
-			actionId: req.params.actionId,
+			chatId: req.params.chatId as string,
+			actionId: req.params.actionId as string,
 		}),
 	),
 );
@@ -589,7 +632,7 @@ router.post("/chats/:chatId/actions/:actionId/reject", (req, res, next) =>
 router.post("/api-key", async (req, res, next) => {
 	try {
 		const result = await saveGeminiApiKey(req.body?.apiKey);
-		return res.status(result.status).json(result.body);
+		res.status(result.status).json(result.body);
 	} catch (error) {
 		next(error);
 	}
@@ -604,14 +647,17 @@ router.post("/generate", async (req, res, next) => {
 			!Array.isArray(requestBody) &&
 			!requestBody.responseId
 		) {
-			const pendingEntry = await aiHistoryWriter
+			const pendingEntry = (await aiHistoryWriter
 				.savePending(requestBody)
-				.catch(() => null);
+				.catch(() => null)) as { id?: unknown } | null;
 			if (pendingEntry?.id) {
 				requestBody = { ...requestBody, responseId: pendingEntry.id };
 			}
 		}
-		const result = await generateAiRequest(requestBody);
+		const result = (await generateAiRequest(requestBody)) as {
+			status: number;
+			body: Record<string, unknown>;
+		};
 		if (
 			result.status >= 400 &&
 			requestBody?.responseId &&
@@ -625,23 +671,24 @@ router.post("/generate", async (req, res, next) => {
 				)
 				.catch(() => null);
 			if (aiResponse) {
-				return res
-					.status(result.status)
-					.json({ ...result.body, aiResponse });
+				res.status(result.status).json({ ...result.body, aiResponse });
+				return;
 			}
 		}
-		return res.status(result.status).json(result.body);
+		res.status(result.status).json(result.body);
 	} catch (error) {
+		const httpError = error as HttpError;
 		if (requestBody?.responseId) {
-			const status = error?.status || 500;
+			const status = httpError?.status || 500;
 			const aiResponse = await aiHistoryWriter
 				.saveFailed(requestBody, error, status)
 				.catch(() => null);
 			if (aiResponse) {
-				return res.status(status).json({
-					error: error?.message || "AI request failed.",
+				res.status(status).json({
+					error: httpError?.message || "AI request failed.",
 					aiResponse,
 				});
+				return;
 			}
 		}
 		next(error);
@@ -658,4 +705,4 @@ Object.defineProperty(router, "__test", {
 	},
 });
 
-module.exports = router;
+export default router;

@@ -1,8 +1,6 @@
-const express = require("express");
-const storage = require("../storage.ts").default;
-const {
-	createStaticAssetDirectories,
-} = require("../modules/assets/infrastructure/staticAssetDirectories.ts");
+import express from "express";
+import storage from "../storage.ts";
+import { createStaticAssetDirectories } from "../modules/assets/infrastructure/staticAssetDirectories.ts";
 
 const router = express.Router();
 const assetDirectories = createStaticAssetDirectories(storage);
@@ -21,4 +19,4 @@ router.use(
 	express.static(assetDirectories.bestiaryTokens, STATIC_REFERENCE_ASSET_OPTIONS),
 );
 
-module.exports = router;
+export default router;
