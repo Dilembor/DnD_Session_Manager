@@ -47,11 +47,18 @@ export type JsonPatch = ValuePatch | ArrayOrderPatch | ArraySplicePatch;
 export type PatchSide = "before" | "after";
 
 export interface ResourceLocation {
-	resource: "campaign-meta" | "session" | "entity" | "ai-history";
-	campaignSlug: string;
+	resource:
+		| "campaign-meta"
+		| "session"
+		| "entity"
+		| "ai-history"
+		| "app-settings"
+		| "custom-monster";
+	campaignSlug?: string;
 	fileName?: string;
 	entityType?: string;
 	entitySlug?: string;
+	monsterId?: string;
 }
 
 export interface ResourceChange {
@@ -657,7 +664,7 @@ export function applyJsonPatches(
 	return result;
 }
 
-function locationKey(location: ResourceLocation | null | undefined): string {
+export function locationKey(location: ResourceLocation | null | undefined): string {
 	if (!location) return "<missing>";
 	if (location.resource === "campaign-meta") {
 		return `meta:${location.campaignSlug}`;
@@ -667,6 +674,12 @@ function locationKey(location: ResourceLocation | null | undefined): string {
 	}
 	if (location.resource === "entity") {
 		return `entity:${location.campaignSlug}:${location.entityType}:${location.entitySlug}`;
+	}
+	if (location.resource === "app-settings") {
+		return "app-settings";
+	}
+	if (location.resource === "custom-monster") {
+		return `custom-monster:${location.monsterId}`;
 	}
 	return `ai:${location.campaignSlug}`;
 }
@@ -784,7 +797,7 @@ function entityRecords(
 	return result;
 }
 
-function createResourceChange(
+export function createResourceChange(
 	resource: string,
 	before: ResourceRecordInput | null,
 	after: ResourceRecordInput | null,

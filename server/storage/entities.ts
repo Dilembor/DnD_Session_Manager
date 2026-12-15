@@ -104,6 +104,7 @@ export function createEntitiesStorage(deps: {
 		const displayName = computeDisplayName(parsed, safeSlug);
 
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`INSERT OR REPLACE INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
@@ -129,6 +130,7 @@ export function createEntitiesStorage(deps: {
 		const safeCampaign = path.basename(String(campaignSlug || ""));
 		const safeSlug = path.basename(String(entitySlug || ""));
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`DELETE FROM campaign_entities WHERE campaign_slug = ? AND type = ? AND slug = ?`,
@@ -183,6 +185,7 @@ export function createEntitiesStorage(deps: {
 		const safeSlug = path.basename(String(entitySlug || ""));
 
 		const db = getDb();
+		await db.waitForIdle();
 		return db.transaction(() => {
 			const row = db.get<{ data_json: string }>(
 				`SELECT data_json FROM campaign_entities WHERE campaign_slug = ? AND type = ? AND slug = ?`,
@@ -253,6 +256,7 @@ export function createEntitiesStorage(deps: {
 
 		const safeCampaign = path.basename(String(campaignSlug || ""));
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			const metaRow = db.get<{ data_json: string }>(
 				`SELECT data_json FROM campaigns WHERE slug = ?`,

@@ -5,6 +5,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
 import { canonicalizeLegacyHistoryTreesInDb } from "../modules/history/infrastructure/campaignTreeCanonical.ts";
+import { replaceImageSlugReferences } from "../storage/campaigns.ts";
+import { RESERVED_CAMPAIGN_SLUGS } from "../storage/paths.ts";
 import type { SqliteDatabase } from "./sqliteClient.ts";
 import {
 	upsertCampaignFts,
@@ -206,6 +208,8 @@ interface CollectedLegacyData {
 	presentEntries: string[];
 	skippedFiles: MigrationSkippedFile[];
 }
+
+type CollectedCampaign = CollectedLegacyData["campaigns"][number];
 
 function parseAiChatsDoc(raw: unknown): { chats: Record<string, unknown>[]; legacyHistoryMigrated: boolean } {
 	if (Array.isArray(raw)) {
@@ -730,6 +734,127 @@ async function completePendingBackupMove(
 	return completedReceipt;
 }
 
+function rewriteMigratedReservedSlug(
+	campaign: CollectedCampaign,
+	oldSlug: string,
+	newSlug: string,
+): CollectedCampaign {
+	const rw = <T>(val: T) => replaceImageSlugReferences(val, oldSlug, newSlug);
+	return {
+		slug: newSlug,
+		meta: { ...rw(campaign.meta), slug: newSlug },
+		entities: campaign.entities.map((ent) => ({
+			...ent,
+			data: rw(ent.data),
+		})),
+		sessions: campaign.sessions.map((sess) => ({
+			...sess,
+			data: rw(sess.data),
+		})),
+		aiResponses: campaign.aiResponses.map((entry) => {
+			const withImages = rw(entry);
+			const next = { ...withImages };
+			if (next.path && typeof next.path === "object" && !Array.isArray(next.path)) {
+				const p = next.path as Record<string, unknown>;
+				if (p.campaign === oldSlug) next.path = { ...p, campaign: newSlug };
+			}
+			if (
+				next.retryPayload &&
+				typeof next.retryPayload === "object" &&
+				!Array.isArray(next.retryPayload)
+			) {
+				const retry = next.retryPayload as Record<string, unknown>;
+				if (retry.path && typeof retry.path === "object" && !Array.isArray(retry.path)) {
+					const rp = retry.path as Record<string, unknown>;
+					if (rp.campaign === oldSlug) {
+						next.retryPayload = { ...retry, path: { ...rp, campaign: newSlug } };
+					}
+				}
+			}
+			if (next.changes && typeof next.changes === "object" && !Array.isArray(next.changes)) {
+				const changes = next.changes as Record<string, unknown>;
+				if (Array.isArray(changes.resources)) {
+					next.changes = {
+						...changes,
+						resources: changes.resources.map((rawRes) => {
+							if (!rawRes || typeof rawRes !== "object" || Array.isArray(rawRes)) {
+								return rawRes;
+							}
+							const res = { ...(rawRes as Record<string, unknown>) };
+							if (res.campaign === oldSlug) res.campaign = newSlug;
+							if (res.id === `campaign:${oldSlug}`) res.id = `campaign:${newSlug}`;
+							if (typeof res.id === "string") {
+								if (res.id.startsWith(`session:${oldSlug}:`)) {
+									res.id = `session:${newSlug}:${res.id.slice(`session:${oldSlug}:`.length)}`;
+								} else if (res.id.startsWith(`entity:${oldSlug}:`)) {
+									res.id = `entity:${newSlug}:${res.id.slice(`entity:${oldSlug}:`.length)}`;
+								}
+							}
+							return res;
+						}),
+					};
+				}
+			}
+			return next;
+		}),
+		aiChats: campaign.aiChats.map((chat) => {
+			const withImages = rw(chat);
+			return withImages.campaignSlug === oldSlug
+				? { ...withImages, campaignSlug: newSlug }
+				: withImages;
+		}),
+		legacyChatMigrated: campaign.legacyChatMigrated,
+		changeHistory: campaign.changeHistory,
+	};
+}
+
+async function relocateReservedBestiaryCampaigns(
+	dataDir: string,
+	collected: CollectedLegacyData,
+): Promise<void> {
+	const usedLower = new Set(collected.campaigns.map((c) => c.slug.toLowerCase()));
+	for (let i = 0; i < collected.campaigns.length; i += 1) {
+		const camp = collected.campaigns[i];
+		if (camp.slug.toLowerCase() !== "bestiary") continue;
+		const oldSlug = camp.slug;
+		let counter = 2;
+		let targetSlug = `bestiary-${counter}`;
+		while (
+			RESERVED_CAMPAIGN_SLUGS.has(targetSlug.toLowerCase()) ||
+			usedLower.has(targetSlug.toLowerCase()) ||
+			(await pathExists(path.join(dataDir, "images", targetSlug)))
+		) {
+			counter += 1;
+			targetSlug = `bestiary-${counter}`;
+		}
+		usedLower.add(targetSlug.toLowerCase());
+		collected.campaigns[i] = rewriteMigratedReservedSlug(camp, oldSlug, targetSlug);
+		for (const journal of collected.aiPlanJournals) {
+			if (journal.campaign === oldSlug) {
+				journal.campaign = targetSlug;
+			}
+		}
+		if (collected.settings) {
+			for (const mapKey of ["campaignAiBasePrompts", "campaignImagePromptBasePrompts"] as const) {
+				const rawMap = collected.settings[mapKey];
+				if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
+					const nextMap = { ...(rawMap as Record<string, unknown>) };
+					if (Object.prototype.hasOwnProperty.call(nextMap, oldSlug)) {
+						nextMap[targetSlug] = nextMap[oldSlug];
+						delete nextMap[oldSlug];
+						collected.settings[mapKey] = nextMap;
+					}
+				}
+			}
+		}
+		const oldImgDir = path.join(dataDir, "images", oldSlug);
+		const newImgDir = path.join(dataDir, "images", targetSlug);
+		if ((await pathExists(oldImgDir)) && !(await pathExists(newImgDir))) {
+			await renameWithRetry(oldImgDir, newImgDir);
+		}
+	}
+}
+
 export async function migrateLegacyJsonToSqlite(
 	options: MigrateLegacyJsonOptions,
 ): Promise<MigrationReceipt> {
@@ -747,6 +872,7 @@ export async function migrateLegacyJsonToSqlite(
 	}
 
 	const collected = await collectLegacyData(dataDir, options);
+	await relocateReservedBestiaryCampaigns(dataDir, collected);
 	const appliedAt = new Date().toISOString();
 
 	if (collected.presentEntries.length === 0) {

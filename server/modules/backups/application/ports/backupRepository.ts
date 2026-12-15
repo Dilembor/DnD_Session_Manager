@@ -22,6 +22,12 @@ export interface BackupRepository {
 		strategy: BackupImportStrategy,
 	): Promise<unknown>;
 	importApplicationDataArchiveBundle(bundle: BackupBundle): Promise<unknown>;
+	findCampaignSlugsById?(id: string | number): Promise<string[]>;
+	replaceAllFromArchive?(input: {
+		entries: unknown[];
+		applicationData?: Record<string, unknown> | null;
+		preserveImages?: boolean;
+	}): Promise<unknown>;
 }
 
 const REQUIRED_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
@@ -38,6 +44,11 @@ const REQUIRED_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
 	"importApplicationDataArchiveBundle",
 ]);
 
+const OPTIONAL_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
+	"findCampaignSlugsById",
+	"replaceAllFromArchive",
+]);
+
 export function createBackupRepositoryPort(
 	implementation: BackupRepository = {} as BackupRepository,
 ): Readonly<BackupRepository> {
@@ -46,12 +57,17 @@ export function createBackupRepositoryPort(
 			throw new TypeError(`Backup repository requires ${method}().`);
 		}
 	}
-	return Object.freeze(
-		Object.fromEntries(
-			REQUIRED_METHODS.map((method) => [
+	const entries: Array<[keyof BackupRepository, unknown]> = REQUIRED_METHODS.map((method) => [
+		method,
+		(implementation[method] as (...args: unknown[]) => unknown).bind(implementation),
+	]);
+	for (const method of OPTIONAL_METHODS) {
+		if (typeof implementation[method] === "function") {
+			entries.push([
 				method,
 				(implementation[method] as (...args: unknown[]) => unknown).bind(implementation),
-			]),
-		),
-	) as Readonly<BackupRepository>;
+			]);
+		}
+	}
+	return Object.freeze(Object.fromEntries(entries)) as Readonly<BackupRepository>;
 }

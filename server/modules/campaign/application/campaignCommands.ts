@@ -38,6 +38,9 @@ export function createCampaignCommands(
 				id: repository.createId(),
 				slug,
 				name,
+				...(typeof payload.description === "string"
+					? { description: payload.description }
+					: {}),
 				completed: false,
 				completedAt: null,
 				order: 0,

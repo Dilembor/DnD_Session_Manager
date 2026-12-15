@@ -182,6 +182,7 @@ export function createBestiaryStorage(deps: {
 			.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM custom_monsters`);
 			for (const monster of normalized) {
@@ -208,6 +209,7 @@ export function createBestiaryStorage(deps: {
 	async function writeFavorites(favorites: unknown): Promise<void> {
 		const list = Array.isArray(favorites) ? favorites : [];
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM favorites`);
 			for (const item of list) {

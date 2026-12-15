@@ -73,7 +73,7 @@ function parseJsonEntry(entry: TreeEntry): unknown {
 	return JSON.parse(text);
 }
 
-export function canonicalizeCampaignTreeArchive(
+function canonicalizeCampaignTreeArchive(
 	rawArchive: unknown,
 	options: {
 		normalizeAiResponses?: (raw: unknown) => Record<string, unknown>[];

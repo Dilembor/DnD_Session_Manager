@@ -22,6 +22,15 @@ export function createSqliteBackupRepository(
 			storage.importCampaignPartialArchiveBundle(targetSlug, bundle),
 		clearAllCampaignData: () => storage.clearAllCampaignData(),
 		findCampaignSlugById: (id: string | number) => storage.findCampaignSlugById(id),
+		findCampaignSlugsById: async (id: string | number) => {
+			const primary = await storage.findCampaignSlugById(id);
+			const all =
+				typeof storage.findCampaignSlugsById === "function"
+					? await storage.findCampaignSlugsById(id)
+					: [];
+			if (all.length > 0) return all;
+			return primary ? [primary] : [];
+		},
 		importCampaignBundle: (
 			bundle: BackupBundle,
 			options?: { forcedSlug?: string; replaceExisting?: boolean },
@@ -32,5 +41,10 @@ export function createSqliteBackupRepository(
 		) => storage.importCampaignArchiveBundleWithStrategy(bundle, strategy),
 		importApplicationDataArchiveBundle: (bundle: BackupBundle) =>
 			storage.importApplicationDataArchiveBundle(bundle),
+		replaceAllFromArchive: (input: {
+			entries: unknown[];
+			applicationData?: Record<string, unknown> | null;
+			preserveImages?: boolean;
+		}) => storage.replaceAllFromArchive(input),
 	});
 }

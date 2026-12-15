@@ -137,6 +137,35 @@ export function replaceImageSlugReferences<T>(
 	return JSON.parse(serialized.split(oldSegment).join(newSegment)) as T;
 }
 
+function escapeRegexChars(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function replaceImageSlugMapReferences<T>(
+	value: T,
+	slugMap: ReadonlyMap<string, string>,
+): T {
+	if (!value || !slugMap || slugMap.size === 0) return value;
+	const replacements = new Map<string, string>();
+	for (const [oldSlug, newSlug] of slugMap.entries()) {
+		if (!oldSlug || !newSlug || oldSlug === newSlug) continue;
+		const newSegment = `/api/images/${encodeURIComponent(newSlug)}/`;
+		replacements.set(`/api/images/${encodeURIComponent(oldSlug)}/`, newSegment);
+		replacements.set(`/api/images/${oldSlug}/`, newSegment);
+	}
+	if (replacements.size === 0) return value;
+	const serialized = JSON.stringify(value);
+	const pattern = Array.from(replacements.keys())
+		.sort((a, b) => b.length - a.length)
+		.map(escapeRegexChars)
+		.join("|");
+	if (!pattern) return value;
+	const regex = new RegExp(pattern, "g");
+	const replaced = serialized.replace(regex, (match) => replacements.get(match) ?? match);
+	if (replaced === serialized) return value;
+	return JSON.parse(replaced) as T;
+}
+
 async function campaignImageDirectoryHasFiles(directory: string): Promise<boolean> {
 	const entries = await fs.readdir(directory, { withFileTypes: true });
 	for (const entry of entries) {
@@ -202,6 +231,7 @@ export function createCampaignsStorage(deps: {
 		const createdAt = parsed.createdAt == null ? null : String(parsed.createdAt);
 
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`INSERT INTO campaigns (slug, id, name, sort_order, completed, completed_at, created_at, data_json)
@@ -259,13 +289,24 @@ export function createCampaignsStorage(deps: {
 		);
 	}
 
-	async function findCampaignSlugById(campaignId: unknown): Promise<string | null> {
-		if (!campaignId) return null;
-		const row = getDb().get<{ slug: string }>(
-			`SELECT slug FROM campaigns WHERE id = ? LIMIT 1`,
+	async function findCampaignSlugsById(campaignId: unknown): Promise<string[]> {
+		if (
+			campaignId === undefined ||
+			campaignId === null ||
+			String(campaignId).trim() === ""
+		) {
+			return [];
+		}
+		const rows = getDb().all<{ slug: string }>(
+			`SELECT slug FROM campaigns WHERE id = ? ORDER BY slug ASC`,
 			String(campaignId),
 		);
-		return row ? row.slug : null;
+		return rows.map((row) => row.slug);
+	}
+
+	async function findCampaignSlugById(campaignId: unknown): Promise<string | null> {
+		const slugs = await findCampaignSlugsById(campaignId);
+		return slugs.length > 0 ? slugs[0] : null;
 	}
 
 	async function ensureUniqueCampaignSlug(
@@ -304,6 +345,7 @@ export function createCampaignsStorage(deps: {
 		const scope = `campaign:${safeSlug}`;
 		const pendingScope = `campaign-${safeSlug}`;
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM campaigns WHERE slug = ?`, safeSlug);
 			db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
@@ -332,6 +374,7 @@ export function createCampaignsStorage(deps: {
 		if (!safeOld || !safeNew || safeOld === safeNew) return;
 
 		const db = getDb();
+		await db.waitForIdle();
 		const existingBeforeRename = db.get<{ ok: number }>(
 			`SELECT 1 AS ok FROM campaigns WHERE slug = ?`,
 			safeOld,
@@ -622,6 +665,7 @@ export function createCampaignsStorage(deps: {
 
 	async function clearAllCampaignData(): Promise<void> {
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM campaigns`);
 			db.run(`DELETE FROM ai_responses WHERE scope LIKE 'campaign:%'`);
@@ -645,6 +689,7 @@ export function createCampaignsStorage(deps: {
 		writeCampaign,
 		listCampaignsDetailed,
 		findCampaignSlugById,
+		findCampaignSlugsById,
 		ensureUniqueCampaignSlug,
 		campaignHasImages,
 		deleteCampaignData,

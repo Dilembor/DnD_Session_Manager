@@ -26,6 +26,7 @@ export class SqliteDatabase {
 	readonly #dbPath: string;
 	#closed = false;
 	#txDepth = 0;
+	#asyncTxActive = false;
 	#asyncTxQueue: Promise<unknown> = Promise.resolve();
 
 	constructor(dbPath: string) {
@@ -80,7 +81,20 @@ export class SqliteDatabase {
 		return normalizeRows<T>(this.#db.prepare(sql).all(...params));
 	}
 
+	async waitForIdle(): Promise<void> {
+		if (!this.#asyncTxActive) return;
+		if (activeAsyncTxDbs.getStore()?.has(this)) return;
+		while (this.#asyncTxActive && !activeAsyncTxDbs.getStore()?.has(this)) {
+			await this.#asyncTxQueue;
+		}
+	}
+
 	transaction<T>(fn: () => T): T {
+		if (this.#asyncTxActive && !activeAsyncTxDbs.getStore()?.has(this)) {
+			throw new Error(
+				"Cannot run synchronous SQLite transaction outside the active asyncTransaction.",
+			);
+		}
 		const depth = this.#txDepth;
 		if (depth === 0) {
 			this.#db.exec("BEGIN IMMEDIATE;");
@@ -149,6 +163,7 @@ export class SqliteDatabase {
 			const depth = this.#txDepth;
 			this.#db.exec("BEGIN IMMEDIATE;");
 			this.#txDepth = depth + 1;
+			this.#asyncTxActive = true;
 			const nextOwned = new Set(ownedDbs || []);
 			nextOwned.add(this);
 			try {
@@ -163,6 +178,7 @@ export class SqliteDatabase {
 				}
 				throw error;
 			} finally {
+				this.#asyncTxActive = false;
 				this.#txDepth = depth;
 			}
 		};

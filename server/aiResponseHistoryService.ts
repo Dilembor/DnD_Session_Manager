@@ -785,14 +785,112 @@ function requireSnapshotCampaign(resource: AiChangeResource): string {
 	throw new Error("AI response change has no campaign target.");
 }
 
+function isPlainJsonRecord(value: unknown): value is JsonRecord {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function canonicalAiJsonValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item) => canonicalAiJsonValue(item));
+	}
+	if (isPlainJsonRecord(value)) {
+		const sorted: JsonRecord = {};
+		for (const key of Object.keys(value).sort()) {
+			if (value[key] !== undefined) {
+				sorted[key] = canonicalAiJsonValue(value[key]);
+			}
+		}
+		return sorted;
+	}
+	return value;
+}
+
+function aiJsonValuesEqual(
+	leftObj: JsonRecord,
+	rightObj: JsonRecord,
+	key: string,
+): boolean {
+	const leftHas =
+		Object.prototype.hasOwnProperty.call(leftObj, key) &&
+		leftObj[key] !== undefined;
+	const rightHas =
+		Object.prototype.hasOwnProperty.call(rightObj, key) &&
+		rightObj[key] !== undefined;
+	if (leftHas !== rightHas) return false;
+	if (!leftHas) return true;
+	return (
+		JSON.stringify(canonicalAiJsonValue(leftObj[key])) ===
+		JSON.stringify(canonicalAiJsonValue(rightObj[key]))
+	);
+}
+
+function cloneJsonValue(value: unknown): unknown {
+	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function computeCampaignThreeWayMerge(
+	resource: AiChangeResource,
+	existing: JsonRecord,
+	campaignSlug: string,
+	snapshotKey: "before" | "after",
+): JsonRecord | null {
+	if (!isPlainJsonRecord(resource.before) || !isPlainJsonRecord(resource.after)) {
+		return null;
+	}
+	const sourceSide = (
+		snapshotKey === "before" ? resource.after : resource.before
+	) as JsonRecord;
+	const targetSide = (
+		snapshotKey === "before" ? resource.before : resource.after
+	) as JsonRecord;
+	const merged: JsonRecord = { ...existing };
+	const keys = new Set([
+		...Object.keys(sourceSide),
+		...Object.keys(targetSide),
+	]);
+	for (const key of keys) {
+		if (key === "slug") continue;
+		if (aiJsonValuesEqual(sourceSide, targetSide, key)) {
+			continue;
+		}
+		const matchesSource = aiJsonValuesEqual(existing, sourceSide, key);
+		const matchesTarget = aiJsonValuesEqual(existing, targetSide, key);
+		if (!matchesSource && !matchesTarget) {
+			throw Object.assign(
+				new Error(
+					`Campaign field "${key}" changed after this AI snapshot was created.`,
+				),
+				{ status: 409 },
+			);
+		}
+		const targetHas =
+			Object.prototype.hasOwnProperty.call(targetSide, key) &&
+			targetSide[key] !== undefined;
+		if (targetHas) {
+			merged[key] = cloneJsonValue(targetSide[key]);
+		} else {
+			delete merged[key];
+		}
+	}
+	if (
+		Object.prototype.hasOwnProperty.call(existing, "slug") ||
+		Object.prototype.hasOwnProperty.call(targetSide, "slug")
+	) {
+		merged.slug = campaignSlug;
+	}
+	return merged;
+}
+
 async function restoreCampaignSnapshot({
 	resource,
 	campaignSlug,
 	snapshotValue,
+	snapshotKey,
 }: {
 	resource: AiChangeResource;
 	campaignSlug: string;
 	snapshotValue: unknown;
+	snapshotKey?: "before" | "after";
 }): Promise<void> {
 	if (snapshotValue === null) {
 		throw new Error("Campaign deletion cannot be restored from AI history.");
@@ -819,6 +917,18 @@ async function restoreCampaignSnapshot({
 			new Error("Target campaign identity does not match this AI snapshot."),
 			{ status: 409 },
 		);
+	}
+	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
+		const merged = computeCampaignThreeWayMerge(
+			resource,
+			existing,
+			campaignSlug,
+			snapshotKey,
+		);
+		if (merged) {
+			await storage.writeCampaign(campaignSlug, merged);
+			return;
+		}
 	}
 	let preserveExistingName = false;
 	if (existing?.name) {
@@ -905,6 +1015,7 @@ type CampaignSnapshotCommand = (args: {
 	resource: AiChangeResource;
 	campaignSlug: string;
 	snapshotValue: unknown;
+	snapshotKey?: "before" | "after";
 }) => Promise<void>;
 
 const CAMPAIGN_FREE_SNAPSHOT_COMMANDS = new Map<
@@ -930,6 +1041,7 @@ function getCampaignSnapshotCommand(kind: string): CampaignSnapshotCommand {
 async function writeAiResourceSnapshot(
 	resource: AiChangeResource,
 	snapshotValue: unknown,
+	snapshotKey?: "before" | "after",
 ): Promise<void> {
 	const campaignFreeCommand = CAMPAIGN_FREE_SNAPSHOT_COMMANDS.get(
 		resource.kind,
@@ -940,7 +1052,7 @@ async function writeAiResourceSnapshot(
 	}
 	const campaignSlug = requireSnapshotCampaign(resource);
 	const command = getCampaignSnapshotCommand(resource.kind);
-	await command({ resource, campaignSlug, snapshotValue });
+	await command({ resource, campaignSlug, snapshotValue, snapshotKey });
 }
 
 function comparePlanMonsters(
@@ -1225,7 +1337,11 @@ async function writeSelectedAiResourceSnapshots(
 	snapshotKey: "before" | "after",
 ): Promise<void> {
 	for (const resource of selectedResources) {
-		await writeAiResourceSnapshot(resource, resource[snapshotKey] ?? null);
+		await writeAiResourceSnapshot(
+			resource,
+			resource[snapshotKey] ?? null,
+			snapshotKey,
+		);
 	}
 }
 
@@ -1432,23 +1548,32 @@ async function assertTargetCampaignMatchesResources(
 		const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
 		if (!targetSlug) continue;
 		const existing = await storage.readCampaign(targetSlug).catch(() => null);
-		if (!existing || existing.id === undefined || existing.id === null) {
+		if (!existing) {
 			continue;
 		}
-		const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
-		const expectedId =
-			snap?.id ??
-			(resource.before as JsonRecord | null | undefined)?.id ??
-			(resource.after as JsonRecord | null | undefined)?.id;
+		if (existing.id !== undefined && existing.id !== null) {
+			const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
+			const expectedId =
+				snap?.id ??
+				(resource.before as JsonRecord | null | undefined)?.id ??
+				(resource.after as JsonRecord | null | undefined)?.id;
+			if (
+				expectedId !== undefined &&
+				expectedId !== null &&
+				String(existing.id) !== String(expectedId)
+			) {
+				throw Object.assign(
+					new Error("Target campaign identity does not match this AI snapshot."),
+					{ status: 409 },
+				);
+			}
+		}
 		if (
-			expectedId !== undefined &&
-			expectedId !== null &&
-			String(existing.id) !== String(expectedId)
+			isPlainJsonRecord(existing) &&
+			isPlainJsonRecord(resource.before) &&
+			isPlainJsonRecord(resource.after)
 		) {
-			throw Object.assign(
-				new Error("Target campaign identity does not match this AI snapshot."),
-				{ status: 409 },
-			);
+			computeCampaignThreeWayMerge(resource, existing, targetSlug, snapshotKey);
 		}
 	}
 }

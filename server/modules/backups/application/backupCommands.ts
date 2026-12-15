@@ -52,7 +52,7 @@ export function createDownload(payload: unknown, filename: string) {
 	};
 }
 
-export function prevalidateCampaignBundles(entries: unknown[]): void {
+function prevalidateCampaignBundles(entries: unknown[]): void {
 	for (const rawEntry of entries) {
 		const entry = rawEntry as Record<string, unknown> | null | undefined;
 		const bundle =
@@ -86,6 +86,24 @@ export function prevalidateCampaignBundles(entries: unknown[]): void {
 				}
 			}
 		}
+		const images = entry && typeof entry === "object" && !Array.isArray(entry) ? entry.images : undefined;
+		if (images !== undefined) {
+			if (
+				!Array.isArray(images) ||
+				images.some(
+					(img) =>
+						!img ||
+						typeof img !== "object" ||
+						Array.isArray(img) ||
+						((img as Record<string, unknown>).base64 !== undefined &&
+							typeof (img as Record<string, unknown>).base64 !== "string"),
+				)
+			) {
+				const error: HttpError = new Error("Invalid archive image entry.");
+				error.status = 400;
+				throw error;
+			}
+		}
 	}
 }
 
@@ -97,21 +115,55 @@ export function createBackupCommands(
 
 	async function importBundles(bundles: unknown[], strategy: ImportStrategy): Promise<void> {
 		prevalidateCampaignBundles(bundles);
+		if (
+			strategy === "wipe_and_replace" &&
+			typeof repository.replaceAllFromArchive === "function"
+		) {
+			await repository.replaceAllFromArchive({
+				entries: bundles,
+				applicationData: null,
+				preserveImages: false,
+			});
+			return;
+		}
 		if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
 		const seenIds = new Set<string>();
 		for (const bundle of bundles) {
-			const rec = bundle as { meta?: { id?: string } } | null | undefined;
-			const rawId = rec?.meta?.id !== undefined && rec?.meta?.id !== null ? String(rec.meta.id) : null;
+			const rec = bundle as { meta?: { id?: string | number } } | null | undefined;
+			const rawId =
+				rec?.meta?.id !== undefined &&
+				rec?.meta?.id !== null &&
+				String(rec.meta.id).trim() !== ""
+					? String(rec.meta.id)
+					: null;
 			const alreadySeen = rawId !== null && seenIds.has(rawId);
 			if (rawId !== null) seenIds.add(rawId);
 			if (strategy === "replace_by_id" && rawId !== null && !alreadySeen) {
-				const existingSlug = await repository.findCampaignSlugById(rawId);
-				if (existingSlug) {
-					await repository.importCampaignBundle(bundle as Record<string, unknown>, {
-						forcedSlug: existingSlug,
-						replaceExisting: true,
-					});
-					continue;
+				if (typeof repository.findCampaignSlugsById === "function") {
+					const matches = await repository.findCampaignSlugsById(rawId);
+					if (matches.length > 1) {
+						const error: HttpError = new Error(
+							"Multiple campaigns share this ID; cannot safely replace by ID.",
+						);
+						error.status = 409;
+						throw error;
+					}
+					if (matches.length === 1) {
+						await repository.importCampaignBundle(bundle as Record<string, unknown>, {
+							forcedSlug: matches[0],
+							replaceExisting: true,
+						});
+						continue;
+					}
+				} else {
+					const existingSlug = await repository.findCampaignSlugById(rawId);
+					if (existingSlug) {
+						await repository.importCampaignBundle(bundle as Record<string, unknown>, {
+							forcedSlug: existingSlug,
+							replaceExisting: true,
+						});
+						continue;
+					}
 				}
 			}
 			await repository.importCampaignBundle(bundle as Record<string, unknown>);
@@ -197,6 +249,22 @@ export function createBackupCommands(
 					: [parsed];
 			const selected = mode === "campaign" ? campaigns.slice(0, 1) : campaigns;
 			prevalidateCampaignBundles(selected);
+			if (
+				mode === "all" &&
+				strategy === "wipe_and_replace" &&
+				typeof repository.replaceAllFromArchive === "function"
+			) {
+				const appData =
+					!Array.isArray(parsed) && parsed?.applicationData && typeof parsed.applicationData === "object"
+						? (parsed.applicationData as Record<string, unknown>)
+						: null;
+				await repository.replaceAllFromArchive({
+					entries: selected,
+					applicationData: appData,
+					preserveImages: true,
+				});
+				return { ok: true, imported: selected.length, strategy };
+			}
 			if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
 			const seenIds = new Set<string>();
 			for (const entry of selected) {

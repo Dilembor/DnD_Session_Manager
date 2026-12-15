@@ -62,6 +62,7 @@ export function createSessionsStorage(deps: {
 		const createdAt = parsed.createdAt == null ? null : String(parsed.createdAt);
 
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`INSERT OR REPLACE INTO sessions (campaign_slug, file_name, id, name, sort_order, created_at, data_json)
@@ -83,6 +84,7 @@ export function createSessionsStorage(deps: {
 		const safeSlug = path.basename(String(slug || ""));
 		const safeFile = path.basename(String(fileName || ""));
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`DELETE FROM sessions WHERE campaign_slug = ? AND file_name = ?`,
@@ -104,6 +106,7 @@ export function createSessionsStorage(deps: {
 		if (safeOld === safeNew) return;
 
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			const row = db.get<{ data_json: string }>(
 				`SELECT data_json FROM sessions WHERE campaign_slug = ? AND file_name = ?`,

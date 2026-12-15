@@ -21,7 +21,9 @@ import {
 import {
 	applyJsonPatches,
 	buildCampaignResourceChanges,
+	createResourceChange,
 	historyValueHash,
+	locationKey,
 	validateJsonPatches,
 	type JsonPatch,
 	type PatchPathSegment,
@@ -121,12 +123,18 @@ interface PendingSnapshotRef {
 	fingerprint?: string;
 }
 
+interface ApplicationExtrasSnapshot {
+	settings: Record<string, unknown>;
+	customMonsters: Record<string, unknown>[];
+}
+
 interface PendingContextState extends HistoryPendingState {
 	scope: "campaign" | "application";
 	snapshot: PendingSnapshotRef;
 	params?: Record<string, unknown>;
 	captureMode?: "full" | "metadata";
 	lifecycle?: PendingLifecycle | null;
+	appExtrasBefore?: ApplicationExtrasSnapshot | null;
 	before?: unknown;
 }
 
@@ -141,6 +149,7 @@ export interface BeginCampaignContext {
 export interface BeginApplicationContext {
 	kind: "application";
 	before: ApplicationCampaignSnapshot[];
+	beforeExtras?: ApplicationExtrasSnapshot | null;
 	captureMode: "full" | "metadata";
 	pending: PendingContextState;
 	release: () => void;
@@ -523,6 +532,9 @@ function changeFocusScore(
 			: 80;
 	}
 	if (change.kind !== "json-resource") return 0;
+	if (change.resource === "app-settings" || change.resource === "custom-monster") {
+		return 5;
+	}
 	const patch = preferredPatch(change, operation, targetSide);
 	const path = patch?.path || [];
 	const resourceExists = Boolean(
@@ -781,6 +793,224 @@ export function createHistoryService(storage: SqliteStorage) {
 		return result;
 	}
 
+	async function captureApplicationExtras(): Promise<ApplicationExtrasSnapshot> {
+		const [settings, customMonsters] = await Promise.all([
+			storage.readSettings(),
+			storage.readCustomBestiaryMonsters(),
+		]);
+		return {
+			settings: clone(settings),
+			customMonsters: clone(Array.isArray(customMonsters) ? customMonsters : []),
+		};
+	}
+
+	function buildApplicationExtrasChanges(
+		beforeExtras: ApplicationExtrasSnapshot | null | undefined,
+		afterExtras: ApplicationExtrasSnapshot | null | undefined,
+	): ResourceChange[] {
+		if (!beforeExtras || !afterExtras) return [];
+		const changes: ResourceChange[] = [];
+		const settingsChange = createResourceChange(
+			"app-settings",
+			{
+				location: { resource: "app-settings" },
+				value: beforeExtras.settings,
+			},
+			{
+				location: { resource: "app-settings" },
+				value: afterExtras.settings,
+			},
+			null,
+		);
+		if (settingsChange) changes.push(settingsChange);
+
+		const indexMonsters = (list: Record<string, unknown>[]) => {
+			const map = new Map<string, Record<string, unknown>>();
+			for (const monster of list) {
+				const id = monster?.id == null ? "" : String(monster.id).trim();
+				if (id) map.set(id, monster);
+			}
+			return map;
+		};
+		const beforeMonsters = indexMonsters(beforeExtras.customMonsters || []);
+		const afterMonsters = indexMonsters(afterExtras.customMonsters || []);
+		const monsterIds = new Set([...beforeMonsters.keys(), ...afterMonsters.keys()]);
+		for (const monsterId of monsterIds) {
+			const prev = beforeMonsters.get(monsterId);
+			const next = afterMonsters.get(monsterId);
+			const monsterChange = createResourceChange(
+				"custom-monster",
+				prev
+					? {
+							location: { resource: "custom-monster", monsterId },
+							value: prev,
+						}
+					: null,
+				next
+					? {
+							location: { resource: "custom-monster", monsterId },
+							value: next,
+						}
+					: null,
+				null,
+			);
+			if (monsterChange) changes.push(monsterChange);
+		}
+		return changes;
+	}
+
+	function rebaseRenamedCampaignHistory(
+		history: HistoryDocument | null,
+		nextBundle: CampaignBundleSnapshot,
+		oldSlug: string,
+		newSlug: string,
+	): HistoryDocument | null {
+		if (!history) return null;
+		const currentResources = new Map<string, unknown>();
+		if (nextBundle.meta) {
+			currentResources.set(
+				locationKey({ resource: "campaign-meta", campaignSlug: newSlug }),
+				clone(nextBundle.meta),
+			);
+		}
+		for (const session of Array.isArray(nextBundle.sessions) ? nextBundle.sessions : []) {
+			const fileName = String(session?.fileName || "");
+			if (!fileName) continue;
+			currentResources.set(
+				locationKey({ resource: "session", campaignSlug: newSlug, fileName }),
+				clone(session?.content),
+			);
+		}
+		for (const entityType of ["characters", "npc", "locations"]) {
+			const list = nextBundle.entities?.[entityType];
+			for (const entity of Array.isArray(list) ? list : []) {
+				const record = entity as Record<string, unknown> | null | undefined;
+				const entitySlug = String(record?.slug || "");
+				if (!entitySlug) continue;
+				currentResources.set(
+					locationKey({
+						resource: "entity",
+						campaignSlug: newSlug,
+						entityType,
+						entitySlug,
+					}),
+					clone(entity),
+				);
+			}
+		}
+		if (nextBundle.aiResponses !== undefined) {
+			currentResources.set(
+				locationKey({ resource: "ai-history", campaignSlug: newSlug }),
+				clone(nextBundle.aiResponses),
+			);
+		}
+
+		const rewriteLoc = (loc: ResourceLocation | null | undefined): ResourceLocation | null => {
+			if (!loc) return null;
+			return loc.campaignSlug === oldSlug
+				? { ...clone(loc), campaignSlug: newSlug }
+				: clone(loc);
+		};
+
+		const rebaseStack = (
+			entries: HistoryTransactionRecord[],
+			direction: "past" | "future",
+		): HistoryTransactionRecord[] => {
+			const expectedSide: PatchSide = direction === "past" ? "after" : "before";
+			const targetSide: PatchSide = direction === "past" ? "before" : "after";
+			const state = new Map<string, unknown>();
+			for (const [k, v] of currentResources.entries()) {
+				state.set(k, clone(v));
+			}
+			const result: HistoryTransactionRecord[] = [];
+			for (const tx of entries) {
+				const txState = new Map<string, unknown>();
+				for (const [k, v] of state.entries()) {
+					txState.set(k, clone(v));
+				}
+				const txChanges = Array.isArray(tx.changes)
+					? (tx.changes as HistoryChange[])
+					: [];
+				const rebasedChanges: ResourceChange[] = [];
+				let valid = true;
+				for (const change of txChanges) {
+					if (change.kind !== "json-resource") {
+						valid = false;
+						break;
+					}
+					const beforeLocation = rewriteLoc(change.beforeLocation);
+					const afterLocation = rewriteLoc(change.afterLocation);
+					const patches = storage.replaceImageSlugReferences(
+						clone(change.patches || []),
+						oldSlug,
+						newSlug,
+					) as JsonPatch[];
+					const expectedLoc =
+						expectedSide === "after" ? afterLocation : beforeLocation;
+					const targetLoc =
+						targetSide === "before" ? beforeLocation : afterLocation;
+					const expectedKey = expectedLoc ? locationKey(expectedLoc) : null;
+					const exists = expectedKey !== null && txState.has(expectedKey);
+					const currentVal = exists ? txState.get(expectedKey) : undefined;
+					if (!validateJsonPatches(currentVal, patches, expectedSide)) {
+						valid = false;
+						break;
+					}
+					let targetVal: unknown;
+					try {
+						targetVal = applyJsonPatches(currentVal, patches, targetSide);
+					} catch {
+						valid = false;
+						break;
+					}
+					const expectedHash = historyValueHash(currentVal, exists);
+					const targetHash = historyValueHash(targetVal, Boolean(targetLoc));
+					const nextChange: ResourceChange = {
+						...clone(change),
+						beforeLocation,
+						afterLocation,
+						patches,
+						beforeHash:
+							expectedSide === "before" ? expectedHash : targetHash,
+						afterHash:
+							expectedSide === "after" ? expectedHash : targetHash,
+					};
+					rebasedChanges.push(nextChange);
+					if (expectedKey !== null) {
+						txState.delete(expectedKey);
+					}
+					if (targetLoc) {
+						txState.set(locationKey(targetLoc), targetVal);
+					}
+				}
+				if (!valid) break;
+				const nextParams = clone(tx.params || {}) as Record<string, unknown>;
+				if (nextParams.campaignSlug === oldSlug) nextParams.campaignSlug = newSlug;
+				if (nextParams.slug === oldSlug) nextParams.slug = newSlug;
+				result.push({
+					...clone(tx),
+					params: nextParams,
+					changes: rebasedChanges,
+					affected: affectedFromChanges(rebasedChanges),
+				});
+				state.clear();
+				for (const [k, v] of txState.entries()) {
+					state.set(k, v);
+				}
+			}
+			return result;
+		};
+
+		const rebased = clone(history);
+		return {
+			...rebased,
+			past: rebaseStack(rebased.past || [], "past"),
+			future: rebaseStack(rebased.future || [], "future"),
+			pending: null,
+			restoring: null,
+		};
+	}
+
 	async function createPending(
 		scope: "campaign" | "application",
 		scopeKey: string,
@@ -1028,6 +1258,8 @@ export function createHistoryService(storage: SqliteStorage) {
 		before: ApplicationCampaignSnapshot[],
 		after: ApplicationCampaignSnapshot[],
 		pending: PendingContextState,
+		beforeExtras?: ApplicationExtrasSnapshot | null,
+		afterExtras?: ApplicationExtrasSnapshot | null,
 	): Promise<HistoryChange[]> {
 		const beforeIndex = indexApplicationSnapshot(before);
 		const afterIndex = indexApplicationSnapshot(after);
@@ -1040,6 +1272,19 @@ export function createHistoryService(storage: SqliteStorage) {
 			const previous = beforeIndex.get(key) || null;
 			const next = afterIndex.get(key) || null;
 			if (!previous || !next || previous.slug !== next.slug) {
+				let nextForSnapshot = next;
+				if (previous && next && previous.slug !== next.slug && next.history) {
+					const rebasedHistory = rebaseRenamedCampaignHistory(
+						next.history,
+						next.archive.bundle,
+						previous.slug,
+						next.slug,
+					);
+					if (rebasedHistory) {
+						await repository.writeCampaign(next.slug, rebasedHistory);
+						nextForSnapshot = { ...next, history: rebasedHistory };
+					}
+				}
 				const beforeKey = `${lifecycleIndex}-before-${String(previous?.slug || "campaign")}`;
 				const afterKey = `${lifecycleIndex}-after-${String(next?.slug || "campaign")}`;
 				const beforeLocation = previous
@@ -1071,7 +1316,7 @@ export function createHistoryService(storage: SqliteStorage) {
 					after: await writeLifecycleSnapshot(
 						transactionId,
 						afterKey,
-						next,
+						nextForSnapshot,
 						next && afterLocation
 							? await currentTreeState(afterLocation)
 							: null,
@@ -1189,6 +1434,7 @@ export function createHistoryService(storage: SqliteStorage) {
 			);
 			if (treeChange) changes.push(treeChange);
 		}
+		changes.push(...buildApplicationExtrasChanges(beforeExtras, afterExtras));
 		return changes;
 	}
 
@@ -1259,19 +1505,28 @@ export function createHistoryService(storage: SqliteStorage) {
 			const captureMode =
 				operation === "campaign.reorder" ? "metadata" : "full";
 			const before = await captureApplication(captureMode);
+			const beforeExtras =
+				captureMode === "full" ? await captureApplicationExtras() : null;
 			pending = await createPending(
 				"application",
 				"application",
 				operation,
 				params,
 				before,
-				{ captureMode },
+				{ captureMode, appExtrasBefore: beforeExtras },
 			);
 			pending.lifecycle = await capturePendingLifecycleTrees(pending);
 			await repository.writeApplication(
 				beginHistoryTransaction(history, pending),
 			);
-			return { kind: "application", before, captureMode, pending, release };
+			return {
+				kind: "application",
+				before,
+				beforeExtras,
+				captureMode,
+				pending,
+				release,
+			};
 		} catch (error) {
 			await removePendingSnapshot(pending).catch(() => {});
 			release();
@@ -1315,6 +1570,10 @@ export function createHistoryService(storage: SqliteStorage) {
 	): Promise<void> {
 		try {
 			const after = await captureApplication(context.captureMode);
+			const afterExtras =
+				context.captureMode === "full"
+					? await captureApplicationExtras()
+					: null;
 			let history = await repository.readApplication();
 			const previousHistory = history;
 			const changes = await buildApplicationChanges(
@@ -1322,6 +1581,8 @@ export function createHistoryService(storage: SqliteStorage) {
 				context.before,
 				after,
 				context.pending,
+				context.beforeExtras ?? context.pending.appExtrasBefore ?? null,
+				afterExtras,
 			);
 			history =
 				changes.length === 0
@@ -1371,11 +1632,18 @@ export function createHistoryService(storage: SqliteStorage) {
 			pending,
 		)) as ApplicationCampaignSnapshot[];
 		const after = await captureApplication(pending.captureMode || "full");
+		const beforeExtras = pending.appExtrasBefore ?? null;
+		const afterExtras =
+			beforeExtras && (pending.captureMode || "full") === "full"
+				? await captureApplicationExtras()
+				: null;
 		const changes = await buildApplicationChanges(
 			pending.id,
 			before,
 			after,
 			pending,
+			beforeExtras,
+			afterExtras,
 		);
 		history =
 			changes.length === 0

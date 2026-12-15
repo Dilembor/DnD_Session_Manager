@@ -136,7 +136,9 @@ export function createSettingsStorage(getDb: () => SqliteDatabase) {
 			...current,
 			...(patch && typeof patch === "object" ? patch : {}),
 		});
-		getDb().run(
+		const db = getDb();
+		await db.waitForIdle();
+		db.run(
 			`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
 			"app",
 			JSON.stringify(next),

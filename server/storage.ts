@@ -104,6 +104,11 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 			),
 		findCampaignSlugById: (...args) =>
 			(storageRef.findCampaignSlugById as typeof campaignsStorage.findCampaignSlugById)(...args),
+		findCampaignSlugsById: (...args) =>
+			(storageRef.findCampaignSlugsById as typeof campaignsStorage.findCampaignSlugsById)(
+				...args,
+			),
+		normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
 		listSessions: (...args) =>
 			(storageRef.listSessions as typeof sessionsStorage.listSessions)(...args),
 		readSession: (...args) =>
@@ -145,13 +150,15 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		initializedPromise = (async () => {
 			try {
 				const db = getDefaultDb();
-				return await migrateLegacyJsonToSqlite({
+				const receipt = await migrateLegacyJsonToSqlite({
 					dataDir: paths.DATA_DIR,
 					db,
 					normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
 					normalizeSettings,
 					normalizeAiResponses: aiResponsesStorage.normalizeSavedAiResponses,
 				});
+				await ensureDir(paths.IMAGES_DIR);
+				return receipt;
 			} catch (error) {
 				initializedPromise = null;
 				throw error;
@@ -244,7 +251,9 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		importCampaignArchiveBundleWithStrategy: archivesStorage.importCampaignArchiveBundleWithStrategy,
 		importApplicationDataArchiveBundle: archivesStorage.importApplicationDataArchiveBundle,
 		importCampaignPartialArchiveBundle: archivesStorage.importCampaignPartialArchiveBundle,
+		replaceAllFromArchive: archivesStorage.replaceAllFromArchive,
 		findCampaignSlugById: campaignsStorage.findCampaignSlugById,
+		findCampaignSlugsById: campaignsStorage.findCampaignSlugsById,
 		campaignHasImages: campaignsStorage.campaignHasImages,
 		deleteCampaignData: campaignsStorage.deleteCampaignData,
 		renameCampaignData: campaignsStorage.renameCampaignData,
@@ -381,7 +390,13 @@ export type SqliteStorage = {
 		targetSlug: string,
 		archiveBundle: Record<string, unknown>,
 	) => Promise<Record<string, unknown>>;
+	replaceAllFromArchive: (payload: {
+		entries: unknown[];
+		applicationData?: Record<string, unknown> | null;
+		preserveImages?: boolean;
+	}) => Promise<Record<string, unknown>[]>;
 	findCampaignSlugById: (id: unknown) => Promise<string | null>;
+	findCampaignSlugsById: (id: unknown) => Promise<string[]>;
 	campaignHasImages: (slug: string) => Promise<boolean>;
 	deleteCampaignData: (slug: string, options?: { moveImagesToGeneral?: boolean }) => Promise<void>;
 	renameCampaignData: (oldSlug: string, newSlug: string) => Promise<void>;

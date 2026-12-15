@@ -81470,6 +81470,302 @@ await run(
 	},
 );
 
+await run(
+	"Atomic backup imports, numeric-0/duplicate IDs, legacy bestiary isolation, asyncTransaction guard, and rename history undo/redo hold",
+	async () => {
+		const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const { createCampaignCommands } = require("../server/modules/campaign/application/campaignCommands.ts");
+		const { createSqliteCampaignRepository } = require("../server/modules/campaign/infrastructure/sqliteCampaignRepository.ts");
+		const { createHistoryService } = require("../server/modules/history/application/historyService.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-atomicity-"));
+		try {
+			// 1. asyncTransaction blocks concurrent external writes until rollback completes
+			const txDir = path.join(tempRoot, "tx");
+			const txStore = createSqliteStorage({ dataDir: txDir });
+			await txStore.initializeStorage();
+			try {
+				const db = txStore.getDb();
+				let startedResolve;
+				let releaseResolve;
+				const started = new Promise((r) => { startedResolve = r; });
+				const release = new Promise((r) => { releaseResolve = r; });
+				const pending = db.asyncTransaction(async () => {
+					startedResolve();
+					await release;
+					throw new Error("rollback");
+				});
+				await started;
+				const externalWrite = txStore.writeCampaign("ext", { id: "ext", slug: "ext", name: "Ext" });
+				await new Promise((r) => setTimeout(r, 15));
+				releaseResolve();
+				await assert.rejects(pending, /rollback/);
+				await externalWrite;
+				assert.equal(await txStore.campaignExists("ext"), true);
+			} finally {
+				txStore.close();
+			}
+
+			// 2. Partial session filename collision + numeric-0 ID append + duplicate ID 409 + stage cleanup + atomic wipe_and_replace + slug/cross-link preservation
+			const impA = createSqliteStorage({ dataDir: path.join(tempRoot, "imp-a") });
+			const impB = createSqliteStorage({ dataDir: path.join(tempRoot, "imp-b") });
+			await impA.initializeStorage();
+			await impB.initializeStorage();
+			try {
+				const backupA = createBackupCommands(createSqliteBackupRepository(impA));
+				const backupB = createBackupCommands(createSqliteBackupRepository(impB));
+
+				await impA.writeCampaign("src", { id: "src", slug: "src", name: "Src" });
+				await impA.writeCampaign("dest", { id: "dest", slug: "dest", name: "Dest" });
+				await impA.writeSession("src", "two.json", { id: "1", name: "two", order: 0, data: {} });
+				await impA.writeSession("src", "one.json", { id: "2", name: "one", order: 1, data: {} });
+				await impA.writeSession("dest", "two.json", { id: "2", name: "two", order: 0, data: {} });
+				const partialSessions = await impA.exportCampaignPartialArchiveBundle("src", ["sessions"]);
+				const partialRes = await impA.importCampaignPartialArchiveBundle("dest", partialSessions);
+				assert.equal(partialRes.imported.sessions, 2);
+				assert.deepEqual((await impA.listSessions("dest")).map((s) => s.id).sort(), ["1", "2"]);
+
+				await impA.writeCampaign("zero", { id: 0, slug: "zero", name: "Zero" });
+				await impA.importCampaignArchiveBundleWithStrategy(
+					await impA.exportCampaignArchiveBundle("zero"),
+					"append",
+				);
+				const zeroIds = await Promise.all(
+					(await impA.listCampaignSlugs())
+						.filter((s) => s.startsWith("zero"))
+						.map(async (s) => (await impA.readCampaign(s)).id),
+				);
+				assert.equal(new Set(zeroIds.map(String)).size, 2);
+
+				await impA.writeCampaign("dup-1", { id: "same-id", slug: "dup-1", name: "Dup 1" });
+				await impA.writeCampaign("dup-2", { id: "same-id", slug: "dup-2", name: "Dup 2" });
+				await assert.rejects(
+					impA.importCampaignArchiveBundleWithStrategy(
+						await impA.exportCampaignArchiveBundle("dup-1"),
+						"replace_by_id",
+					),
+					(err) => err?.status === 409,
+				);
+				await assert.rejects(
+					impA.importCampaignArchiveBundleWithStrategy(
+						{
+							bundle: { meta: { id: "dup-1", slug: "dup-1", name: "Dup 1" } },
+							images: [{ relativePath: "npc/a.png", base64: "eA==" }, { relativePath: "npc/b.png", base64: 42 }],
+						},
+						"replace_by_id",
+					),
+					/Invalid archive image/,
+				);
+				assert.deepEqual(
+					(await fs.readdir(impA.IMAGES_DIR)).filter((x) => x.startsWith(".import-stage-")),
+					[],
+				);
+
+				await impB.writeCampaign("sun-2", { id: "sun-2", slug: "sun-2", name: "Sun" });
+				await impB.writeCampaign("moon", { id: "moon", slug: "moon", name: "Moon" });
+				await fs.mkdir(path.join(impB.IMAGES_DIR, "sun-2", "npc"), { recursive: true });
+				await fs.writeFile(path.join(impB.IMAGES_DIR, "sun-2", "npc", "fox.png"), "fox");
+				await impB.updateSettings({ campaignAiBasePrompts: { "sun-2": "Вечір" } });
+				await impB.addAiResponse({ id: "shared", path: { campaign: "moon" }, text: "/api/images/sun-2/npc/fox.png" });
+				const fullArchive = await backupB.exportAllArchive();
+
+				// Trigger failure mid wipe_and_replace preserves prior campaigns + images
+				const dbB = impB.getDb();
+				await impB.writeCampaign("extra", { id: "extra", slug: "extra", name: "Extra" });
+				dbB.exec("CREATE TEMP TRIGGER test_fail_moon BEFORE INSERT ON campaigns WHEN NEW.slug='moon' BEGIN SELECT RAISE(ABORT,'synthetic wipe fail'); END;");
+				try {
+					await assert.rejects(
+						backupB.importArchive({ buffer: fullArchive.buffer, strategy: "wipe_and_replace" }),
+						/synthetic wipe fail/,
+					);
+				} finally {
+					dbB.exec("DROP TRIGGER test_fail_moon");
+				}
+				assert.deepEqual((await impB.listCampaignSlugs()).sort(), ["extra", "moon", "sun-2"]);
+
+				await backupB.importArchive({ buffer: fullArchive.buffer, strategy: "wipe_and_replace" });
+				assert.deepEqual((await impB.listCampaignSlugs()).sort(), ["moon", "sun-2"]);
+				assert.equal((await impB.readSettings()).campaignAiBasePrompts["sun-2"], "Вечір");
+				assert.equal((await impB.readAiResponses("moon"))[0].text, "/api/images/sun-2/npc/fox.png");
+				assert.equal(await impB.exists(path.join(impB.IMAGES_DIR, "sun-2", "npc", "fox.png")), true);
+			} finally {
+				impA.close();
+				impB.close();
+			}
+
+			// 3. Legacy campaigns/bestiary separates from _aiResponses-bestiary.json
+			const legacyDir = path.join(tempRoot, "legacy-bestiary");
+			await fs.mkdir(path.join(legacyDir, "campaigns", "bestiary"), { recursive: true });
+			await fs.writeFile(
+				path.join(legacyDir, "campaigns", "bestiary", "_campaign.json"),
+				JSON.stringify({ id: "b-camp", slug: "bestiary", name: "Bestiary" }),
+			);
+			await fs.writeFile(
+				path.join(legacyDir, "campaigns", "bestiary", "_aiResponses.json"),
+				JSON.stringify([{ id: "own", text: "Own", path: { campaign: "bestiary" } }]),
+			);
+			await fs.writeFile(
+				path.join(legacyDir, "_aiResponses-bestiary.json"),
+				JSON.stringify([{ id: "global", text: "Global", path: { campaign: "bestiary" } }]),
+			);
+			const legStore = createSqliteStorage({ dataDir: legacyDir });
+			await legStore.initializeStorage();
+			try {
+				const [migratedSlug] = await legStore.listCampaignSlugs();
+				assert.notEqual(migratedSlug, "bestiary");
+				assert.deepEqual((await legStore.readAiResponses(migratedSlug)).map((r) => r.id), ["own"]);
+				assert.deepEqual((await legStore.readAiResponses("bestiary")).map((r) => r.id), ["global"]);
+			} finally {
+				legStore.close();
+			}
+
+			// 4. Campaign rename undo restores prompt maps & custom monster image URLs, and rebases local campaign history
+			const histDir = path.join(tempRoot, "rename-history");
+			const hStore = createSqliteStorage({ dataDir: histDir });
+			await hStore.initializeStorage();
+			try {
+				const hService = createHistoryService(hStore);
+				const campCommands = createCampaignCommands(createSqliteCampaignRepository(hStore));
+				const runWithAppHistory = async (op, params, fn) => {
+					const ctx = await hService.beginApplication(op, params);
+					let failed = false;
+					try { return await fn(); } catch (e) { failed = true; throw e; } finally { await hService.finishApplication(ctx, failed); }
+				};
+				const runWithCampHistory = async (slug, op, fn) => {
+					const ctx = await hService.beginCampaign(slug, op, { campaignSlug: slug });
+					let failed = false;
+					try { return await fn(); } catch (e) { failed = true; throw e; } finally { await hService.finishCampaign(ctx, failed); }
+				};
+
+				await runWithAppHistory("campaign.create", {}, () =>
+					campCommands.create({ payload: { name: "Forest", description: "Ліс" } }),
+				);
+				await hStore.updateSettings({
+					campaignAiBasePrompts: { forest: "Лісовий дух" },
+					campaignImagePromptBasePrompts: { forest: "Сосни" },
+				});
+				await fs.mkdir(path.join(hStore.IMAGES_DIR, "forest", "npc"), { recursive: true });
+				await fs.writeFile(path.join(hStore.IMAGES_DIR, "forest", "npc", "owl.png"), "owl");
+				await hStore.writeCustomBestiaryMonsters([
+					{ id: "m-owl", name: "Owl", imageUrl: "/api/images/forest/npc/owl.png" },
+				]);
+				await runWithCampHistory("forest", "campaign.update", () =>
+					campCommands.update({ slug: "forest", patch: { description: "Гай" } }),
+				);
+				await runWithAppHistory("campaign.rename", { campaignSlug: "forest" }, () =>
+					campCommands.update({ slug: "forest", patch: { name: "Grove" } }),
+				);
+
+				// Application undo restores prompt maps & custom monster image URL, then redo + local description undo both hold
+				await hService.applyApplicationHistory("undo");
+				const restoredSettings = await hStore.readSettings();
+				assert.equal(restoredSettings.campaignAiBasePrompts.forest, "Лісовий дух");
+				assert.equal(restoredSettings.campaignImagePromptBasePrompts.forest, "Сосни");
+				assert.equal((await hStore.readCustomBestiaryMonsters())[0].imageUrl, "/api/images/forest/npc/owl.png");
+
+				await hService.applyApplicationHistory("redo");
+				await hService.applyCampaignHistory("grove", "undo");
+				const afterLocalUndo = await hStore.readCampaign("grove");
+				assert.equal(afterLocalUndo.name, "Grove");
+				assert.equal(afterLocalUndo.description, "Ліс");
+			} finally {
+				hStore.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"AI draft 3-way merge preserves concurrent campaign edits, rejects conflicting field edits with 409, and handles aborted signals",
+	async () => {
+		const { AiHistoryWriter } = require("../server/ai/AiHistoryWriter.ts");
+		const { buildCustomMonsterChangeResources, restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+		const { validateAiGeneratedContent } = require("../server/modules/ai/domain/aiPayloadSchemas.ts");
+		const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.ts");
+		await withTestSlug("ai-merge-guard", async (slug) => {
+			await storage.writeCampaign(slug, {
+				id: "id-merge",
+				slug,
+				name: "Merge Camp",
+				description: "Початок",
+				notes: [],
+			});
+			const beforeBundle = await storage.exportCampaignBundle(slug);
+			const afterBundle = {
+				...beforeBundle,
+				meta: { ...beforeBundle.meta, description: "Оновлено ШІ" },
+			};
+			const writer = new AiHistoryWriter();
+			const draft = await writer.saveDraftParsed({
+				beforeApplyBundle: beforeBundle,
+				previewBundle: afterBundle,
+				generatedContent: { version: 2, operations: [] },
+				path: { campaign: slug },
+				type: "campaign-edit",
+				modelName: "gemini-2.5-flash",
+				language: "uk",
+				userInstructions: "update desc",
+				requestSnapshot: {},
+			});
+
+			// Non-conflicting user edit to `notes` and `name` must be preserved
+			await storage.writeCampaign(slug, {
+				id: "id-merge",
+				slug,
+				name: "Renamed Merge Camp",
+				description: "Початок",
+				notes: [{ id: "n1", text: "Нотатка користувача" }],
+			});
+			await restoreAiResponseSnapshot(draft, "after", { expectedCampaignSlug: slug });
+			const merged = await storage.readCampaign(slug);
+			assert.equal(merged.description, "Оновлено ШІ");
+			assert.equal(merged.name, "Renamed Merge Camp");
+			assert.deepEqual(merged.notes, [{ id: "n1", text: "Нотатка користувача" }]);
+
+			// Conflicting user edit to the SAME field (`description`) must return 409 on undo/re-apply
+			await storage.writeCampaign(slug, {
+				...merged,
+				description: "Ручна правка опису",
+			});
+			const latestEntry = await storage.getAiResponse(slug, draft.id);
+			await assert.rejects(
+				() => restoreAiResponseSnapshot(latestEntry, "before", { expectedCampaignSlug: slug }),
+				(err) => err?.status === 409,
+			);
+
+			// prepareChatActionCards stops cleanly before mutations when signal already aborted
+			const preAborted = new AbortController();
+			preAborted.abort();
+			await assert.rejects(
+				() =>
+					prepareChatActionCards(
+						{
+							storage,
+							applyAiOperations: async () => ({}),
+							historyWriter: writer,
+							buildCustomMonsterChangeResources,
+							fillCurrentTargetIds: (ops) => ops,
+							applyMentionsToGeneratedContent: (p) => p,
+							validateAiGeneratedContent: () => {},
+							restoreAiResponseSnapshot,
+						},
+						{
+							rawActions: [{ title: "Test", operations: [{ op: "update", entity: "campaign", patch: { description: "x" } }] }],
+							campaignSlug: slug,
+							language: "uk",
+							autoApply: true,
+							signal: preAborted.signal,
+						},
+					),
+				(err) => err?.name === "AbortError",
+			);
+		});
+	},
+);
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

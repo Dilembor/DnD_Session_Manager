@@ -235,6 +235,7 @@ export function createAiResponsesStorage(deps: {
 
 		const scope = scopeKeyForSlug(slug);
 		const db = getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
 			normalized.forEach((entry, index) => {
@@ -279,7 +280,9 @@ export function createAiResponsesStorage(deps: {
 		const slug = normalizeCampaignSlug(campaignSlugValue);
 		if (!slug) return [];
 		const scope = scopeKeyForSlug(slug);
-		getDb().run(`DELETE FROM ai_responses WHERE scope = ? AND id = ?`, scope, String(id));
+		const db = getDb();
+		await db.waitForIdle();
+		db.run(`DELETE FROM ai_responses WHERE scope = ? AND id = ?`, scope, String(id));
 		return readAiResponses(slug);
 	}
 
@@ -291,6 +294,7 @@ export function createAiResponsesStorage(deps: {
 		const requestedId = getRequestedAiResponseId(payload);
 		const sanitizedPayload = stripInternalRetryResponseId(payload);
 		const db = getDb();
+		await db.waitForIdle();
 
 		return db.transaction(() => {
 			let existingEntry: AiRecord | null = null;
@@ -400,6 +404,7 @@ export function createAiResponsesStorage(deps: {
 		const scope = scopeKeyForSlug(slug);
 		const createId = getCreateId();
 		const db = getDb();
+		await db.waitForIdle();
 
 		return db.transaction(() => {
 			const row = db.get<{ data_json: string }>(

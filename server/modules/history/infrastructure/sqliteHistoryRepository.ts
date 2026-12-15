@@ -6,6 +6,7 @@ import { deleteCampaignFts, reindexCampaignFts } from "../../../db/searchIndex.t
 import { createHttpError } from "../../../shared/types.ts";
 import type { SqliteStorage } from "../../../storage.ts";
 import { normalizeHistory } from "../application/historyStack.ts";
+import type { ResourceLocation } from "../application/resourcePatches.ts";
 import {
 	compareTreeEntries,
 	fingerprintTreeEntries,
@@ -39,14 +40,6 @@ interface TreeReference {
 		transactionId: string;
 		key: string;
 	};
-}
-
-interface ResourceLocation {
-	resource: "campaign-meta" | "session" | "entity" | "ai-history";
-	campaignSlug?: string;
-	fileName?: string;
-	entityType?: string;
-	entitySlug?: string;
 }
 
 function createConflict(message: string) {
@@ -924,8 +917,24 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		return slug;
 	}
 
+	function validateCustomMonsterId(location: ResourceLocation | null | undefined): string {
+		const monsterId = String(location?.monsterId || "").trim();
+		if (!monsterId) {
+			throw createConflict("History resource has no custom monster ID.");
+		}
+		return monsterId;
+	}
+
 	async function readResource(location: ResourceLocation | null | undefined) {
 		if (!location) return undefined;
+		if (location.resource === "app-settings") {
+			return storage.readSettings();
+		}
+		if (location.resource === "custom-monster") {
+			const monsterId = validateCustomMonsterId(location);
+			const monsters = await storage.readCustomBestiaryMonsters();
+			return monsters.find((item) => String(item?.id ?? "") === monsterId);
+		}
 		const campaignSlug = validateCampaignSlug(location);
 		if (location.resource === "campaign-meta") {
 			if (!(await storage.campaignExists(campaignSlug))) return undefined;
@@ -958,6 +967,27 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 	}
 
 	async function writeResource(location: ResourceLocation, value: unknown) {
+		if (location.resource === "app-settings") {
+			return storage.updateSettings(value as Record<string, unknown>);
+		}
+		if (location.resource === "custom-monster") {
+			const monsterId = validateCustomMonsterId(location);
+			const monsters = await storage.readCustomBestiaryMonsters();
+			const nextRecord = {
+				...(value && typeof value === "object" && !Array.isArray(value)
+					? (value as Record<string, unknown>)
+					: {}),
+				id: monsterId,
+			};
+			const existingIndex = monsters.findIndex(
+				(item) => String(item?.id ?? "") === monsterId,
+			);
+			const nextList =
+				existingIndex >= 0
+					? monsters.map((item, idx) => (idx === existingIndex ? nextRecord : item))
+					: [...monsters, nextRecord];
+			return storage.writeCustomBestiaryMonsters(nextList);
+		}
 		const campaignSlug = validateCampaignSlug(location);
 		if (location.resource === "entity") {
 			return storage.writeEntity(
@@ -982,6 +1012,18 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 
 	async function removeResource(location: ResourceLocation | null | undefined) {
 		if (!location) return;
+		if (location.resource === "app-settings") {
+			throw createConflict("Application settings cannot be removed.");
+		}
+		if (location.resource === "custom-monster") {
+			const monsterId = validateCustomMonsterId(location);
+			const monsters = await storage.readCustomBestiaryMonsters();
+			const nextList = monsters.filter(
+				(item) => String(item?.id ?? "") !== monsterId,
+			);
+			await storage.writeCustomBestiaryMonsters(nextList);
+			return;
+		}
 		const campaignSlug = validateCampaignSlug(location);
 		if (location.resource === "entity") {
 			await storage.deleteEntity(
@@ -1301,6 +1343,17 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		moveResource,
 		resourceExists: async (location: ResourceLocation | null | undefined) => {
 			if (!location) return false;
+			if (location.resource === "app-settings") {
+				return true;
+			}
+			if (location.resource === "custom-monster") {
+				const monsterId = validateCustomMonsterId(location);
+				const row = getDb().get<{ ok: number }>(
+					`SELECT 1 AS ok FROM custom_monsters WHERE id = ? LIMIT 1`,
+					monsterId,
+				);
+				return Boolean(row);
+			}
 			const campaignSlug = validateCampaignSlug(location);
 			if (location.resource === "campaign-meta") {
 				return storage.campaignExists(campaignSlug);

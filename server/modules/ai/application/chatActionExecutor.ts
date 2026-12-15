@@ -1398,6 +1398,12 @@ export async function prepareChatActionCards(
 	const mergedRawActions = mergeDependentRawActions(rawActions);
 
 	for (const raw of mergedRawActions) {
+		if (signal?.aborted) {
+			if (actionCards.length === 0 && appliedActionIds.length === 0) {
+				signal.throwIfAborted();
+			}
+			break;
+		}
 		if (!isObject(raw) || !Array.isArray(raw.operations) || raw.operations.length === 0) {
 			continue;
 		}

@@ -80,6 +80,7 @@ export function createImagesStorage(deps: {
 	async function updateAllImageReferences(moveResults: ImageMoveResult[]): Promise<void> {
 		if (!moveResults.length) return;
 		const db = getDb();
+		await db.waitForIdle();
 		const touchedCampaigns = new Set<string>();
 
 		db.transaction(() => {

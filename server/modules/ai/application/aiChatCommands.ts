@@ -1151,6 +1151,8 @@ export function createAiChatCommands({
 			new Set([...mentionCandidateNames, ...extraCreatedNames]),
 		);
 
+		signal?.throwIfAborted();
+
 		const actionResult = await prepareChatActionCards(
 			{
 				storage,
@@ -1242,7 +1244,12 @@ export function createAiChatCommands({
 			estimateTokensFromText(systemInstruction) +
 			estimateTokensFromText(processedReply);
 
-		signal?.throwIfAborted();
+		if (
+			actionResult.actionCards.length === 0 &&
+			actionResult.appliedActionIds.length === 0
+		) {
+			signal?.throwIfAborted();
+		}
 
 		const turnPatch: AnyRecord = {
 			title: nextTitle,
