@@ -82402,6 +82402,59 @@ await run(
 	},
 );
 
+await run("Archive recovery blocks incomplete rollback and retries stale journals before writing", async () => {
+	const { beginImageDirSwap } = require("../server/storage/archiveImageTx.ts");
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-recovery-"));
+	const store = createSqliteStorage({ dataDir: root });
+	const { rename, rm } = fs;
+	try {
+		await store.initializeStorage();
+		const activeDir = store.IMAGES_DIR;
+		const backupDir = path.join(root, ".images-backup-test");
+		const stageDir = path.join(root, ".images-stage-test");
+		await fs.writeFile(path.join(activeDir, "old"), "old");
+		await fs.mkdir(stageDir);
+		await beginImageDirSwap({
+			dataDir: root, token: "test", activeDir, backupDir, stageDir, hasReplacement: true,
+		});
+		store.close();
+		fs.rename = async (from, to) => {
+			if (from === backupDir) throw new Error("Busy backup");
+			return rename(from, to);
+		};
+		await assert.rejects(store.initializeStorage(), /rollback incomplete/);
+		fs.rename = rename;
+		await store.initializeStorage();
+		assert.equal(await fs.readFile(path.join(activeDir, "old"), "utf8"), "old");
+
+		const meta = { slug: "a", name: "A", id: "a" };
+		await store.writeCampaign("a", meta);
+		const entry = { meta, images: [{ relativePath: "x.png", base64: "eA==" }] };
+		const replace = () => store.importArchiveBatchWithStrategy({
+			entries: [entry], strategy: "replace_by_id",
+		});
+		const db = store.getDb();
+		db.exec("CREATE TEMP TRIGGER reject_insert BEFORE INSERT ON campaigns BEGIN SELECT RAISE(ABORT,'rejected'); END;");
+		fs.rm = async (p, options) => {
+			if (path.basename(p).startsWith(".image-tx-")) throw new Error("Busy journal");
+			return rm(p, options);
+		};
+		await assert.rejects(replace(), /rejected/);
+		db.exec("DROP TRIGGER reject_insert");
+		await assert.rejects(replace(), /rollback incomplete/);
+		fs.rm = rm;
+		await replace();
+		store.close();
+		await store.initializeStorage();
+		assert.equal(await fs.readFile(path.join(activeDir, "a", "x.png"), "utf8"), "x");
+	} finally {
+		fs.rename = rename;
+		fs.rm = rm;
+		store.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

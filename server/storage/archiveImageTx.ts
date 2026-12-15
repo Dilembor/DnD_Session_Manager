@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
-import { exists as pathExists, renameWithRetry } from "./paths.ts";
+import { renameWithRetry } from "./paths.ts";
 
 const IMAGE_TX_COMMIT_PREFIX = "image_tx_commit:";
 const IMAGE_TX_FILE_RE = /^\.image-tx-(.+)\.json$/;
@@ -35,6 +35,17 @@ interface LegacyImageTxRecord {
 	backupDir?: unknown;
 	stageDir?: unknown;
 	hadExisting?: unknown;
+}
+
+// A permission or I/O error must never be interpreted as an absent backup.
+async function pathExists(target: string): Promise<boolean> {
+	try {
+		await fs.lstat(target);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
 }
 
 function journalPath(dataDir: string, token: string): string {
@@ -227,19 +238,13 @@ async function cleanupBackupAndJournal(
 	}
 	if (!allDirsCleared) return;
 
-	let journalRemoved = false;
-	try {
-		await fs.rm(journalPath(dataDir, record.token), { force: true });
-		journalRemoved = true;
-	} catch {
-		journalRemoved = false;
-	}
-	if (!journalRemoved) return;
-
-	db.run(
-		`DELETE FROM schema_meta WHERE key = ?`,
-		`${IMAGE_TX_COMMIT_PREFIX}${record.token}`,
-	);
+	await fs.rm(journalPath(dataDir, record.token), { force: true });
+	await db.asyncTransaction(async () => {
+		db.run(
+			`DELETE FROM schema_meta WHERE key = ?`,
+			`${IMAGE_TX_COMMIT_PREFIX}${record.token}`,
+		);
+	});
 }
 
 export async function finalizeImageDirSwap(
@@ -247,7 +252,8 @@ export async function finalizeImageDirSwap(
 	db: SqliteDatabase,
 	record: PendingImageTxRecord,
 ): Promise<void> {
-	await cleanupBackupAndJournal(dataDir, db, record);
+	// The commit is durable. Keep the marker until its journal is gone.
+	await cleanupBackupAndJournal(dataDir, db, record).catch(() => {});
 }
 
 function parseJournalRecord(dataDir: string, rawJson: unknown): PendingImageTxRecord | null {
@@ -313,6 +319,7 @@ export async function recoverPendingImageTransactions(
 		throw error;
 	}
 
+	const pendingMarkers = new Set<string>();
 	const referencedStageDirs = new Set<string>();
 	for (const name of entries) {
 		const match = IMAGE_TX_FILE_RE.exec(name);
@@ -349,10 +356,20 @@ export async function recoverPendingImageTransactions(
 			`${IMAGE_TX_COMMIT_PREFIX}${parsed.token}`,
 		);
 		if (committed) {
-			await cleanupBackupAndJournal(dataDir, db, parsed);
-		} else {
-			await rollbackImageDirSwap(dataDir, parsed);
+			pendingMarkers.add(`${IMAGE_TX_COMMIT_PREFIX}${parsed.token}`);
+			await finalizeImageDirSwap(dataDir, db, parsed);
+		} else if (!(await rollbackImageDirSwap(dataDir, parsed))) {
+			throw new Error(`Image rollback incomplete: ${name}. Retry recovery before writing.`);
 		}
+	}
+
+	// A crash or a busy database can leave a marker after its journal was removed.
+	const stale = db.all<{ key: string }>("SELECT key FROM schema_meta WHERE key GLOB ?", IMAGE_TX_COMMIT_PREFIX + "*")
+		.filter(({ key }) => !pendingMarkers.has(key));
+	if (stale.length) {
+		await db.asyncTransaction(async () => {
+			for (const { key } of stale) db.run("DELETE FROM schema_meta WHERE key = ?", key);
+		});
 	}
 
 	for (const name of entries) {

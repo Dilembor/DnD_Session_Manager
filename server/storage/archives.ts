@@ -19,6 +19,7 @@ import {
 	beginMultiImageDirSwap,
 	finalizeImageDirSwap,
 	markImageTxCommittedInDb,
+	recoverPendingImageTransactions,
 	rollbackImageDirSwap,
 	type ImageDirSwapInput,
 	type PendingImageTxRecord,
@@ -475,6 +476,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		writeFile: (targetPath, buffer) => fs.writeFile(targetPath, buffer),
 	});
 
+	let recoveryRequired = false;
 	let archiveWriteChain: Promise<void> = Promise.resolve();
 
 	async function withArchiveWriteLock<T>(operation: () => Promise<T>): Promise<T> {
@@ -483,8 +485,12 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		archiveWriteChain = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		await prev.catch(() => {});
+		await prev;
 		try {
+			if (recoveryRequired) {
+				await recoverPendingImageTransactions(paths.DATA_DIR, getDb());
+				recoveryRequired = false;
+			}
 			return await operation();
 		} finally {
 			release();
@@ -498,6 +504,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		onCommit: () => void,
 	): Promise<void> {
 		await db.waitForIdle();
+		recoveryRequired = swaps.length > 0;
 		const tx: PendingImageTxRecord | null =
 			swaps.length > 0
 				? await beginMultiImageDirSwap({
@@ -514,10 +521,11 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			});
 		} catch (error) {
 			if (tx) {
-				await rollbackImageDirSwap(paths.DATA_DIR, tx).catch(() => {});
+				recoveryRequired = !(await rollbackImageDirSwap(paths.DATA_DIR, tx).catch(() => false));
 			}
 			throw error;
 		}
+		recoveryRequired = false;
 		if (tx) {
 			await finalizeImageDirSwap(paths.DATA_DIR, db, tx);
 		}
