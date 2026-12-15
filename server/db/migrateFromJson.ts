@@ -87,6 +87,11 @@ async function readJsonSafe(filePath: string): Promise<unknown> {
 	return stripUpdatedAtFields(JSON.parse(raw));
 }
 
+async function readRawJsonSafe(filePath: string): Promise<unknown> {
+	const raw = await fs.readFile(filePath, "utf8");
+	return JSON.parse(raw);
+}
+
 async function readJsonGzSafe(filePath: string): Promise<unknown> {
 	const compressed = await fs.readFile(filePath);
 	const raw = (await gunzip(compressed)).toString("utf8");
@@ -314,7 +319,6 @@ async function collectLegacyData(
 					(asRecord(raw)?.results as unknown[] | undefined) ||
 					[];
 			const seenIds = new Set<string>();
-			const seenNames = new Set<string>();
 			for (const item of rawList) {
 				const record = asRecord(item);
 				if (!record) continue;
@@ -323,9 +327,6 @@ async function collectLegacyData(
 					: { ...record, source: "CUSTOM" };
 				const name = String(normalized.name || "").trim();
 				if (!name) continue;
-				const nameKey = name.toLowerCase();
-				if (seenNames.has(nameKey)) continue;
-				seenNames.add(nameKey);
 				let id = String(normalized.id || crypto.randomUUID());
 				if (seenIds.has(id)) id = crypto.randomUUID();
 				seenIds.add(id);
@@ -383,7 +384,7 @@ async function collectLegacyData(
 	const bestiaryChatsPath = path.join(dataDir, "_aiChats-bestiary.json");
 	if (await pathExists(bestiaryChatsPath)) {
 		try {
-			const parsed = parseAiChatsDoc(await readJsonSafe(bestiaryChatsPath));
+			const parsed = parseAiChatsDoc(await readRawJsonSafe(bestiaryChatsPath));
 			collected.bestiaryAiChats = parsed.chats;
 			collected.bestiaryLegacyChatMigrated = parsed.legacyHistoryMigrated;
 		} catch {
@@ -395,7 +396,7 @@ async function collectLegacyData(
 	const appHistoryPath = path.join(dataDir, "_applicationChangeHistory.json");
 	if (await pathExists(appHistoryPath)) {
 		try {
-			const raw = asRecord(await readJsonSafe(appHistoryPath));
+			const raw = asRecord(await readRawJsonSafe(appHistoryPath));
 			if (raw) collected.applicationHistory = raw;
 		} catch {
 			// Skip unreadable app history.
@@ -409,7 +410,7 @@ async function collectLegacyData(
 		for (const entry of entries) {
 			if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
 			try {
-				const raw = asRecord(await readJsonSafe(path.join(aiPlanPendingDir, entry.name)));
+				const raw = asRecord(await readRawJsonSafe(path.join(aiPlanPendingDir, entry.name)));
 				if (!raw) continue;
 				const id = String(raw.id || decodeURIComponent(entry.name.slice(0, -".json".length)));
 				const campaign = String(raw.campaign || "");
@@ -506,7 +507,7 @@ async function collectLegacyData(
 			const aiChatsFile = path.join(campaignRoot, "_aiChats.json");
 			if (await pathExists(aiChatsFile)) {
 				try {
-					const parsed = parseAiChatsDoc(await readJsonSafe(aiChatsFile));
+					const parsed = parseAiChatsDoc(await readRawJsonSafe(aiChatsFile));
 					aiChats = parsed.chats;
 					legacyChatMigrated = parsed.legacyHistoryMigrated;
 				} catch {
@@ -518,7 +519,7 @@ async function collectLegacyData(
 			const changeHistoryFile = path.join(campaignRoot, "_changeHistory.json");
 			if (await pathExists(changeHistoryFile)) {
 				try {
-					changeHistory = asRecord(await readJsonSafe(changeHistoryFile));
+					changeHistory = asRecord(await readRawJsonSafe(changeHistoryFile));
 				} catch {
 					changeHistory = null;
 				}
@@ -589,8 +590,6 @@ export async function migrateLegacyJsonToSqlite(
 	}
 
 	const counts = emptyCounts();
-	const seenResponseIds = new Set<string>();
-	const seenChatIds = new Set<string>();
 
 	db.transaction(() => {
 		if (collected.settings) {
@@ -624,10 +623,11 @@ export async function migrateLegacyJsonToSqlite(
 			counts.favorites += 1;
 		}
 
+		const bestiaryResponseIds = new Set<string>();
 		collected.bestiaryAiResponses.forEach((entry, index) => {
 			let id = String(entry.id || crypto.randomUUID());
-			if (seenResponseIds.has(id)) id = crypto.randomUUID();
-			seenResponseIds.add(id);
+			if (bestiaryResponseIds.has(id)) id = crypto.randomUUID();
+			bestiaryResponseIds.add(id);
 			const normalizedEntry: Record<string, unknown> = { ...entry, id };
 			db.run(
 				`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -648,10 +648,11 @@ export async function migrateLegacyJsonToSqlite(
 				collected.bestiaryLegacyChatMigrated ? 1 : 0,
 			);
 		}
+		const bestiaryChatIds = new Set<string>();
 		for (const chat of collected.bestiaryAiChats) {
 			let id = String(chat.id || `chat-${crypto.randomUUID()}`);
-			if (seenChatIds.has(id)) id = `chat-${crypto.randomUUID()}`;
-			seenChatIds.add(id);
+			if (bestiaryChatIds.has(id)) id = `chat-${crypto.randomUUID()}`;
+			bestiaryChatIds.add(id);
 			const normalizedChat: Record<string, unknown> = { ...chat, id };
 			const updatedAt = Number(normalizedChat.updatedAt) || Number(normalizedChat.createdAt) || 0;
 			db.run(
@@ -778,10 +779,11 @@ export async function migrateLegacyJsonToSqlite(
 			}
 
 			const scope = `campaign:${campaign.slug}`;
+			const campaignResponseIds = new Set<string>();
 			campaign.aiResponses.forEach((entry, index) => {
 				let entryId = String(entry.id || crypto.randomUUID());
-				if (seenResponseIds.has(entryId)) entryId = crypto.randomUUID();
-				seenResponseIds.add(entryId);
+				if (campaignResponseIds.has(entryId)) entryId = crypto.randomUUID();
+				campaignResponseIds.add(entryId);
 				const normalizedEntry: Record<string, unknown> = { ...entry, id: entryId };
 				db.run(
 					`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -802,10 +804,11 @@ export async function migrateLegacyJsonToSqlite(
 					campaign.legacyChatMigrated ? 1 : 0,
 				);
 			}
+			const campaignChatIds = new Set<string>();
 			for (const chat of campaign.aiChats) {
 				let chatId = String(chat.id || `chat-${crypto.randomUUID()}`);
-				if (seenChatIds.has(chatId)) chatId = `chat-${crypto.randomUUID()}`;
-				seenChatIds.add(chatId);
+				if (campaignChatIds.has(chatId)) chatId = `chat-${crypto.randomUUID()}`;
+				campaignChatIds.add(chatId);
 				const normalizedChat: Record<string, unknown> = { ...chat, id: chatId };
 				const updatedAt = Number(normalizedChat.updatedAt) || Number(normalizedChat.createdAt) || 0;
 				db.run(

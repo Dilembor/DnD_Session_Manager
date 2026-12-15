@@ -5,7 +5,7 @@ export interface BackupRepository {
 	listCampaignSlugs(): Promise<string[]>;
 	exportCampaignBundle(slug: string): Promise<BackupBundle>;
 	exportCampaignArchiveBundle(slug: string): Promise<BackupBundle>;
-	exportApplicationDataArchiveBundle(): Promise<BackupBundle>;
+	exportApplicationDataArchiveBundle(campaignSlugs?: string[]): Promise<BackupBundle>;
 	exportCampaignPartialArchiveBundle(slug: string, sections: string[]): Promise<BackupBundle>;
 	importCampaignPartialArchiveBundle(
 		targetSlug: string,

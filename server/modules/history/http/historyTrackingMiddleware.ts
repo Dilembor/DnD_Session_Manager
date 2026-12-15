@@ -128,6 +128,7 @@ function getTrackingTarget(req: Request): TrackingTarget {
 	const pathname = req.path;
 	if (isHistoryPath(pathname)) return null;
 	if (pathname.includes("/import") || pathname.includes("/archive")) return null;
+	if (pathname === "/api/ai/chats/context-preview") return null;
 	if (/^\/api\/campaigns\/[^/]+\/images(?:\/|$)/.test(pathname)) return null;
 	if (isApplicationMutation(req, pathname)) return { kind: "application" };
 	const pathSlug = campaignSlugFromPath(pathname);
@@ -146,25 +147,39 @@ type OriginalEnd = (
 	callback?: EndCallback,
 ) => Response;
 
-function finishBeforeResponse(
+function finishTrackingContext(
+	context: HistoryBeginContext,
+	failed: boolean,
+): Promise<unknown> {
+	return context.kind === "application"
+		? historyService.finishApplication(context, failed)
+		: historyService.finishCampaign(context, failed);
+}
+
+function attachResponseTracking(
 	res: Response,
 	context: HistoryBeginContext,
 	originalEnd: OriginalEnd,
-): Response["end"] {
+): void {
 	let finishing = false;
-	return function trackedEnd(
+	const handleClose = () => {
+		if (finishing || res.writableEnded) return;
+		finishing = true;
+		void finishTrackingContext(context, true).catch((error: unknown) => {
+			console.error("Failed to clean up aborted change history", error);
+		});
+	};
+	res.on?.("close", handleClose);
+	res.end = function trackedEnd(
 		chunk?: unknown,
 		encoding?: BufferEncoding | EndCallback,
 		callback?: EndCallback,
 	): Response {
 		if (finishing) return res;
 		finishing = true;
+		res.off?.("close", handleClose);
 		const failed = res.statusCode >= 400;
-		const finish =
-			context.kind === "application"
-				? historyService.finishApplication(context, failed)
-				: historyService.finishCampaign(context, failed);
-		void finish.then(
+		void finishTrackingContext(context, failed).then(
 			() => originalEnd(chunk, encoding, callback),
 			(error: unknown) => {
 				console.error("Failed to persist change history", error);
@@ -208,7 +223,7 @@ export async function historyTrackingMiddleware(
 				? await historyService.beginApplication(operation, params)
 				: await historyService.beginCampaign(target.slug, operation, params);
 		const originalEnd = res.end.bind(res) as OriginalEnd;
-		res.end = finishBeforeResponse(res, context, originalEnd);
+		attachResponseTracking(res, context, originalEnd);
 		next();
 	} catch (error) {
 		next(error);

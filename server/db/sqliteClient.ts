@@ -23,6 +23,7 @@ export class SqliteDatabase {
 	readonly #dbPath: string;
 	#closed = false;
 	#txDepth = 0;
+	#asyncTxQueue: Promise<unknown> = Promise.resolve();
 
 	constructor(dbPath: string) {
 		this.#dbPath = dbPath;
@@ -117,9 +118,31 @@ export class SqliteDatabase {
 	}
 
 	async asyncTransaction<T>(fn: () => Promise<T>): Promise<T> {
-		const depth = this.#txDepth;
-		this.#txDepth += 1;
-		if (depth === 0) {
+		if (this.#txDepth > 0) {
+			const depth = this.#txDepth;
+			this.#txDepth += 1;
+			const savepoint = `sp_${depth}`;
+			this.#db.exec(`SAVEPOINT ${savepoint};`);
+			try {
+				const result = await fn();
+				this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+				return result;
+			} catch (error) {
+				try {
+					this.#db.exec(`ROLLBACK TO SAVEPOINT ${savepoint};`);
+					this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+				} catch {
+					// Preserve original error if savepoint rollback fails.
+				}
+				throw error;
+			} finally {
+				this.#txDepth = depth;
+			}
+		}
+
+		const runTopLevel = async (): Promise<T> => {
+			const depth = this.#txDepth;
+			this.#txDepth += 1;
 			this.#db.exec("BEGIN IMMEDIATE;");
 			try {
 				const result = await fn();
@@ -135,25 +158,11 @@ export class SqliteDatabase {
 			} finally {
 				this.#txDepth = depth;
 			}
-		}
+		};
 
-		const savepoint = `sp_${depth}`;
-		this.#db.exec(`SAVEPOINT ${savepoint};`);
-		try {
-			const result = await fn();
-			this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
-			return result;
-		} catch (error) {
-			try {
-				this.#db.exec(`ROLLBACK TO SAVEPOINT ${savepoint};`);
-				this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
-			} catch {
-				// Preserve original error if savepoint rollback fails.
-			}
-			throw error;
-		} finally {
-			this.#txDepth = depth;
-		}
+		const queued = this.#asyncTxQueue.then(runTopLevel);
+		this.#asyncTxQueue = queued.catch(() => {});
+		return queued;
 	}
 
 	close(): void {

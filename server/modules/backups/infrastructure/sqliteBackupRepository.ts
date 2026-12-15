@@ -14,8 +14,8 @@ export function createSqliteBackupRepository(
 		exportCampaignBundle: (slug: string) => storage.exportCampaignBundle(slug),
 		exportCampaignArchiveBundle: (slug: string) =>
 			storage.exportCampaignArchiveBundle(slug),
-		exportApplicationDataArchiveBundle: () =>
-			storage.exportApplicationDataArchiveBundle(),
+		exportApplicationDataArchiveBundle: (campaignSlugs?: string[]) =>
+			storage.exportApplicationDataArchiveBundle(campaignSlugs),
 		exportCampaignPartialArchiveBundle: (slug: string, sections: string[]) =>
 			storage.exportCampaignPartialArchiveBundle(slug, sections),
 		importCampaignPartialArchiveBundle: (targetSlug: string, bundle: BackupBundle) =>

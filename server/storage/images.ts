@@ -135,29 +135,31 @@ export function createImagesStorage(deps: {
 				}
 			}
 
-			for (const row of db.all<{ id: string; data_json: string }>(
-				`SELECT id, data_json FROM ai_responses`,
+			for (const row of db.all<{ scope: string; id: string; data_json: string }>(
+				`SELECT scope, id, data_json FROM ai_responses`,
 			)) {
 				const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
 				const updated = replaceSerializedImageUrls(parsed, moveResults);
 				if (updated) {
 					db.run(
-						`UPDATE ai_responses SET data_json = ? WHERE id = ?`,
+						`UPDATE ai_responses SET data_json = ? WHERE scope = ? AND id = ?`,
 						JSON.stringify(updated),
+						row.scope,
 						row.id,
 					);
 				}
 			}
 
-			for (const row of db.all<{ id: string; data_json: string }>(
-				`SELECT id, data_json FROM ai_chats`,
+			for (const row of db.all<{ scope: string; id: string; data_json: string }>(
+				`SELECT scope, id, data_json FROM ai_chats`,
 			)) {
 				const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
 				const updated = replaceSerializedImageUrls(parsed, moveResults);
 				if (updated) {
 					db.run(
-						`UPDATE ai_chats SET data_json = ? WHERE id = ?`,
+						`UPDATE ai_chats SET data_json = ? WHERE scope = ? AND id = ?`,
 						JSON.stringify(updated),
+						row.scope,
 						row.id,
 					);
 				}

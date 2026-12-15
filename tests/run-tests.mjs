@@ -80359,6 +80359,561 @@ await run(
 	},
 );
 
+await run(
+	"SQLite v1 to v2 schema upgrade and multi-scope AI chat/response/bestiary isolation",
+	async () => {
+		const { openSqliteDatabase } = require("../server/db/sqliteClient.ts");
+		const { initializeSchema, SQLITE_SCHEMA_VERSION } = require("../server/db/schema.ts");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-v2-"));
+		const dbPath = path.join(tempRoot, "prm.sqlite");
+		try {
+			// Create a v1 database with legacy single-column PKs and UNIQUE custom_monsters.name_normalized
+			const v1Db = openSqliteDatabase(dbPath);
+			v1Db.exec(`
+				CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+				CREATE TABLE campaigns (slug TEXT PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, completed_at TEXT, created_at TEXT, data_json TEXT NOT NULL);
+				CREATE TABLE campaign_entities (campaign_slug TEXT NOT NULL REFERENCES campaigns(slug) ON DELETE CASCADE ON UPDATE CASCADE, type TEXT NOT NULL, slug TEXT NOT NULL, id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (campaign_slug, type, slug));
+				CREATE TABLE sessions (campaign_slug TEXT NOT NULL REFERENCES campaigns(slug) ON DELETE CASCADE ON UPDATE CASCADE, file_name TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT, data_json TEXT NOT NULL, PRIMARY KEY (campaign_slug, file_name));
+				CREATE TABLE custom_monsters (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_normalized TEXT NOT NULL UNIQUE, data_json TEXT NOT NULL);
+				CREATE TABLE favorites (source TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, name));
+				CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+				CREATE TABLE ai_responses (id TEXT PRIMARY KEY, scope TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL, data_json TEXT NOT NULL);
+				CREATE TABLE ai_chats (id TEXT PRIMARY KEY, scope TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0, data_json TEXT NOT NULL);
+				CREATE TABLE ai_chats_meta (scope TEXT PRIMARY KEY, legacy_history_migrated INTEGER NOT NULL DEFAULT 0);
+				CREATE TABLE ai_plan_journals (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, data_json TEXT NOT NULL);
+				CREATE TABLE history_journals (scope TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 0, data_json TEXT NOT NULL);
+				CREATE TABLE history_pending (scope TEXT NOT NULL, transaction_id TEXT NOT NULL, key TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL, PRIMARY KEY (scope, transaction_id, key));
+				CREATE TABLE history_tombstones (transaction_id TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'snapshot', data_json TEXT NOT NULL, PRIMARY KEY (transaction_id, key, kind));
+				INSERT INTO campaigns (slug, id, name, data_json) VALUES ('alpha', 'c-a', 'Alpha', '{"id":"c-a","slug":"alpha","name":"Alpha"}');
+				INSERT INTO campaigns (slug, id, name, data_json) VALUES ('beta', 'c-b', 'Beta', '{"id":"c-b","slug":"beta","name":"Beta"}');
+				INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES ('resp-1', 'campaign:alpha', 0, 'completed', '2026-01-01T00:00:00.000Z', '{"id":"resp-1","text":"Alpha answer"}');
+				INSERT INTO ai_chats (id, scope, updated_at, data_json) VALUES ('chat-legacy-archive', 'campaign:alpha', 1000, '{"id":"chat-legacy-archive","title":"Archive Alpha","messages":[]}');
+			`);
+			v1Db.close();
+
+			// Re-open with SQLite storage and trigger schema upgrade + operations across scopes
+			const isolated = createSqliteStorage({ dataDir: tempRoot });
+			try {
+				await isolated.initializeStorage();
+				const db = isolated.getDb();
+				initializeSchema(db);
+
+				const versionRow = db.get("SELECT value_json FROM schema_meta WHERE key = 'schema_version'");
+				assert.equal(JSON.parse(versionRow.value_json), SQLITE_SCHEMA_VERSION);
+				assert.equal(SQLITE_SCHEMA_VERSION, 2);
+
+				// Same response ID in another scope does NOT overwrite alpha
+				await isolated.addAiResponse({
+					responseId: "resp-1",
+					text: "Beta answer",
+					path: { campaign: "beta" },
+				});
+				await isolated.addAiResponse({
+					responseId: "resp-1",
+					text: "Bestiary answer",
+					path: { campaign: "bestiary" },
+				});
+				assert.equal((await isolated.getAiResponse("alpha", "resp-1")).text, "Alpha answer");
+				assert.equal((await isolated.getAiResponse("beta", "resp-1")).text, "Beta answer");
+				assert.equal((await isolated.getAiResponse("bestiary", "resp-1")).text, "Bestiary answer");
+
+				// Legacy archive migration across multiple scopes preserves all chat-legacy-archive rows
+				const chatRepo = createSqliteAiChatRepository({ storage: isolated });
+				const migration = createLegacyAiHistoryChatMigration({ storage: isolated, chatRepository: chatRepo });
+				await migration.ensureMigrated("beta");
+				await migration.ensureMigrated("bestiary");
+
+				const alphaChat = await chatRepo.get("alpha", "chat-legacy-archive");
+				const betaChat = await chatRepo.get("beta", "chat-legacy-archive");
+				const bestiaryChat = await chatRepo.get("bestiary", "chat-legacy-archive");
+				assert.ok(alphaChat);
+				assert.ok(betaChat);
+				assert.ok(bestiaryChat);
+
+				// Two custom monsters with identical normalized names do not violate SQLite UNIQUE
+				const written = await isolated.writeCustomBestiaryMonsters([
+					{ id: "m-1", name: "Goblin Scout", ac: [{ ac: 13 }], hp: { average: 12 } },
+					{ id: "m-2", name: "goblin scout", ac: [{ ac: 14 }], hp: { average: 15 } },
+				]);
+				assert.equal(written.length, 2);
+			} finally {
+				isolated.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"Legacy JSON migration preserves chat updatedAt and multi-scope chat-legacy-archive IDs",
+	async () => {
+		const { migrateLegacyJsonToSqlite } = require("../server/db/migrateFromJson.ts");
+		const { openSqliteDatabase } = require("../server/db/sqliteClient.ts");
+		const { initializeSchema } = require("../server/db/schema.ts");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-migrate-chats-"));
+		try {
+			await fs.mkdir(path.join(tempRoot, "campaigns", "alpha"), { recursive: true });
+			await fs.mkdir(path.join(tempRoot, "campaigns", "beta"), { recursive: true });
+			await fs.writeFile(
+				path.join(tempRoot, "campaigns", "alpha", "_campaign.json"),
+				JSON.stringify({ id: "c-alpha", slug: "alpha", name: "Alpha", updatedAt: "stale" }),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "campaigns", "beta", "_campaign.json"),
+				JSON.stringify({ id: "c-beta", slug: "beta", name: "Beta" }),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "_aiChats-bestiary.json"),
+				JSON.stringify({
+					version: 2,
+					legacyHistoryMigrated: true,
+					chats: [{ id: "chat-legacy-archive", title: "Bestiary Archive", updatedAt: 1700000001000, messages: [] }],
+				}),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "campaigns", "alpha", "_aiChats.json"),
+				JSON.stringify({
+					version: 2,
+					legacyHistoryMigrated: true,
+					chats: [{ id: "chat-legacy-archive", title: "Alpha Archive", updatedAt: 1700000002000, messages: [] }],
+				}),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "campaigns", "beta", "_aiChats.json"),
+				JSON.stringify({
+					version: 2,
+					legacyHistoryMigrated: true,
+					chats: [{ id: "chat-legacy-archive", title: "Beta Archive", updatedAt: 1700000003000, messages: [] }],
+				}),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "_aiResponses-bestiary.json"),
+				JSON.stringify([{ id: "shared-resp", text: "Bestiary", createdAt: "2026-01-01T00:00:00.000Z" }]),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "campaigns", "alpha", "_aiResponses.json"),
+				JSON.stringify([{ id: "shared-resp", text: "Alpha", createdAt: "2026-01-01T00:00:00.000Z" }]),
+			);
+
+			const db = openSqliteDatabase(path.join(tempRoot, "prm.sqlite"));
+			try {
+				initializeSchema(db);
+				const receipt = await migrateLegacyJsonToSqlite({ dataDir: tempRoot, db });
+				assert.equal(receipt.migrated, true);
+				assert.equal(receipt.counts.aiChats, 3);
+				assert.equal(receipt.counts.aiResponses, 2);
+
+				const archiveRows = db.all(
+					"SELECT scope, updated_at, data_json FROM ai_chats WHERE id = ? ORDER BY scope ASC",
+					"chat-legacy-archive",
+				);
+				assert.equal(archiveRows.length, 3);
+				assert.equal(JSON.parse(archiveRows[0].data_json).updatedAt, 1700000001000);
+				assert.equal(JSON.parse(archiveRows[1].data_json).updatedAt, 1700000002000);
+				assert.equal(JSON.parse(archiveRows[2].data_json).updatedAt, 1700000003000);
+			} finally {
+				db.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"SQLite full archive export excludes campaign image folders from applicationData.images",
+	async () => {
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-backup-images-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+			await isolated.writeCampaign("hero-camp", {
+				id: "camp-hero",
+				slug: "hero-camp",
+				name: "Hero Camp",
+			});
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "hero-camp", "attachments"), { recursive: true });
+			await fs.writeFile(
+				path.join(isolated.IMAGES_DIR, "hero-camp", "attachments", "map.png"),
+				Buffer.from("campaign-img"),
+			);
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "general", "attachments"), { recursive: true });
+			await fs.writeFile(
+				path.join(isolated.IMAGES_DIR, "general", "attachments", "shared.png"),
+				Buffer.from("general-img"),
+			);
+
+			const cmds = createBackupCommands(createSqliteBackupRepository(isolated));
+			const archive = await cmds.exportAllArchive();
+			const payload = JSON.parse(zlib.gunzipSync(archive.buffer).toString("utf8"));
+			assert.equal(payload.campaigns.length, 1);
+			assert.equal(payload.campaigns[0].images.length, 1);
+			assert.equal(payload.campaigns[0].images[0].relativePath, "attachments/map.png");
+			const appImgPaths = payload.applicationData.images.map((img) => img.relativePath);
+			assert.ok(appImgPaths.some((p) => p === "general/attachments/shared.png"));
+			assert.ok(!appImgPaths.some((p) => p.startsWith("hero-camp/")));
+		} finally {
+			isolated.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"Campaign rename and delete keep AI plan journals and images consistent across failures",
+	async () => {
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-camp-lifecycle-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+			await isolated.writeCampaign("old-camp", { id: "c1", slug: "old-camp", name: "Old Camp" });
+			await isolated.writeCampaign("existing-camp", { id: "c2", slug: "existing-camp", name: "Existing" });
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "old-camp", "attachments"), { recursive: true });
+			await fs.writeFile(path.join(isolated.IMAGES_DIR, "old-camp", "attachments", "pic.png"), "x");
+
+			const db = isolated.getDb();
+			db.run(
+				"INSERT INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)",
+				"plan-1",
+				"old-camp",
+				JSON.stringify({ id: "plan-1", campaign: "old-camp" }),
+			);
+			db.run(
+				"INSERT INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)",
+				"plan-bestiary",
+				"bestiary",
+				JSON.stringify({ id: "plan-bestiary", campaign: "bestiary" }),
+			);
+
+			// Renaming onto existing target throws before moving images directory
+			await assert.rejects(
+				() => isolated.renameCampaignData("old-camp", "existing-camp"),
+				/Campaign already exists/,
+			);
+			assert.equal(await isolated.exists(path.join(isolated.IMAGES_DIR, "old-camp", "attachments", "pic.png")), true);
+
+			// Valid rename moves ai_plan_journals campaign reference
+			await isolated.renameCampaignData("old-camp", "new-camp");
+			const movedPlan = db.get("SELECT campaign FROM ai_plan_journals WHERE id = ?", "plan-1");
+			assert.equal(movedPlan.campaign, "new-camp");
+
+			// Deleting campaign cleans up its ai_plan_journals but keeps bestiary journal
+			await isolated.deleteCampaignData("new-camp");
+			assert.equal(db.get("SELECT id FROM ai_plan_journals WHERE id = ?", "plan-1"), undefined);
+			assert.equal(db.get("SELECT id FROM ai_plan_journals WHERE id = ?", "plan-bestiary").id, "plan-bestiary");
+		} finally {
+			isolated.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"History tracking ignores AI context-preview and releases lock when SSE connection aborts",
+	async () => {
+		const slug = makeTestSlug("sse-abort");
+		await storage.writeCampaign(slug, { id: "c-sse", slug, name: "SSE Campaign" });
+		try {
+			assert.equal(
+				historyTracking.__test.getTrackingTarget({
+					method: "POST",
+					path: "/api/ai/chats/context-preview",
+					query: { campaign: slug },
+					body: {},
+				}),
+				null,
+			);
+
+			const req = {
+				method: "POST",
+				path: "/api/ai/chats/new/messages/stream",
+				query: { campaign: slug },
+				body: {},
+			};
+			const res = new EventEmitter();
+			res.writableEnded = false;
+			res.headersSent = true;
+			res.statusCode = 200;
+			res.end = () => res;
+			res.removeHeader = () => {};
+			res.setHeader = () => {};
+
+			let nextCalled = false;
+			await historyTracking.historyTrackingMiddleware(req, res, () => {
+				nextCalled = true;
+			});
+			assert.equal(nextCalled, true);
+
+			// Simulate client aborting SSE stream before res.end() is called
+			res.emit("close");
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			// Subsequent campaign update must not deadlock on pending history lock
+			const req2 = {
+				method: "PATCH",
+				path: `/api/campaigns/${slug}`,
+				query: {},
+				body: { description: "after abort" },
+			};
+			const res2 = new EventEmitter();
+			res2.writableEnded = false;
+			res2.headersSent = false;
+			res2.statusCode = 200;
+			let ended = false;
+			res2.end = () => {
+				res2.writableEnded = true;
+				ended = true;
+				return res2;
+			};
+			res2.removeHeader = () => {};
+			res2.setHeader = () => {};
+
+			await historyTracking.historyTrackingMiddleware(req2, res2, () => {
+				res2.end("ok");
+			});
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			assert.equal(ended, true);
+		} finally {
+			await cleanupTestData(slug);
+		}
+	},
+);
+
+await run(
+	"AI HTTP end-to-end flow handles chat messages, SSE stream, action apply/undo/reject, structured generate, and image generation",
+	async () => {
+		const express = require("express");
+		const { geminiGateway } = require("../server/modules/ai/infrastructure/geminiGateway.ts");
+		const aiServiceTarget = aiService.aiService;
+		const originalKey = process.env.GEMINI_API_KEY;
+		const originalModels = aiServiceTarget.listAvailableModels;
+		const originalGenerateContent = aiServiceTarget.generateContent;
+		const originalToolTurn = geminiGateway.generateChatToolTurn;
+		const originalGenerateImage = geminiGateway.generateImage;
+
+		await withTestSlug("ai-e2e-http", async (slug) => {
+			await storage.writeCampaign(slug, {
+				id: "camp-e2e",
+				slug,
+				name: "E2E Кампанія",
+				description: "Стартовий опис",
+				notes: [],
+			});
+
+			process.env.GEMINI_API_KEY = "test-key";
+			aiServiceTarget.listAvailableModels = async () => ({
+				models: [{ name: "gemini-2.5-flash", displayName: "Flash", inputTokenLimit: 1000000 }],
+				imageModels: [{ name: "imagen-3.0", displayName: "Imagen" }],
+				defaultModel: "gemini-2.5-flash",
+				source: "test",
+			});
+
+			let toolRound = 0;
+			geminiGateway.generateChatToolTurn = async () => {
+				toolRound += 1;
+				if (toolRound % 2 === 1) {
+					return {
+						role: "model",
+						parts: [
+							{
+								functionCall: {
+									name: "create_npc",
+									args: {
+										scope: "campaign",
+										data: { firstName: "Лорд", lastName: "Ворон" },
+									},
+								},
+							},
+						],
+					};
+				}
+				return { role: "model", parts: [{ text: "Створив [Лорд Ворон] для перевірки." }] };
+			};
+
+			aiServiceTarget.generateContent = async () => ({
+				version: 2,
+				operations: [
+					{ op: "update", entity: "campaign", patch: { description: "Оновлений опис ШІ" } },
+				],
+			});
+
+			geminiGateway.generateImage = async () => ({
+				data: Buffer.from("fake-png-bytes").toString("base64"),
+				mimeType: "image/png",
+				text: "Painted portrait",
+			});
+
+			const app = express();
+			app.use(express.json({ limit: "8mb" }), historyTracking.historyTrackingMiddleware);
+			app.use("/api/ai", aiRouter);
+			const server = app.listen(0, "127.0.0.1");
+
+			try {
+				await new Promise((resolve, reject) => {
+					server.once("listening", resolve);
+					server.once("error", reject);
+				});
+				const baseUrl = `http://127.0.0.1:${server.address().port}/api/ai`;
+				const requestJson = async (method, route, body) => {
+					const res = await fetch(`${baseUrl}${route}`, {
+						method,
+						headers: { "Content-Type": "application/json" },
+						...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+					});
+					const text = await res.text();
+					assert.ok(res.ok, `${method} ${route} -> ${res.status}: ${text}`);
+					return JSON.parse(text);
+				};
+
+				// 1. Create chat, list chats, context-preview
+				const createdChat = await requestJson("POST", `/chats?campaign=${slug}`, {});
+				assert.ok(createdChat.id);
+				const chatList = await requestJson("GET", `/chats?campaign=${slug}`);
+				assert.ok(chatList.some((c) => c.id === createdChat.id));
+				const ctxPreview = await requestJson("POST", `/chats/context-preview?campaign=${slug}`, {
+					chatId: createdChat.id,
+				});
+				assert.ok(ctxPreview && typeof ctxPreview.totals?.totalTokens === "number");
+
+				// 2. Send chat message (tool-call turn) + apply + undo
+				const msgRes = await requestJson("POST", `/chats/${createdChat.id}/messages?campaign=${slug}`, {
+					content: "Створи NPC Лорд Ворон",
+					autoApply: false,
+				});
+				assert.equal(msgRes.assistantMessage.actionCards.length, 1);
+				const card1 = msgRes.assistantMessage.actionCards[0];
+				const applied = await requestJson(
+					"POST",
+					`/chats/${createdChat.id}/actions/${card1.id}/apply?campaign=${slug}`,
+					{},
+				);
+				assert.equal(applied.actionCard.status, "applied");
+				assert.equal((await storage.listEntities(slug, "npc")).length, 1);
+
+				const undone = await requestJson(
+					"POST",
+					`/chats/${createdChat.id}/actions/${card1.id}/undo?campaign=${slug}`,
+					{},
+				);
+				assert.equal(undone.actionCard.status, "undone");
+				assert.equal((await storage.listEntities(slug, "npc")).length, 0);
+
+				// 3. Reject action on pending card
+				const msgRes2 = await requestJson("POST", `/chats/${createdChat.id}/messages?campaign=${slug}`, {
+					content: "Ще раз створи NPC",
+					autoApply: false,
+				});
+				const card2 = msgRes2.assistantMessage.actionCards[0];
+				const rejected = await requestJson(
+					"POST",
+					`/chats/${createdChat.id}/actions/${card2.id}/reject?campaign=${slug}`,
+					{},
+				);
+				assert.equal(rejected.actionCard.status, "rejected");
+
+				// 4. SSE streaming message
+				const sseRes = await fetch(
+					`${baseUrl}/chats/${createdChat.id}/messages/stream?campaign=${slug}`,
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ content: "Стрим створення NPC", autoApply: false }),
+					},
+				);
+				assert.equal(sseRes.status, 200);
+				const sseBody = await sseRes.text();
+				assert.ok(sseBody.includes("event: status"));
+				assert.ok(sseBody.includes("event: delta"));
+				assert.ok(sseBody.includes("event: done"));
+
+				// 5. Structured /generate draft + /responses/:id/apply + /undo
+				const genRes = await requestJson("POST", "/generate", {
+					type: "campaign",
+					path: { campaign: slug },
+					userInstructions: "Онови опис",
+					parseAIResponse: true,
+					language: "uk",
+				});
+				assert.equal(genRes.draft, true);
+				const respId = genRes.aiResponse.id;
+				await requestJson("POST", `/responses/${respId}/apply?campaign=${slug}`, {});
+				assert.equal((await storage.readCampaign(slug)).description, "Оновлений опис ШІ");
+				await requestJson("POST", `/responses/${respId}/undo?campaign=${slug}`, {});
+				assert.equal((await storage.readCampaign(slug)).description, "Стартовий опис");
+
+				// 6. Image generation /generate-image
+				const imgRes = await requestJson("POST", "/generate-image", {
+					campaign: slug,
+					modelName: "imagen-3.0",
+					prompt: "Dark castle under storm clouds",
+				});
+				assert.ok(imgRes.imageUrl.startsWith(`/api/images/${encodeURIComponent(slug)}/attachments/`));
+				const imgStats = await requestJson("GET", `/responses?campaign=${slug}`);
+				assert.ok(imgStats.some((r) => r.type === "generated-image"));
+
+				// 7. Delete chat
+				await requestJson("DELETE", `/chats/${createdChat.id}?campaign=${slug}`);
+			} finally {
+				await new Promise((resolve) => {
+					server.close(resolve);
+					server.closeAllConnections();
+				});
+				geminiGateway.generateChatToolTurn = originalToolTurn;
+				geminiGateway.generateImage = originalGenerateImage;
+				aiServiceTarget.listAvailableModels = originalModels;
+				aiServiceTarget.generateContent = originalGenerateContent;
+				if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+				else process.env.GEMINI_API_KEY = originalKey;
+			}
+		});
+	},
+);
+
+await run(
+	"server/server.ts imports loadEnv.ts first so .env PRM_DATA_DIR applies before storage.ts initialization",
+	async () => {
+		const serverSrc = await fs.readFile(path.join(process.cwd(), "server", "server.ts"), "utf8");
+		const firstImportLine = serverSrc.split(/\r?\n/).find((line) => line.trim().startsWith("import "));
+		assert.equal(firstImportLine?.trim(), 'import "./loadEnv.ts";');
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-loadenv-order-"));
+		const expectedDataDir = path.join(tempRoot, "custom-data");
+		try {
+			await fs.writeFile(
+				path.join(tempRoot, ".env"),
+				`PRM_DATA_DIR=${expectedDataDir}\n`,
+				"utf8",
+			);
+			const { pathToFileURL } = require("node:url");
+			const dotenvUrl = pathToFileURL(require.resolve("dotenv")).href;
+			await fs.writeFile(
+				path.join(tempRoot, "env-first.mjs"),
+				`import dotenv from ${JSON.stringify(dotenvUrl)};\ndotenv.config({ path: ${JSON.stringify(path.join(tempRoot, ".env"))} });\n`,
+				"utf8",
+			);
+			const storageModuleUrl = new URL("../server/storage.ts", import.meta.url).href;
+			await fs.writeFile(
+				path.join(tempRoot, "entry.mjs"),
+				`import "./env-first.mjs";\nimport storage from ${JSON.stringify(storageModuleUrl)};\nconsole.log(storage.DATA_DIR);\n`,
+				"utf8",
+			);
+			const envWithoutDataDir = { ...process.env };
+			delete envWithoutDataDir.PRM_DATA_DIR;
+			const child = spawnSync(process.execPath, [path.join(tempRoot, "entry.mjs")], {
+				cwd: process.cwd(),
+				env: envWithoutDataDir,
+				encoding: "utf8",
+			});
+			assert.equal(child.status, 0, child.stderr);
+			assert.equal(child.stdout.trim(), path.resolve(expectedDataDir));
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

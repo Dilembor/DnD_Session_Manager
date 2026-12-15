@@ -1,4 +1,4 @@
-import dotenv from "dotenv";
+import "./loadEnv.ts";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -21,9 +21,6 @@ import spellsRouter from "./routes/spells.ts";
 import storage from "./storage.ts";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({
-	path: path.join(currentDir, "..", ".env"),
-});
 
 interface HttpError extends Error {
 	status?: number;

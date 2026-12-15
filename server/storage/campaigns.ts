@@ -188,6 +188,7 @@ export function createCampaignsStorage(deps: {
 			db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
 			db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
 			db.run(`DELETE FROM ai_chats_meta WHERE scope = ?`, scope);
+			db.run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, safeSlug);
 			db.run(`DELETE FROM history_journals WHERE scope = ?`, scope);
 			db.run(`DELETE FROM history_pending WHERE scope = ? OR scope = ?`, scope, pendingScope);
 			deleteCampaignFts(db, safeSlug);
@@ -209,126 +210,158 @@ export function createCampaignsStorage(deps: {
 		const safeNew = path.basename(newSlug);
 		if (!safeOld || !safeNew || safeOld === safeNew) return;
 
+		const db = getDb();
+		const existingBeforeRename = db.get<{ ok: number }>(
+			`SELECT 1 AS ok FROM campaigns WHERE slug = ?`,
+			safeOld,
+		);
+		if (!existingBeforeRename) {
+			throw createEnoentError(`Campaign "${safeOld}" was not found.`);
+		}
+		const targetExists = db.get<{ ok: number }>(
+			`SELECT 1 AS ok FROM campaigns WHERE slug = ?`,
+			safeNew,
+		);
+		if (targetExists) {
+			throw new Error("Campaign already exists.");
+		}
+
 		const oldImagesDir = path.join(paths.IMAGES_DIR, safeOld);
 		const newImagesDir = path.join(paths.IMAGES_DIR, safeNew);
+		let renamedImages = false;
 		if (await pathExists(oldImagesDir)) {
 			if (await pathExists(newImagesDir)) {
 				throw new Error("Campaign images folder already exists.");
 			}
 			await renameWithRetry(oldImagesDir, newImagesDir);
+			renamedImages = true;
 		}
 
 		const oldScope = `campaign:${safeOld}`;
 		const newScope = `campaign:${safeNew}`;
-		const db = getDb();
-		db.transaction(() => {
-			const existing = db.get<{ data_json: string }>(
-				`SELECT data_json FROM campaigns WHERE slug = ?`,
-				safeOld,
-			);
-			if (!existing) {
-				throw createEnoentError(`Campaign "${safeOld}" was not found.`);
-			}
-
-			// Update campaign slug (FK ON UPDATE CASCADE updates campaign_entities and sessions automatically)
-			db.run(`UPDATE campaigns SET slug = ? WHERE slug = ?`, safeNew, safeOld);
-
-			const updatedMeta = replaceImageSlugReferences(
-				{ ...(JSON.parse(existing.data_json) as CampaignRecord), slug: safeNew },
-				safeOld,
-				safeNew,
-			);
-			db.run(
-				`UPDATE campaigns SET data_json = ? WHERE slug = ?`,
-				JSON.stringify(updatedMeta),
-				safeNew,
-			);
-
-			// Update scope keys in AI & history tables
-			db.run(`UPDATE ai_responses SET scope = ? WHERE scope = ?`, newScope, oldScope);
-			db.run(`UPDATE ai_chats SET scope = ? WHERE scope = ?`, newScope, oldScope);
-			db.run(`UPDATE ai_chats_meta SET scope = ? WHERE scope = ?`, newScope, oldScope);
-			db.run(`UPDATE history_journals SET scope = ? WHERE scope = ?`, newScope, oldScope);
-			db.run(`UPDATE history_pending SET scope = ? WHERE scope = ?`, newScope, oldScope);
-
-			// Rewrite image URL references across all campaigns, entities, sessions, AI responses, and AI chats
-			for (const campRow of db.all<{ slug: string; data_json: string }>(
-				`SELECT slug, data_json FROM campaigns`,
-			)) {
-				const parsed = JSON.parse(campRow.data_json) as CampaignRecord;
-				const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-				if (next !== parsed) {
-					db.run(
-						`UPDATE campaigns SET data_json = ? WHERE slug = ?`,
-						JSON.stringify(next),
-						campRow.slug,
-					);
+		try {
+			db.transaction(() => {
+				const existing = db.get<{ data_json: string }>(
+					`SELECT data_json FROM campaigns WHERE slug = ?`,
+					safeOld,
+				);
+				if (!existing) {
+					throw createEnoentError(`Campaign "${safeOld}" was not found.`);
 				}
-			}
-			for (const entRow of db.all<{
-				campaign_slug: string;
-				type: string;
-				slug: string;
-				data_json: string;
-			}>(`SELECT campaign_slug, type, slug, data_json FROM campaign_entities`)) {
-				const parsed = JSON.parse(entRow.data_json) as CampaignRecord;
-				const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-				if (next !== parsed) {
-					db.run(
-						`UPDATE campaign_entities SET data_json = ? WHERE campaign_slug = ? AND type = ? AND slug = ?`,
-						JSON.stringify(next),
-						entRow.campaign_slug,
-						entRow.type,
-						entRow.slug,
-					);
-				}
-			}
-			for (const sessRow of db.all<{
-				campaign_slug: string;
-				file_name: string;
-				data_json: string;
-			}>(`SELECT campaign_slug, file_name, data_json FROM sessions`)) {
-				const parsed = JSON.parse(sessRow.data_json) as CampaignRecord;
-				const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-				if (next !== parsed) {
-					db.run(
-						`UPDATE sessions SET data_json = ? WHERE campaign_slug = ? AND file_name = ?`,
-						JSON.stringify(next),
-						sessRow.campaign_slug,
-						sessRow.file_name,
-					);
-				}
-			}
-			for (const aiRow of db.all<{ id: string; data_json: string }>(
-				`SELECT id, data_json FROM ai_responses`,
-			)) {
-				const parsed = JSON.parse(aiRow.data_json) as CampaignRecord;
-				const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-				if (next !== parsed) {
-					db.run(
-						`UPDATE ai_responses SET data_json = ? WHERE id = ?`,
-						JSON.stringify(next),
-						aiRow.id,
-					);
-				}
-			}
-			for (const chatRow of db.all<{ id: string; data_json: string }>(
-				`SELECT id, data_json FROM ai_chats`,
-			)) {
-				const parsed = JSON.parse(chatRow.data_json) as CampaignRecord;
-				const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-				if (next !== parsed) {
-					db.run(
-						`UPDATE ai_chats SET data_json = ? WHERE id = ?`,
-						JSON.stringify(next),
-						chatRow.id,
-					);
-				}
-			}
 
-			deleteCampaignFts(db, safeOld);
-			reindexCampaignFts(db, safeNew);
-		});
+				// Update campaign slug (FK ON UPDATE CASCADE updates campaign_entities and sessions automatically)
+				db.run(`UPDATE campaigns SET slug = ? WHERE slug = ?`, safeNew, safeOld);
+
+				const updatedMeta = replaceImageSlugReferences(
+					{ ...(JSON.parse(existing.data_json) as CampaignRecord), slug: safeNew },
+					safeOld,
+					safeNew,
+				);
+				db.run(
+					`UPDATE campaigns SET data_json = ? WHERE slug = ?`,
+					JSON.stringify(updatedMeta),
+					safeNew,
+				);
+
+				// Update scope & campaign keys in AI & history tables
+				db.run(`UPDATE ai_responses SET scope = ? WHERE scope = ?`, newScope, oldScope);
+				db.run(`UPDATE ai_chats SET scope = ? WHERE scope = ?`, newScope, oldScope);
+				db.run(`UPDATE ai_chats_meta SET scope = ? WHERE scope = ?`, newScope, oldScope);
+				db.run(`UPDATE ai_plan_journals SET campaign = ? WHERE campaign = ?`, safeNew, safeOld);
+				db.run(`UPDATE history_journals SET scope = ? WHERE scope = ?`, newScope, oldScope);
+				db.run(
+					`UPDATE history_pending SET scope = ? WHERE scope = ? OR scope = ?`,
+					newScope,
+					oldScope,
+					`campaign-${safeOld}`,
+				);
+
+				// Rewrite image URL references across all campaigns, entities, sessions, AI responses, and AI chats
+				for (const campRow of db.all<{ slug: string; data_json: string }>(
+					`SELECT slug, data_json FROM campaigns`,
+				)) {
+					const parsed = JSON.parse(campRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE campaigns SET data_json = ? WHERE slug = ?`,
+							JSON.stringify(next),
+							campRow.slug,
+						);
+					}
+				}
+				for (const entRow of db.all<{
+					campaign_slug: string;
+					type: string;
+					slug: string;
+					data_json: string;
+				}>(`SELECT campaign_slug, type, slug, data_json FROM campaign_entities`)) {
+					const parsed = JSON.parse(entRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE campaign_entities SET data_json = ? WHERE campaign_slug = ? AND type = ? AND slug = ?`,
+							JSON.stringify(next),
+							entRow.campaign_slug,
+							entRow.type,
+							entRow.slug,
+						);
+					}
+				}
+				for (const sessRow of db.all<{
+					campaign_slug: string;
+					file_name: string;
+					data_json: string;
+				}>(`SELECT campaign_slug, file_name, data_json FROM sessions`)) {
+					const parsed = JSON.parse(sessRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE sessions SET data_json = ? WHERE campaign_slug = ? AND file_name = ?`,
+							JSON.stringify(next),
+							sessRow.campaign_slug,
+							sessRow.file_name,
+						);
+					}
+				}
+				for (const aiRow of db.all<{ scope: string; id: string; data_json: string }>(
+					`SELECT scope, id, data_json FROM ai_responses`,
+				)) {
+					const parsed = JSON.parse(aiRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE ai_responses SET data_json = ? WHERE scope = ? AND id = ?`,
+							JSON.stringify(next),
+							aiRow.scope,
+							aiRow.id,
+						);
+					}
+				}
+				for (const chatRow of db.all<{ scope: string; id: string; data_json: string }>(
+					`SELECT scope, id, data_json FROM ai_chats`,
+				)) {
+					const parsed = JSON.parse(chatRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE ai_chats SET data_json = ? WHERE scope = ? AND id = ?`,
+							JSON.stringify(next),
+							chatRow.scope,
+							chatRow.id,
+						);
+					}
+				}
+
+				deleteCampaignFts(db, safeOld);
+				reindexCampaignFts(db, safeNew);
+			});
+		} catch (error) {
+			if (renamedImages) {
+				await renameWithRetry(newImagesDir, oldImagesDir).catch(() => {});
+			}
+			throw error;
+		}
 	}
 
 	async function clearAllCampaignData(): Promise<void> {
@@ -338,6 +371,7 @@ export function createCampaignsStorage(deps: {
 			db.run(`DELETE FROM ai_responses WHERE scope LIKE 'campaign:%'`);
 			db.run(`DELETE FROM ai_chats WHERE scope LIKE 'campaign:%'`);
 			db.run(`DELETE FROM ai_chats_meta WHERE scope LIKE 'campaign:%'`);
+			db.run(`DELETE FROM ai_plan_journals WHERE campaign != ?`, "bestiary");
 			db.run(`DELETE FROM history_journals WHERE scope LIKE 'campaign:%'`);
 			db.run(`DELETE FROM history_pending WHERE scope LIKE 'campaign:%' OR scope LIKE 'campaign-%'`);
 			db.run(`DELETE FROM search_fts`);

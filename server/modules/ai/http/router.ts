@@ -309,13 +309,14 @@ router.post("/generate-image", async (req, res, next) => {
 		if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) {
 			throw new Error("Generated image is empty or too large.");
 		}
-		const extension = (
-			{
-				"image/png": "png",
-				"image/jpeg": "jpg",
-				"image/webp": "webp",
-			} as Record<string, string>
-		)[result.mimeType];
+		const extension =
+			(
+				{
+					"image/png": "png",
+					"image/jpeg": "jpg",
+					"image/webp": "webp",
+				} as Record<string, string>
+			)[result.mimeType] || "png";
 		const fileName = `ai-${Date.now()}-${crypto.randomUUID()}.${extension}`;
 		const category = "attachments";
 		const directory = storage.campaignImagesDir(slug, category);
@@ -477,14 +478,15 @@ router.post("/chats", (req, res, next) =>
 	),
 );
 
-router.post("/chats/context-preview", (req, res, next) =>
-	handleAiChatRequest(req, res, next, (campaignSlug) =>
+router.post("/chats/context-preview", (req, res, next) => {
+	res.locals.readOnly = true;
+	return handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.previewContext({
 			campaignSlug,
 			payload: req.body && typeof req.body === "object" ? req.body : {},
 		}),
-	),
-);
+	);
+});
 
 router.get("/chats/:chatId", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>

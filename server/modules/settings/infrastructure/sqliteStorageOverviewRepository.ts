@@ -270,11 +270,13 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 	async function clearCampaignAiHistory(slug: string): Promise<void> {
 		await storage.clearAiResponses(slug);
 		await clearScopeChats(`campaign:${slug}`);
+		storage.getDb().run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, slug);
 	}
 
 	async function clearBestiaryAiHistory(): Promise<void> {
 		await storage.clearAiResponses("bestiary");
 		await clearScopeChats("bestiary");
+		storage.getDb().run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, "bestiary");
 	}
 
 	async function clearAllAiHistory(): Promise<void> {
