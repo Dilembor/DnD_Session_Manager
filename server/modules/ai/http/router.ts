@@ -315,20 +315,22 @@ router.post("/generate-image", async (req, res, next) => {
 			)[result.mimeType] || "png";
 		const fileName = `ai-${Date.now()}-${crypto.randomUUID()}.${extension}`;
 		const category = "attachments";
-		const directory = storage.campaignImagesDir(slug, category);
-		await storage.ensureDir(directory);
-		await fs.writeFile(path.join(directory, fileName), imageBuffer, {
-			flag: "wx",
-		});
 		const imageUrl = `/api/images/${encodeURIComponent(slug)}/${category}/${encodeURIComponent(fileName)}`;
-		const aiResponse = await aiHistoryRepository.add({
-			responseId,
-			text: result.text || text,
-			imageUrl,
-			path: { campaign: historySlug },
-			type: "generated-image",
-			modelName: model.name,
-			userInstructions: text,
+		const aiResponse = await storage.withArchiveLock(async () => {
+			const directory = storage.campaignImagesDir(slug, category);
+			await storage.ensureDir(directory);
+			await fs.writeFile(path.join(directory, fileName), imageBuffer, {
+				flag: "wx",
+			});
+			return aiHistoryRepository.add({
+				responseId,
+				text: result.text || text,
+				imageUrl,
+				path: { campaign: historySlug },
+				type: "generated-image",
+				modelName: model.name,
+				userInstructions: text,
+			});
 		});
 		res.json({ aiResponse, imageUrl });
 	} catch (error) {

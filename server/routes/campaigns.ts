@@ -191,7 +191,11 @@ router.get("/:slug/has-images", async (req, res, next) => {
 
 router.get("/:slug/export", async (req, res, next) => {
 	try {
-		res.json(await campaignCommands.export({ slug: req.params.slug }));
+		res.json(
+			await storage.withArchiveLock(() =>
+				campaignCommands.export({ slug: req.params.slug }),
+			),
+		);
 	} catch (error) {
 		next(error);
 	}

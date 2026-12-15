@@ -1,5 +1,6 @@
 import path from "node:path";
 import storage from "./storage.ts";
+import { stripUpdatedAtFields } from "./storage/paths.ts";
 import { createChatPlanJournal } from "./modules/ai/infrastructure/chatPlanJournal.ts";
 import { formatGeneratedContentForHistory } from "./aiHistoryService.ts";
 import { buildAiChangeSummary } from "./ai/aiChangeSummary.ts";
@@ -1049,8 +1050,9 @@ function resolveResourceSnapshot(
 	// Replaying a creation is safe only if it already has the requested value.
 	const expected = target === null ? source : target;
 	if (isPlainJsonRecord(expected)) {
-		const normalized = slug ? { ...expected, slug } : expected;
-		if (JSON.stringify(canonicalAiJsonValue(existing)) === JSON.stringify(canonicalAiJsonValue(normalized))) {
+		const normalized = stripUpdatedAtFields(slug ? { ...expected, slug } : expected);
+		const cleanExisting = stripUpdatedAtFields(existing);
+		if (JSON.stringify(canonicalAiJsonValue(cleanExisting)) === JSON.stringify(canonicalAiJsonValue(normalized))) {
 			return target === null ? null : existing;
 		}
 	}
@@ -1688,6 +1690,14 @@ async function assertTargetCampaignMatchesResources(
 		if (!targetSlug) continue;
 		const existing = await storage.readCampaign(targetSlug).catch(missingSnapshotTarget);
 		if (!existing) {
+			if (expectedCampaignSlug) {
+				const source = snapshotKey === "after" ? resource.before : resource.after;
+				if (source != null) {
+					throw Object.assign(new Error("Campaign was moved or deleted after this AI snapshot."), {
+						status: 409,
+					});
+				}
+			}
 			continue;
 		}
 		if (existing.id !== undefined && existing.id !== null) {
@@ -1711,6 +1721,37 @@ async function assertTargetCampaignMatchesResources(
 	}
 }
 
+async function readValidatedChatPlanEntry(
+	campaignSlug: string,
+	responseId: string | number,
+	snapshotKey: "before" | "after",
+): Promise<{ entry: AiResponseEntry; alreadyInTargetState: boolean }> {
+	const current = (await storage.getAiResponse(
+		campaignSlug,
+		responseId,
+	)) as AiResponseEntry | null;
+	if (!current) {
+		throw createRestoreSelectionError(
+			"AI plan history entry no longer exists.",
+		);
+	}
+	if (current.retryPayload?.rejected) {
+		throw Object.assign(new Error("This AI plan was rejected."), {
+			status: 409,
+			code: "AI_PLAN_CONFLICT",
+		});
+	}
+	if (snapshotKey === "before" && current.applyState === "draft") {
+		throw createRestoreSelectionError(
+			"Apply the AI plan before undoing it.",
+		);
+	}
+	return {
+		entry: current,
+		alreadyInTargetState: current.applyState === getAiRestoreState(snapshotKey),
+	};
+}
+
 async function restoreAiResponseSnapshot(
 	rawEntry: JsonRecord,
 	snapshotKey: "before" | "after",
@@ -1722,12 +1763,6 @@ async function restoreAiResponseSnapshot(
 		resourceIds: Array.isArray(options.resourceIds) ? options.resourceIds : undefined,
 	});
 	const selectedResources = selectAiRestoreResources(resources, resourceIds);
-	await assertTargetCampaignMatchesResources(
-		entry,
-		selectedResources,
-		snapshotKey,
-		options.expectedCampaignSlug,
-	);
 	const campaignSlug = String(entry?.path?.campaign || "");
 	const commit = () =>
 		persistAiRestoreResult(
@@ -1747,42 +1782,54 @@ async function restoreAiResponseSnapshot(
 				"This AI plan must be applied or undone as a group.",
 			);
 		}
+		if (
+			options.expectedCampaignSlug &&
+			options.expectedCampaignSlug !== "bestiary" &&
+			campaignSlug &&
+			campaignSlug !== options.expectedCampaignSlug
+		) {
+			throw Object.assign(
+				new Error("AI response belongs to a different campaign."),
+				{ status: 409 },
+			);
+		}
+		const initial = await readValidatedChatPlanEntry(campaignSlug, String(entry.id), snapshotKey);
+		if (initial.alreadyInTargetState) {
+			return {
+				response: initial.entry,
+				responses: await storage.readAiResponses(campaignSlug),
+				updated: await readUpdatedObjectForAiResponse(initial.entry),
+			};
+		}
+		await assertTargetCampaignMatchesResources(
+			entry,
+			selectedResources,
+			snapshotKey,
+			options.expectedCampaignSlug,
+		);
 		return (await chatPlanJournal.execute({
 			id: String(entry.id),
 			campaign: campaignSlug,
 			destination: snapshotKey,
 			resources: buildPlanJournalResources(selectedResources),
 			async prepare() {
-				const current = (await storage.getAiResponse(
-					campaignSlug,
-					entry.id,
-				)) as AiResponseEntry | null;
-				if (!current) {
-					throw createRestoreSelectionError(
-						"AI plan history entry no longer exists.",
-					);
-				}
-				if (current.retryPayload?.rejected) {
-					throw Object.assign(new Error("This AI plan was rejected."), {
-						status: 409,
-						code: "AI_PLAN_CONFLICT",
-					});
-				}
-				if (snapshotKey === "before" && current.applyState === "draft") {
-					throw createRestoreSelectionError(
-						"Apply the AI plan before undoing it.",
-					);
-				}
-				if (current.applyState !== getAiRestoreState(snapshotKey)) return null;
+				const latest = await readValidatedChatPlanEntry(campaignSlug, String(entry.id), snapshotKey);
+				if (!latest.alreadyInTargetState) return null;
 				return {
-					response: current,
+					response: latest.entry,
 					responses: await storage.readAiResponses(campaignSlug),
-					updated: await readUpdatedObjectForAiResponse(current),
+					updated: await readUpdatedObjectForAiResponse(latest.entry),
 				};
 			},
 			commit,
 		})) as { response: JsonRecord | null; responses: JsonRecord[]; updated: unknown };
 	}
+	await assertTargetCampaignMatchesResources(
+		entry,
+		selectedResources,
+		snapshotKey,
+		options.expectedCampaignSlug,
+	);
 	const executeRestore = async () => {
 		await writeSelectedAiResourceSnapshots(selectedResources, snapshotKey);
 		return commit();

@@ -543,9 +543,11 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			if (!image.base64 || !image.relativePath) continue;
 			const rel = path.posix.normalize(image.relativePath.replace(/\\/g, "/").replace(/^\/+/, ""));
 			const [prefix, ...parts] = rel.split("/");
+			const nestedRel = parts.filter(Boolean).join("/");
 			if (!prefix || prefix.startsWith(".") || prefix.includes(":")) continue;
 			const slug = slugMap.get(prefix) ?? prefix;
 			const rootFile = parts.length === 0;
+			if (!rootFile && !nestedRel) continue;
 			const key = slug.toLowerCase();
 			if (!jobs.has(key) && localCampaigns.has(key) && key !== "general") {
 				throw Object.assign(new Error("Shared images conflict with a local campaign."), { status: 409 });
@@ -1642,12 +1644,12 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		while (
 			!candidate ||
 			RESERVED_CAMPAIGN_SLUGS.has(candidate.toLowerCase()) ||
-			reservedSlugs.has(candidate)
+			reservedSlugs.has(candidate.toLowerCase())
 		) {
 			candidate = `${safeBase}-${counter}`;
 			counter += 1;
 		}
-		reservedSlugs.add(candidate);
+		reservedSlugs.add(candidate.toLowerCase());
 		return candidate;
 	}
 
@@ -1661,12 +1663,13 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		// Pass A: reserve valid non-reserved original meta.slug entries first
 		for (let i = 0; i < normalizedEntries.length; i += 1) {
 			const safeMetaSlug = extractSafeMetaSlug(normalizedEntries[i].meta);
+			const normalizedKey = safeMetaSlug.toLowerCase();
 			if (
 				safeMetaSlug &&
-				!RESERVED_CAMPAIGN_SLUGS.has(safeMetaSlug.toLowerCase()) &&
-				!allocatedSlugs.has(safeMetaSlug)
+				!RESERVED_CAMPAIGN_SLUGS.has(normalizedKey) &&
+				!allocatedSlugs.has(normalizedKey)
 			) {
-				allocatedSlugs.add(safeMetaSlug);
+				allocatedSlugs.add(normalizedKey);
 				targetSlugs[i] = safeMetaSlug;
 			}
 		}
@@ -1909,6 +1912,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			});
 		}
 		if (appData.bestiaryChats?.hasSection) {
+			db.run(`DELETE FROM ai_chats WHERE scope = ?`, "bestiary");
 			upsertAiChatsBatchToDb(
 				db,
 				"bestiary",

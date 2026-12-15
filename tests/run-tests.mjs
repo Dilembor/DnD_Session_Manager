@@ -82560,6 +82560,184 @@ await run("AI snapshots reject missing updates and destructive undo after manual
 	});
 });
 
+await run(
+	"Archive bestiary chat replacement, case-insensitive full restore, shared trailing-slash images, AI updatedAt/idempotency/delete guards, and export lock hold",
+	async () => {
+		const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const { createSqliteAiChatRepository } = require("../server/modules/ai/infrastructure/sqliteAiChatRepository.ts");
+		const { restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-post-audit-"));
+		try {
+			// 1. Stale bestiary chats cleared by replaceAllFromArchive and importApplicationDataArchiveBundle,
+			//    case-colliding Keep vs keep slugs isolated, trailing-slash shared directory entries ignored cleanly
+			const dir = path.join(tempRoot, "arc");
+			const arcStore = createSqliteStorage({ dataDir: dir });
+			await arcStore.initializeStorage();
+			try {
+				const chatRepo = createSqliteAiChatRepository({ storage: arcStore });
+				await chatRepo.create("bestiary", { id: "chat-stale", title: "Old" });
+				const restored = await arcStore.replaceAllFromArchive({
+					entries: [
+						{
+							bundle: { meta: { id: "k1", slug: "Keep", name: "Keep" } },
+							images: [{ relativePath: "a.png", base64: Buffer.from("one").toString("base64") }],
+						},
+						{
+							bundle: { meta: { id: "k2", slug: "keep", name: "keep" } },
+							images: [{ relativePath: "a.png", base64: Buffer.from("two").toString("base64") }],
+						},
+					],
+					applicationData: {
+						bestiaryAiChats: [],
+						bestiaryAiChatsMeta: { legacyHistoryMigrated: true },
+					},
+				});
+				const allocatedSlugs = restored.map((m) => String(m.slug));
+				assert.equal(new Set(allocatedSlugs.map((s) => s.toLowerCase())).size, 2);
+				assert.equal(await fs.readFile(path.join(dir, "images", allocatedSlugs[0], "a.png"), "utf8"), "one");
+				assert.equal(await fs.readFile(path.join(dir, "images", allocatedSlugs[1], "a.png"), "utf8"), "two");
+				assert.equal((await chatRepo.list("bestiary")).length, 0);
+
+				await chatRepo.create("bestiary", { id: "chat-to-replace", title: "Old 2" });
+				await arcStore.importApplicationDataArchiveBundle({
+					bestiaryAiChats: [{ id: "chat-fresh", title: "Fresh", messages: [] }],
+					bestiaryAiChatsMeta: { legacyHistoryMigrated: true },
+					images: [
+						{ relativePath: "general/", base64: Buffer.from("ignored").toString("base64") },
+						{ relativePath: "general/keep.png", base64: Buffer.from("kept").toString("base64") },
+					],
+				});
+				assert.deepEqual((await chatRepo.list("bestiary")).map((c) => c.id), ["chat-fresh"]);
+				assert.equal(await fs.readFile(path.join(dir, "images", "general", "keep.png"), "utf8"), "kept");
+
+				// backupCommands.exportAll and exportCampaignBundle under withArchiveLock do not deadlock
+				const cmds = createBackupCommands(createSqliteBackupRepository(arcStore));
+				const [allExport, singleExport] = await Promise.all([
+					cmds.exportAll(),
+					arcStore.withArchiveLock(() => arcStore.exportCampaignBundle(allocatedSlugs[0])),
+				]);
+				assert.equal(allExport.length, 2);
+				assert.equal(singleExport.meta.slug, allocatedSlugs[0]);
+			} finally {
+				arcStore.close();
+			}
+
+			// 2. AI snapshot undo with updatedAt, idempotent chatPlanVersion=1 Apply retry, and 409 on deleted campaign draft
+			await withTestSlug("ai-post-guards", async (slug) => {
+				await storage.writeCampaign(slug, { id: `c-${slug}`, slug, name: "PGuard", description: "Init" });
+				await storage.writeEntity(slug, "npc", "fox", {
+					id: "fox-u1",
+					slug: "fox",
+					firstName: "Fox",
+					updatedAt: "2026-01-01T00:00:00Z",
+				});
+				await storage.addAiResponse({
+					id: "r-ent-upd",
+					text: "create fox",
+					applyState: "applied",
+					path: { campaign: slug },
+					changes: {
+						resources: [{
+							kind: "entity",
+							campaign: slug,
+							type: "npc",
+							slug: "fox",
+							id: `entity:${slug}:npc:fox`,
+							before: null,
+							after: { id: "fox-u1", slug: "fox", firstName: "Fox", updatedAt: "2026-01-01T00:00:00Z" },
+						}],
+					},
+				});
+				await restoreAiResponseSnapshot(await storage.getAiResponse(slug, "r-ent-upd"), "before", { expectedCampaignSlug: slug });
+				await assert.rejects(() => storage.readEntity(slug, "npc", "fox"), { code: "ENOENT" });
+
+				await storage.writeSession(slug, "s1.json", {
+					id: "s1-u1",
+					name: "S1",
+					updatedAt: "2026-01-01T00:00:00Z",
+				});
+				await storage.addAiResponse({
+					id: "r-sess-upd",
+					text: "create s1",
+					applyState: "applied",
+					path: { campaign: slug, session: "s1.json" },
+					changes: {
+						resources: [{
+							kind: "session",
+							campaign: slug,
+							fileName: "s1.json",
+							id: `session:${slug}:s1.json`,
+							before: null,
+							after: { id: "s1-u1", name: "S1", updatedAt: "2026-01-01T00:00:00Z" },
+						}],
+					},
+				});
+				await restoreAiResponseSnapshot(await storage.getAiResponse(slug, "r-sess-upd"), "before", { expectedCampaignSlug: slug });
+				await assert.rejects(() => storage.readSession(slug, "s1.json"), { code: "ENOENT" });
+
+				// Idempotent retry of already-applied chatPlanVersion=1 creation after user edited field
+				await storage.writeEntity(slug, "npc", "wolf", {
+					id: "wolf-1",
+					slug: "wolf",
+					firstName: "Wolf",
+					notes: "User edited manually",
+				});
+				await storage.addAiResponse({
+					id: "r-chat-idem",
+					text: "create wolf",
+					applyState: "applied",
+					retryPayload: { chatPlanVersion: 1 },
+					path: { campaign: slug },
+					changes: {
+						resources: [{
+							kind: "entity",
+							campaign: slug,
+							type: "npc",
+							slug: "wolf",
+							id: `entity:${slug}:npc:wolf`,
+							before: null,
+							after: { id: "wolf-1", slug: "wolf", firstName: "Wolf", notes: "AI initial" },
+						}],
+					},
+				});
+				const idemRes = await restoreAiResponseSnapshot(await storage.getAiResponse(slug, "r-chat-idem"), "after", { expectedCampaignSlug: slug });
+				assert.equal(idemRes.response?.applyState, "applied");
+				assert.equal((await storage.readEntity(slug, "npc", "wolf")).notes, "User edited manually");
+
+				// Deleted campaign draft throws 409 and never recreates deleted campaign
+				const doomedSlug = `${slug}-doomed`;
+				await storage.writeCampaign(doomedSlug, { id: `c-${doomedSlug}`, slug: doomedSlug, name: "Doomed", description: "Old" });
+				await storage.addAiResponse({
+					id: "r-doomed",
+					text: "edit doomed",
+					applyState: "draft",
+					path: { campaign: doomedSlug },
+					changes: {
+						resources: [{
+							kind: "campaign",
+							campaign: doomedSlug,
+							id: `campaign:${doomedSlug}`,
+							before: { id: `c-${doomedSlug}`, slug: doomedSlug, name: "Doomed", description: "Old" },
+							after: { id: `c-${doomedSlug}`, slug: doomedSlug, name: "Doomed", description: "New" },
+						}],
+					},
+				});
+				const doomedEntry = await storage.getAiResponse(doomedSlug, "r-doomed");
+				await storage.deleteCampaignData(doomedSlug);
+				await assert.rejects(
+					() => restoreAiResponseSnapshot(doomedEntry, "after", { expectedCampaignSlug: doomedSlug }),
+					(err) => err?.status === 409,
+				);
+				assert.equal(await storage.campaignExists(doomedSlug), false);
+			});
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 
