@@ -292,27 +292,27 @@ class AiHistoryWriter {
 	}
 
 	buildRequestSnapshot(options: AnyRecord): AnyRecord {
-		return buildAiRequestSnapshot(options as never);
+		return buildAiRequestSnapshot(options);
 	}
 
 	formatGeneratedContent(generatedContent: unknown): string {
 		return formatGeneratedContentForHistory(generatedContent);
 	}
 
-	async addResponse(payload: AnyRecord): Promise<unknown> {
-		return storage.addAiResponse(payload);
+	async addResponse(payload: AnyRecord): Promise<AnyRecord> {
+		return storage.addAiResponse(payload) as Promise<AnyRecord>;
 	}
 
 	async addSavedOrEphemeral(
 		requestPayload: AnyRecord,
 		responsePayload: AnyRecord,
-	): Promise<unknown> {
-		return this.shouldSave(requestPayload)
+	): Promise<AnyRecord> {
+		return (this.shouldSave(requestPayload)
 			? storage.addAiResponse(responsePayload)
-			: this.createEphemeral(responsePayload);
+			: this.createEphemeral(responsePayload)) as Promise<AnyRecord>;
 	}
 
-	async savePending(payload: AnyRecord = {}): Promise<unknown> {
+	async savePending(payload: AnyRecord = {}): Promise<AnyRecord | null> {
 		if (!this.shouldSave(payload)) return null;
 		const path = getPendingHistoryPath(payload);
 		const campaignSlug = asText(path.campaign);
@@ -333,14 +333,14 @@ class AiHistoryWriter {
 				requestSnapshot,
 				clonePayload: (value) => this.cloneRetryPayload(value),
 			}),
-		);
+		) as Promise<AnyRecord | null>;
 	}
 
 	async saveFailed(
 		payload: AnyRecord = {},
 		error: unknown = undefined,
 		status: number | null = null,
-	): Promise<unknown> {
+	): Promise<AnyRecord | null> {
 		if (!this.shouldSave(payload)) return null;
 		const path = getFailedHistoryPath(payload);
 		const campaignSlug = asText(path.campaign);
@@ -363,23 +363,23 @@ class AiHistoryWriter {
 				status,
 				clonePayload: (value) => this.cloneRetryPayload(value),
 			}),
-		);
+		) as Promise<AnyRecord | null>;
 	}
 
-	async saveDraftParsed(options: AnyRecord): Promise<unknown> {
+	async saveDraftParsed(options: AnyRecord): Promise<AnyRecord> {
 		return saveDraftParsedAiResponse({
 			...options,
 			retryPayload:
 				options.retryPayload ?? this.cloneRetryPayload(options.payload),
-		} as never);
+		}) as Promise<AnyRecord>;
 	}
 
-	async saveParsed(options: AnyRecord): Promise<unknown> {
+	async saveParsed(options: AnyRecord): Promise<AnyRecord> {
 		return saveParsedAiResponse({
 			...options,
 			retryPayload:
 				options.retryPayload ?? this.cloneRetryPayload(options.payload),
-		} as never);
+		}) as Promise<AnyRecord>;
 	}
 }
 

@@ -21,6 +21,7 @@ export interface AiChangeResource {
 	names?: string[];
 	applyState?: string;
 	appliedAt?: string | null;
+	[key: string]: unknown;
 }
 
 interface CampaignBundleSession {
@@ -289,7 +290,7 @@ function createEmptyAiChangeSet(): {
 	summary: unknown;
 } {
 	const resources: AiChangeResource[] = [];
-	return { resources, summary: buildAiChangeSummary(resources as never) };
+	return { resources, summary: buildAiChangeSummary(resources) };
 }
 
 function createCampaignChangeResource(
@@ -476,7 +477,7 @@ function createAiChangeSet(resources: AiChangeResource[]): {
 	sortAiChangeResources(resources);
 	return {
 		resources,
-		summary: buildAiChangeSummary(resources as never),
+		summary: buildAiChangeSummary(resources),
 	};
 }
 
@@ -523,7 +524,7 @@ async function buildParsedAiChanges(
 				String(b.label || b.id || ""),
 			),
 		);
-		changes.summary = buildAiChangeSummary(changes.resources as never);
+		changes.summary = buildAiChangeSummary(changes.resources);
 	}
 	return changes;
 }
@@ -580,26 +581,27 @@ async function saveParsedAiResponse({
 	retryPayload = null,
 	extraChangeResources = [],
 }: {
-	beforeApplyBundle: CampaignBundle;
-	generatedContent: unknown;
-	path: AiResponsePath;
-	type: unknown;
-	modelName: unknown;
-	language: unknown;
-	userInstructions: unknown;
-	requestSnapshot: unknown;
+	beforeApplyBundle?: CampaignBundle | Record<string, unknown>;
+	generatedContent?: unknown;
+	path?: AiResponsePath | Record<string, unknown>;
+	type?: unknown;
+	modelName?: unknown;
+	language?: unknown;
+	userInstructions?: unknown;
+	requestSnapshot?: unknown;
 	retryPayload?: unknown;
 	extraChangeResources?: AiChangeResource[];
+	[key: string]: unknown;
 }): Promise<unknown> {
 	const changes = await buildParsedAiChanges(
-		beforeApplyBundle,
-		responsePath,
+		beforeApplyBundle as CampaignBundle | undefined,
+		(responsePath || {}) as AiResponsePath,
 		extraChangeResources,
 	);
 	return storage.addAiResponse(
 		buildParsedAiResponsePayload({
 			generatedContent,
-			path: responsePath,
+			path: (responsePath || {}) as AiResponsePath,
 			type,
 			modelName,
 			language,
@@ -626,29 +628,30 @@ async function saveDraftParsedAiResponse({
 	retryPayload = null,
 	extraChangeResources = [],
 }: {
-	beforeApplyBundle: CampaignBundle;
-	previewBundle?: CampaignBundle;
-	generatedContent: unknown;
-	path: AiResponsePath;
-	type: unknown;
-	modelName: unknown;
-	language: unknown;
-	userInstructions: unknown;
-	requestSnapshot: unknown;
+	beforeApplyBundle?: CampaignBundle | Record<string, unknown>;
+	previewBundle?: CampaignBundle | Record<string, unknown>;
+	generatedContent?: unknown;
+	path?: AiResponsePath | Record<string, unknown>;
+	type?: unknown;
+	modelName?: unknown;
+	language?: unknown;
+	userInstructions?: unknown;
+	requestSnapshot?: unknown;
 	retryPayload?: unknown;
 	extraChangeResources?: AiChangeResource[];
+	[key: string]: unknown;
 }): Promise<unknown> {
 	const changes = await buildParsedAiChanges(
-		beforeApplyBundle,
-		responsePath,
+		beforeApplyBundle as CampaignBundle | undefined,
+		(responsePath || {}) as AiResponsePath,
 		extraChangeResources,
-		previewBundle,
+		previewBundle as CampaignBundle | undefined,
 	);
 
 	const response = await storage.addAiResponse(
 		buildParsedAiResponsePayload({
 			generatedContent,
-			path: responsePath,
+			path: (responsePath || {}) as AiResponsePath,
 			type,
 			modelName,
 			language,
@@ -783,16 +786,52 @@ function requireSnapshotCampaign(resource: AiChangeResource): string {
 }
 
 async function restoreCampaignSnapshot({
+	resource,
 	campaignSlug,
 	snapshotValue,
 }: {
+	resource: AiChangeResource;
 	campaignSlug: string;
 	snapshotValue: unknown;
 }): Promise<void> {
 	if (snapshotValue === null) {
 		throw new Error("Campaign deletion cannot be restored from AI history.");
 	}
-	await storage.writeCampaign(campaignSlug, snapshotValue as JsonRecord);
+	if (!snapshotValue || typeof snapshotValue !== "object" || Array.isArray(snapshotValue)) {
+		await storage.writeCampaign(campaignSlug, snapshotValue as JsonRecord);
+		return;
+	}
+	const snapshot = snapshotValue as JsonRecord;
+	const existing = await storage.readCampaign(campaignSlug).catch(() => null);
+	const expectedId =
+		snapshot?.id ??
+		(resource.before as JsonRecord | null | undefined)?.id ??
+		(resource.after as JsonRecord | null | undefined)?.id;
+	if (
+		existing &&
+		existing.id !== undefined &&
+		existing.id !== null &&
+		expectedId !== undefined &&
+		expectedId !== null &&
+		String(existing.id) !== String(expectedId)
+	) {
+		throw Object.assign(
+			new Error("Target campaign identity does not match this AI snapshot."),
+			{ status: 409 },
+		);
+	}
+	let preserveExistingName = false;
+	if (existing?.name) {
+		const beforeName = (resource.before as JsonRecord | null | undefined)?.name;
+		const afterName = (resource.after as JsonRecord | null | undefined)?.name;
+		preserveExistingName = beforeName === afterName;
+	}
+	const hasSlug = Object.prototype.hasOwnProperty.call(snapshot, "slug");
+	await storage.writeCampaign(campaignSlug, {
+		...snapshot,
+		...(hasSlug ? { slug: campaignSlug } : {}),
+		...(preserveExistingName ? { name: existing!.name } : {}),
+	});
 }
 
 function getSnapshotSessionFileName(resource: AiChangeResource): string {
@@ -1032,11 +1071,11 @@ async function writePlanResource(
 	await writeAiResourceSnapshot(resource, snapshotValue);
 }
 
-const chatPlanJournal = createChatPlanJournal({
+const chatPlanJournal = createChatPlanJournal<AiChangeResource>({
 	root: path.join(storage.DATA_DIR, "_ai-plan-pending"),
-	storage: storage as never,
-	readResource: readPlanResource as never,
-	writeResource: writePlanResource as never,
+	storage,
+	readResource: readPlanResource,
+	writeResource: writePlanResource,
 	async isCommitted({ id, campaign, destination }) {
 		const entry = (await storage.getAiResponse(
 			campaign,
@@ -1049,17 +1088,19 @@ const chatPlanJournal = createChatPlanJournal({
 function recoverPendingChatPlans(
 	onConflict?: (error: StatusError) => void,
 ): Promise<unknown> {
-	return chatPlanJournal.recoverAll(onConflict as never);
+	return chatPlanJournal.recoverAll((error) => {
+		onConflict?.(error);
+	});
 }
 
 function rejectSavedChatPlan(
 	campaignSlug: string,
-	responseId: string | number,
+	responseId: unknown,
 ): Promise<unknown> {
 	return chatPlanJournal.afterRecovery(String(responseId), async () => {
 		const entry = (await storage.getAiResponse(
 			campaignSlug,
-			responseId,
+			String(responseId),
 		)) as AiResponseEntry | null;
 		if (entry?.applyState === "applied") {
 			throw createRestoreSelectionError(
@@ -1263,7 +1304,7 @@ function createPartialAiRestorePatch({
 		changes: {
 			...(entry.changes || {}),
 			resources: nextResources,
-			summary: buildAiChangeSummary(nextResources as never),
+			summary: buildAiChangeSummary(nextResources),
 		},
 		applyState: getPartialAiRestoreState(allApplied, allUndone),
 		appliedAt: allApplied || allUndone ? appliedAt : null,
@@ -1291,7 +1332,7 @@ function createFullyAppliedAiChanges(
 		resources: resources.map((resource) =>
 			projectFullyAppliedAiResource(resource, appliedAt),
 		),
-		summary: buildAiChangeSummary(resources as never),
+		summary: buildAiChangeSummary(resources),
 	};
 }
 
@@ -1368,14 +1409,67 @@ async function persistAiRestoreResult(
 	};
 }
 
-async function restoreAiResponseSnapshot(
+async function assertTargetCampaignMatchesResources(
 	entry: AiResponseEntry,
+	selectedResources: AiChangeResource[],
 	snapshotKey: "before" | "after",
-	options: { resourceIds?: unknown[] } = {},
-): Promise<unknown> {
+	expectedCampaignSlug?: string,
+): Promise<void> {
+	const entryCampaign = String(entry?.path?.campaign || "");
+	if (
+		expectedCampaignSlug &&
+		expectedCampaignSlug !== "bestiary" &&
+		entryCampaign &&
+		entryCampaign !== expectedCampaignSlug
+	) {
+		throw Object.assign(
+			new Error("AI response belongs to a different campaign."),
+			{ status: 409 },
+		);
+	}
+	for (const resource of selectedResources) {
+		if (resource.kind !== "campaign") continue;
+		const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
+		if (!targetSlug) continue;
+		const existing = await storage.readCampaign(targetSlug).catch(() => null);
+		if (!existing || existing.id === undefined || existing.id === null) {
+			continue;
+		}
+		const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
+		const expectedId =
+			snap?.id ??
+			(resource.before as JsonRecord | null | undefined)?.id ??
+			(resource.after as JsonRecord | null | undefined)?.id;
+		if (
+			expectedId !== undefined &&
+			expectedId !== null &&
+			String(existing.id) !== String(expectedId)
+		) {
+			throw Object.assign(
+				new Error("Target campaign identity does not match this AI snapshot."),
+				{ status: 409 },
+			);
+		}
+	}
+}
+
+async function restoreAiResponseSnapshot(
+	rawEntry: JsonRecord,
+	snapshotKey: "before" | "after",
+	options: { resourceIds?: unknown; expectedCampaignSlug?: string } = {},
+): Promise<{ response: JsonRecord | null; responses: JsonRecord[]; updated: unknown }> {
+	const entry = rawEntry as AiResponseEntry;
 	const resources = getAiRestoreResources(entry);
-	const resourceIds = getSelectedAiResourceIds(options);
+	const resourceIds = getSelectedAiResourceIds({
+		resourceIds: Array.isArray(options.resourceIds) ? options.resourceIds : undefined,
+	});
 	const selectedResources = selectAiRestoreResources(resources, resourceIds);
+	await assertTargetCampaignMatchesResources(
+		entry,
+		selectedResources,
+		snapshotKey,
+		options.expectedCampaignSlug,
+	);
 	const campaignSlug = String(entry?.path?.campaign || "");
 	const commit = () =>
 		persistAiRestoreResult(
@@ -1395,11 +1489,11 @@ async function restoreAiResponseSnapshot(
 				"This AI plan must be applied or undone as a group.",
 			);
 		}
-		return chatPlanJournal.execute({
+		return (await chatPlanJournal.execute({
 			id: String(entry.id),
 			campaign: campaignSlug,
 			destination: snapshotKey,
-			resources: buildPlanJournalResources(selectedResources) as never,
+			resources: buildPlanJournalResources(selectedResources),
 			async prepare() {
 				const current = (await storage.getAiResponse(
 					campaignSlug,
@@ -1423,16 +1517,16 @@ async function restoreAiResponseSnapshot(
 				}
 				if (current.applyState !== getAiRestoreState(snapshotKey)) return null;
 				return {
-					response: current as never,
-					responses: (await storage.readAiResponses(campaignSlug)) as never,
+					response: current,
+					responses: await storage.readAiResponses(campaignSlug),
 					updated: await readUpdatedObjectForAiResponse(current),
 				};
 			},
 			commit,
-		});
+		})) as { response: JsonRecord | null; responses: JsonRecord[]; updated: unknown };
 	}
 	await writeSelectedAiResourceSnapshots(selectedResources, snapshotKey);
-	return commit();
+	return commit() as Promise<{ response: JsonRecord | null; responses: JsonRecord[]; updated: unknown }>;
 }
 
 export {

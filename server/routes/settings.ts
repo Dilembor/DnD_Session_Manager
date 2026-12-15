@@ -21,7 +21,7 @@ const storageOverviewCommands = createStorageOverviewCommands(
 );
 const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const databaseUpdateCommands = createDatabaseUpdateCommands({
-	runStep: createScriptDatabaseUpdateRunner({ rootDir }) as never,
+	runStep: createScriptDatabaseUpdateRunner({ rootDir }),
 	readDatabaseFingerprint: createDatabaseFingerprintReader(rootDir),
 });
 
@@ -53,10 +53,11 @@ router.delete("/storage/ai-history", async (req, res, next) => {
 	try {
 		res.json(
 			await storageOverviewCommands.clearAiHistory({
-				scope: (req.query?.scope ?? req.body?.scope) as never,
-				campaignSlug: (req.query?.campaign ??
+				scope: req.query?.scope ?? req.body?.scope,
+				campaignSlug:
+					req.query?.campaign ??
 					req.body?.campaignSlug ??
-					req.body?.campaign) as never,
+					req.body?.campaign,
 			}),
 		);
 	} catch (error) {

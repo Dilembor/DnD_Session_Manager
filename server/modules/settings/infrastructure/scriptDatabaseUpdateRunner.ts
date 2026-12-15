@@ -87,7 +87,7 @@ export function createScriptDatabaseUpdateRunner({
 		onLog,
 	}: {
 		stepId?: string;
-		onProgress?: (progress: unknown) => void;
+		onProgress?: (progress: Record<string, unknown>) => void;
 		onLog?: (entry: { stream: "stdout" | "stderr"; text: string }) => void;
 	} = {}): Promise<{ exitCode: number }> {
 		const scriptRelativePath = stepId ? DATABASE_UPDATE_STEPS[stepId] : undefined;

@@ -12,7 +12,7 @@ export interface AiHistoryRepository {
 	list(campaignSlug: string): Promise<AiHistoryEntry[]>;
 	stats(campaignSlug: string): Promise<AiHistoryStats>;
 	get(campaignSlug: string, id: AiHistoryId): Promise<AiHistoryEntry | null>;
-	add(entry: AiHistoryEntry): Promise<AiHistoryEntry>;
+	add(entry: Record<string, unknown>): Promise<AiHistoryEntry>;
 	update(
 		campaignSlug: string,
 		id: AiHistoryId,

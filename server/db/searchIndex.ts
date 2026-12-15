@@ -135,14 +135,28 @@ function replaceFtsRow(
 	title: string,
 	body: string,
 ): void {
-	db.run(
-		`DELETE FROM search_fts WHERE campaign_slug = ? AND resource_type = ? AND resource_key = ?`,
+	const existing = db.get<{ id: number }>(
+		`SELECT id FROM search_fts_docs WHERE campaign_slug = ? AND resource_type = ? AND resource_key = ?`,
 		campaignSlug,
 		resourceType,
 		resourceKey,
 	);
+	let rowId: number | bigint;
+	if (existing) {
+		rowId = existing.id;
+		db.run(`DELETE FROM search_fts WHERE rowid = ?`, rowId);
+	} else {
+		const inserted = db.run(
+			`INSERT INTO search_fts_docs (campaign_slug, resource_type, resource_key) VALUES (?, ?, ?)`,
+			campaignSlug,
+			resourceType,
+			resourceKey,
+		);
+		rowId = inserted.lastInsertRowid;
+	}
 	db.run(
-		`INSERT INTO search_fts (campaign_slug, resource_type, resource_key, title, body) VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO search_fts (rowid, campaign_slug, resource_type, resource_key, title, body) VALUES (?, ?, ?, ?, ?, ?)`,
+		rowId,
 		campaignSlug,
 		resourceType,
 		resourceKey,
@@ -187,6 +201,17 @@ export function deleteFtsResource(
 	resourceType: string,
 	resourceKey: string,
 ): void {
+	const existing = db.get<{ id: number }>(
+		`SELECT id FROM search_fts_docs WHERE campaign_slug = ? AND resource_type = ? AND resource_key = ?`,
+		campaignSlug,
+		resourceType,
+		resourceKey,
+	);
+	if (existing) {
+		db.run(`DELETE FROM search_fts WHERE rowid = ?`, existing.id);
+		db.run(`DELETE FROM search_fts_docs WHERE id = ?`, existing.id);
+		return;
+	}
 	db.run(
 		`DELETE FROM search_fts WHERE campaign_slug = ? AND resource_type = ? AND resource_key = ?`,
 		campaignSlug,
@@ -196,7 +221,58 @@ export function deleteFtsResource(
 }
 
 export function deleteCampaignFts(db: SqliteDatabase, campaignSlug: string): void {
-	db.run(`DELETE FROM search_fts WHERE campaign_slug = ?`, campaignSlug);
+	const rows = db.all<{ id: number }>(
+		`SELECT id FROM search_fts_docs WHERE campaign_slug = ?`,
+		campaignSlug,
+	);
+	for (const row of rows) {
+		db.run(`DELETE FROM search_fts WHERE rowid = ?`, row.id);
+	}
+	db.run(`DELETE FROM search_fts_docs WHERE campaign_slug = ?`, campaignSlug);
+	if (rows.length === 0) {
+		db.run(`DELETE FROM search_fts WHERE campaign_slug = ?`, campaignSlug);
+	}
+}
+
+export function rebuildAllFtsIndex(db: SqliteDatabase): void {
+	db.transaction(() => {
+		db.exec(`DELETE FROM search_fts; DELETE FROM search_fts_docs;`);
+		for (const row of db.all<{ slug: string; data_json: string }>(
+			`SELECT slug, data_json FROM campaigns`,
+		)) {
+			upsertCampaignFts(
+				db,
+				row.slug,
+				JSON.parse(row.data_json) as Record<string, unknown>,
+			);
+		}
+		for (const row of db.all<{
+			campaign_slug: string;
+			type: string;
+			slug: string;
+			data_json: string;
+		}>(`SELECT campaign_slug, type, slug, data_json FROM campaign_entities`)) {
+			upsertEntityFts(
+				db,
+				row.campaign_slug,
+				row.type,
+				row.slug,
+				JSON.parse(row.data_json) as Record<string, unknown>,
+			);
+		}
+		for (const row of db.all<{
+			campaign_slug: string;
+			file_name: string;
+			data_json: string;
+		}>(`SELECT campaign_slug, file_name, data_json FROM sessions`)) {
+			upsertSessionFts(
+				db,
+				row.campaign_slug,
+				row.file_name,
+				JSON.parse(row.data_json) as Record<string, unknown>,
+			);
+		}
+	});
 }
 
 export function reindexCampaignFts(db: SqliteDatabase, campaignSlug: string): void {

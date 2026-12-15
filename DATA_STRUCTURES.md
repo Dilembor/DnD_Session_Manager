@@ -14,7 +14,7 @@ data/
 ```
 
 Structured records live in `data/prm.sqlite` managed via Node's built-in `node:sqlite`:
-- `schema_meta`: schema version and one-time legacy migration receipt (`migration_v1`).
+- `schema_meta`: schema version (currently `3`) and one-time legacy migration receipt (`json_to_sqlite_v1`, using two-phase `stage: "pending_backup"` crash recovery).
 - `campaigns`: campaign rows (`slug`, `id`, `name`, `sort_order`, `completed`, `completed_at`, `created_at`, `data_json`).
 - `campaign_entities`: PCs, NPCs, and locations (`campaign_slug`, `type`, `slug`, `id`, `sort_order`, `display_name`, `data_json`, `ON DELETE CASCADE`).
 - `sessions`: session records (`campaign_slug`, `file_name`, `id`, `name`, `sort_order`, `created_at`, `data_json`, `ON DELETE CASCADE`).
@@ -23,7 +23,7 @@ Structured records live in `data/prm.sqlite` managed via Node's built-in `node:s
 - `settings`: application settings (`key`, `value_json`).
 - `ai_responses`, `ai_chats`, `ai_chats_meta`, `ai_plan_journals`: scoped AI response history, chat sessions, migration flags, and recovery journals.
 - `history_journals`, `history_pending`, `history_tombstones`: durable undo/redo stacks, pending operation records, and lifecycle snapshots.
-- `search_fts`: FTS5 virtual full-text search index over Ukrainian/English campaign, entity, and session text.
+- `search_fts`, `search_fts_docs`: FTS5 virtual full-text search index over Ukrainian/English campaign, entity, and session text plus its O(log N) rowid lookup table.
 
 Logical record paths below (e.g. `_campaign.json`, `sessions/<fileName>`, `characters/<slug>/info.json`) correspond to virtual resource keys used by exports, archives, and AI history snapshots. Existing legacy JSON files under `data/` are imported once into `prm.sqlite` on startup and moved under `_migration-backups/`. In code and API calls, `fileName` means the session key including `.json`. Empty collections may have zero rows.
 
@@ -142,7 +142,7 @@ Settings storage owns defaults, recovery, and normalization. Individual campaign
 | `_history-pending/<scope>/` | Temporary transaction recovery snapshots. Gzip JSON files are keyed by transaction, with optional directory snapshots in `<transaction>.trees/`. |
 | `_ai-plan-pending/<responseId>.json` | Recovery journal for applying or undoing a typed AI plan. It records source and destination snapshots until AI history confirms the operation. Recovery retains a journal if a resource has a conflicting external edit. |
 | `_history-tombstones/<transaction>/` | Gzip JSON snapshots for lifecycle undo/redo. A tree archive stores version, location, existence, fingerprint, and typed relative entries, with base64 file bytes or a symlink target where applicable. |
-| `_schema.json`, `_migration-backups/` | Optional legacy migration metadata and its recorded backups. The receipt has `version`, `appliedAt`, and `migrations[]` with version, name, backup paths, and timestamp. It does not define the content schema. |
+| `_schema.json`, `_migration-backups/` | Legacy file-based migration metadata and archived JSON backups moved during the one-time SQLite migration (`schema_meta.json_to_sqlite_v1`). |
 
 These records are maintained in SQLite by storage and recovery code (`schema_meta`, `ai_responses`, `ai_chats`, `ai_plan_journals`, `history_journals`, `history_pending`, `history_tombstones`). Leave them out of generated campaign content. See the [history repository](server/modules/history/infrastructure/sqliteHistoryRepository.ts), [journal normalization](server/modules/history/application/historyStack.ts), and [Bestiary AI history migration](server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts).
 

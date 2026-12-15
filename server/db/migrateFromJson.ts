@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
+import { canonicalizeLegacyHistoryTreesInDb } from "../modules/history/infrastructure/campaignTreeCanonical.ts";
 import type { SqliteDatabase } from "./sqliteClient.ts";
 import {
 	upsertCampaignFts,
@@ -13,6 +15,12 @@ import {
 const gunzip = promisify(zlib.gunzip);
 
 export const JSON_TO_SQLITE_MIGRATION_KEY = "json_to_sqlite_v1";
+
+export interface MigrationSkippedFile {
+	path: string;
+	kind: string;
+	error: string;
+}
 
 export interface MigrationCounts {
 	campaigns: number;
@@ -33,8 +41,11 @@ export interface MigrationReceipt {
 	version: number;
 	migrated: boolean;
 	reason?: string;
+	stage?: "pending_backup" | "completed";
 	appliedAt: string;
 	backupDir?: string;
+	pendingBackupEntries?: string[];
+	skippedFiles?: MigrationSkippedFile[];
 	counts: MigrationCounts;
 }
 
@@ -131,6 +142,46 @@ function isRestoreArtifactName(name: string): boolean {
 	return /^\..+\.history-restore-[a-f0-9]+\.(stage|previous)$/.test(name);
 }
 
+function recordSkipped(
+	dataDir: string,
+	fullPath: string,
+	kind: string,
+	error: unknown,
+	out: MigrationSkippedFile[],
+): void {
+	const rel = path.relative(dataDir, fullPath).replace(/\\/g, "/") || path.basename(fullPath);
+	const message = error instanceof Error ? error.message : String(error);
+	out.push({ path: rel, kind, error: message });
+}
+
+async function isTraversableDirectory(
+	dataDir: string,
+	fullPath: string,
+	entry: Dirent,
+	kind: string,
+	visitedRealPaths: Set<string>,
+	skippedFiles: MigrationSkippedFile[],
+): Promise<boolean> {
+	try {
+		let isDir = entry.isDirectory();
+		if (!isDir) {
+			if (!entry.isSymbolicLink()) return false;
+			const stats = await fs.stat(fullPath);
+			isDir = stats.isDirectory();
+			if (!isDir) return false;
+		}
+		const real = await fs.realpath(fullPath);
+		if (visitedRealPaths.has(real)) return false;
+		visitedRealPaths.add(real);
+		return true;
+	} catch (error) {
+		if (entry.isSymbolicLink()) {
+			recordSkipped(dataDir, fullPath, kind, error, skippedFiles);
+		}
+		return false;
+	}
+}
+
 interface CollectedLegacyData {
 	campaigns: Array<{
 		slug: string;
@@ -153,6 +204,7 @@ interface CollectedLegacyData {
 	historyPending: Array<{ scope: string; transactionId: string; key: string; data: unknown }>;
 	historyTombstones: Array<{ transactionId: string; key: string; kind: string; data: unknown }>;
 	presentEntries: string[];
+	skippedFiles: MigrationSkippedFile[];
 }
 
 function parseAiChatsDoc(raw: unknown): { chats: Record<string, unknown>[]; legacyHistoryMigrated: boolean } {
@@ -187,8 +239,10 @@ function extractAiResponsesList(
 }
 
 async function readPendingHistoryDir(
+	dataDir: string,
 	pendingRoot: string,
 	out: Array<{ scope: string; transactionId: string; key: string; data: unknown }>,
+	skippedFiles: MigrationSkippedFile[],
 ): Promise<void> {
 	if (!(await pathExists(pendingRoot))) return;
 	const scopeDirs = await fs.readdir(pendingRoot, { withFileTypes: true });
@@ -205,11 +259,12 @@ async function readPendingHistoryDir(
 		for (const entry of entries) {
 			if (entry.isFile() && entry.name.endsWith(".json.gz")) {
 				const transactionId = entry.name.slice(0, -".json.gz".length);
+				const filePath = path.join(scopeDir, entry.name);
 				try {
-					const data = await readJsonGzSafe(path.join(scopeDir, entry.name));
+					const data = await readJsonGzSafe(filePath);
 					out.push({ scope, transactionId, key: "", data });
-				} catch {
-					// Skip corrupted pending recovery artifact.
+				} catch (error) {
+					recordSkipped(dataDir, filePath, "history-pending", error, skippedFiles);
 				}
 			} else if (entry.isDirectory() && entry.name.endsWith(".trees")) {
 				const transactionId = entry.name.slice(0, -".trees".length);
@@ -218,11 +273,12 @@ async function readPendingHistoryDir(
 				for (const treeFile of treeFiles) {
 					if (!treeFile.isFile() || !treeFile.name.endsWith(".tree.json.gz")) continue;
 					const key = treeFile.name.slice(0, -".tree.json.gz".length);
+					const filePath = path.join(treeDir, treeFile.name);
 					try {
-						const data = await readJsonGzSafe(path.join(treeDir, treeFile.name));
+						const data = await readJsonGzSafe(filePath);
 						out.push({ scope, transactionId, key, data });
-					} catch {
-						// Skip corrupted pending tree archive.
+					} catch (error) {
+						recordSkipped(dataDir, filePath, "history-pending-tree", error, skippedFiles);
 					}
 				}
 			}
@@ -231,8 +287,10 @@ async function readPendingHistoryDir(
 }
 
 async function readTombstonesDir(
+	dataDir: string,
 	tombstonesRoot: string,
 	out: Array<{ transactionId: string; key: string; kind: string; data: unknown }>,
+	skippedFiles: MigrationSkippedFile[],
 ): Promise<void> {
 	if (!(await pathExists(tombstonesRoot))) return;
 	const txDirs = await fs.readdir(tombstonesRoot, { withFileTypes: true });
@@ -243,21 +301,22 @@ async function readTombstonesDir(
 		const files = await fs.readdir(txDir, { withFileTypes: true });
 		for (const file of files) {
 			if (!file.isFile()) continue;
+			const filePath = path.join(txDir, file.name);
 			if (file.name.endsWith(".tree.json.gz")) {
 				const key = file.name.slice(0, -".tree.json.gz".length);
 				try {
-					const data = await readJsonGzSafe(path.join(txDir, file.name));
+					const data = await readJsonGzSafe(filePath);
 					out.push({ transactionId, key, kind: "tree", data });
-				} catch {
-					// Skip corrupted tombstone tree archive.
+				} catch (error) {
+					recordSkipped(dataDir, filePath, "history-tombstone-tree", error, skippedFiles);
 				}
 			} else if (file.name.endsWith(".json.gz")) {
 				const key = file.name.slice(0, -".json.gz".length);
 				try {
-					const data = await readJsonGzSafe(path.join(txDir, file.name));
+					const data = await readJsonGzSafe(filePath);
 					out.push({ transactionId, key, kind: "snapshot", data });
-				} catch {
-					// Skip corrupted tombstone snapshot.
+				} catch (error) {
+					recordSkipped(dataDir, filePath, "history-tombstone", error, skippedFiles);
 				}
 			}
 		}
@@ -288,6 +347,7 @@ async function collectLegacyData(
 		historyPending: [],
 		historyTombstones: [],
 		presentEntries,
+		skippedFiles: [],
 	};
 
 	if (presentEntries.length === 0) {
@@ -302,8 +362,8 @@ async function collectLegacyData(
 			if (raw) {
 				collected.settings = options.normalizeSettings ? options.normalizeSettings(raw) : raw;
 			}
-		} catch {
-			// Ignore malformed settings file; defaults apply.
+		} catch (error) {
+			recordSkipped(dataDir, settingsPath, "settings", error, collected.skippedFiles);
 		}
 	}
 
@@ -332,8 +392,8 @@ async function collectLegacyData(
 				seenIds.add(id);
 				collected.customMonsters.push({ ...normalized, id, name, source: "CUSTOM" });
 			}
-		} catch {
-			// Skip unreadable custom bestiary.
+		} catch (error) {
+			recordSkipped(dataDir, bestiaryPath, "custom-bestiary", error, collected.skippedFiles);
 		}
 	}
 
@@ -356,8 +416,8 @@ async function collectLegacyData(
 					collected.favorites.push({ source, name });
 				}
 			}
-		} catch {
-			// Skip unreadable favorites.
+		} catch (error) {
+			recordSkipped(dataDir, favoritesPath, "favorites", error, collected.skippedFiles);
 		}
 	}
 
@@ -375,8 +435,14 @@ async function collectLegacyData(
 				await readJsonSafe(chosenBestiaryAiPath),
 				options.normalizeAiResponses,
 			);
-		} catch {
-			// Skip unreadable bestiary AI responses.
+		} catch (error) {
+			recordSkipped(
+				dataDir,
+				chosenBestiaryAiPath,
+				"bestiary-ai-responses",
+				error,
+				collected.skippedFiles,
+			);
 		}
 	}
 
@@ -387,8 +453,14 @@ async function collectLegacyData(
 			const parsed = parseAiChatsDoc(await readRawJsonSafe(bestiaryChatsPath));
 			collected.bestiaryAiChats = parsed.chats;
 			collected.bestiaryLegacyChatMigrated = parsed.legacyHistoryMigrated;
-		} catch {
-			// Skip unreadable bestiary chats.
+		} catch (error) {
+			recordSkipped(
+				dataDir,
+				bestiaryChatsPath,
+				"bestiary-ai-chats",
+				error,
+				collected.skippedFiles,
+			);
 		}
 	}
 
@@ -398,8 +470,14 @@ async function collectLegacyData(
 		try {
 			const raw = asRecord(await readRawJsonSafe(appHistoryPath));
 			if (raw) collected.applicationHistory = raw;
-		} catch {
-			// Skip unreadable app history.
+		} catch (error) {
+			recordSkipped(
+				dataDir,
+				appHistoryPath,
+				"application-history",
+				error,
+				collected.skippedFiles,
+			);
 		}
 	}
 
@@ -409,36 +487,61 @@ async function collectLegacyData(
 		const entries = await fs.readdir(aiPlanPendingDir, { withFileTypes: true });
 		for (const entry of entries) {
 			if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+			const filePath = path.join(aiPlanPendingDir, entry.name);
 			try {
-				const raw = asRecord(await readRawJsonSafe(path.join(aiPlanPendingDir, entry.name)));
+				const raw = asRecord(await readRawJsonSafe(filePath));
 				if (!raw) continue;
 				const id = String(raw.id || decodeURIComponent(entry.name.slice(0, -".json".length)));
 				const campaign = String(raw.campaign || "");
 				collected.aiPlanJournals.push({ id, campaign, data: raw });
-			} catch {
-				// Skip unreadable plan journal.
+			} catch (error) {
+				recordSkipped(dataDir, filePath, "ai-plan-journal", error, collected.skippedFiles);
 			}
 		}
 	}
 
-	await readPendingHistoryDir(path.join(dataDir, "_history-pending"), collected.historyPending);
-	await readTombstonesDir(path.join(dataDir, "_history-tombstones"), collected.historyTombstones);
+	await readPendingHistoryDir(
+		dataDir,
+		path.join(dataDir, "_history-pending"),
+		collected.historyPending,
+		collected.skippedFiles,
+	);
+	await readTombstonesDir(
+		dataDir,
+		path.join(dataDir, "_history-tombstones"),
+		collected.historyTombstones,
+		collected.skippedFiles,
+	);
 
 	// Campaigns
 	const campaignsDir = path.join(dataDir, "campaigns");
 	if (await pathExists(campaignsDir)) {
+		const visitedCampaignRoots = new Set<string>();
 		const campaignEntries = await fs.readdir(campaignsDir, { withFileTypes: true });
 		for (const entry of campaignEntries) {
-			if (!entry.isDirectory() || isRestoreArtifactName(entry.name)) continue;
+			if (isRestoreArtifactName(entry.name)) continue;
 			const slug = entry.name;
 			const campaignRoot = path.join(campaignsDir, slug);
+			if (
+				!(await isTraversableDirectory(
+					dataDir,
+					campaignRoot,
+					entry,
+					"campaign-directory",
+					visitedCampaignRoots,
+					collected.skippedFiles,
+				))
+			) {
+				continue;
+			}
 			const metaPath = path.join(campaignRoot, "_campaign.json");
 			if (!(await pathExists(metaPath))) continue;
 
 			let meta: Record<string, unknown> | null = null;
 			try {
 				meta = asRecord(await readJsonSafe(metaPath));
-			} catch {
+			} catch (error) {
+				recordSkipped(dataDir, metaPath, "campaign-meta", error, collected.skippedFiles);
 				continue;
 			}
 			if (!meta) continue;
@@ -447,10 +550,23 @@ async function collectLegacyData(
 			for (const type of ENTITY_TYPES) {
 				const typeDir = path.join(campaignRoot, type);
 				if (!(await pathExists(typeDir))) continue;
+				const visitedEntityDirs = new Set<string>();
 				const entityEntries = await fs.readdir(typeDir, { withFileTypes: true });
 				for (const entityEntry of entityEntries) {
-					if (!entityEntry.isDirectory()) continue;
-					const infoPath = path.join(typeDir, entityEntry.name, "info.json");
+					const entityDirPath = path.join(typeDir, entityEntry.name);
+					if (
+						!(await isTraversableDirectory(
+							dataDir,
+							entityDirPath,
+							entityEntry,
+							`entity-directory:${type}`,
+							visitedEntityDirs,
+							collected.skippedFiles,
+						))
+					) {
+						continue;
+					}
+					const infoPath = path.join(entityDirPath, "info.json");
 					if (!(await pathExists(infoPath))) continue;
 					try {
 						const entityData = asRecord(await readJsonSafe(infoPath));
@@ -461,8 +577,8 @@ async function collectLegacyData(
 								data: { ...entityData, slug: entityEntry.name },
 							});
 						}
-					} catch {
-						// Skip corrupted entity JSON.
+					} catch (error) {
+						recordSkipped(dataDir, infoPath, `entity:${type}`, error, collected.skippedFiles);
 					}
 				}
 			}
@@ -473,18 +589,17 @@ async function collectLegacyData(
 				const sessionEntries = await fs.readdir(sessionsDir, { withFileTypes: true });
 				for (const sessionEntry of sessionEntries) {
 					if (!sessionEntry.isFile() || !sessionEntry.name.endsWith(".json")) continue;
+					const sessionFilePath = path.join(sessionsDir, sessionEntry.name);
 					try {
-						const sessionData = asRecord(
-							await readJsonSafe(path.join(sessionsDir, sessionEntry.name)),
-						);
+						const sessionData = asRecord(await readJsonSafe(sessionFilePath));
 						if (sessionData) {
 							sessions.push({
 								fileName: sessionEntry.name,
 								data: sessionData,
 							});
 						}
-					} catch {
-						// Skip corrupted session JSON.
+					} catch (error) {
+						recordSkipped(dataDir, sessionFilePath, "session", error, collected.skippedFiles);
 					}
 				}
 			}
@@ -497,7 +612,14 @@ async function collectLegacyData(
 						await readJsonSafe(aiResponsesFile),
 						options.normalizeAiResponses,
 					);
-				} catch {
+				} catch (error) {
+					recordSkipped(
+						dataDir,
+						aiResponsesFile,
+						"campaign-ai-responses",
+						error,
+						collected.skippedFiles,
+					);
 					aiResponses = [];
 				}
 			}
@@ -510,7 +632,14 @@ async function collectLegacyData(
 					const parsed = parseAiChatsDoc(await readRawJsonSafe(aiChatsFile));
 					aiChats = parsed.chats;
 					legacyChatMigrated = parsed.legacyHistoryMigrated;
-				} catch {
+				} catch (error) {
+					recordSkipped(
+						dataDir,
+						aiChatsFile,
+						"campaign-ai-chats",
+						error,
+						collected.skippedFiles,
+					);
 					aiChats = [];
 				}
 			}
@@ -520,7 +649,14 @@ async function collectLegacyData(
 			if (await pathExists(changeHistoryFile)) {
 				try {
 					changeHistory = asRecord(await readRawJsonSafe(changeHistoryFile));
-				} catch {
+				} catch (error) {
+					recordSkipped(
+						dataDir,
+						changeHistoryFile,
+						"campaign-history",
+						error,
+						collected.skippedFiles,
+					);
 					changeHistory = null;
 				}
 			}
@@ -558,6 +694,42 @@ function emptyCounts(): MigrationCounts {
 	};
 }
 
+async function completePendingBackupMove(
+	dataDir: string,
+	db: SqliteDatabase,
+	receipt: MigrationReceipt,
+): Promise<MigrationReceipt> {
+	const backupDir = receipt.backupDir;
+	const entries = Array.isArray(receipt.pendingBackupEntries)
+		? receipt.pendingBackupEntries
+		: [];
+	if (backupDir && entries.length > 0) {
+		await fs.mkdir(backupDir, { recursive: true });
+		for (const entryName of entries) {
+			const sourcePath = path.join(dataDir, entryName);
+			const destPath = path.join(backupDir, entryName);
+			if (await pathExists(sourcePath)) {
+				await renameWithRetry(sourcePath, destPath);
+			}
+		}
+	}
+	const completedReceipt: MigrationReceipt = {
+		version: receipt.version,
+		migrated: receipt.migrated,
+		stage: "completed",
+		appliedAt: receipt.appliedAt,
+		...(backupDir ? { backupDir } : {}),
+		...(receipt.skippedFiles?.length ? { skippedFiles: receipt.skippedFiles } : {}),
+		counts: receipt.counts,
+	};
+	db.run(
+		`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+		JSON_TO_SQLITE_MIGRATION_KEY,
+		JSON.stringify(completedReceipt),
+	);
+	return completedReceipt;
+}
+
 export async function migrateLegacyJsonToSqlite(
 	options: MigrateLegacyJsonOptions,
 ): Promise<MigrationReceipt> {
@@ -567,7 +739,11 @@ export async function migrateLegacyJsonToSqlite(
 		JSON_TO_SQLITE_MIGRATION_KEY,
 	);
 	if (existing) {
-		return JSON.parse(existing.value_json) as MigrationReceipt;
+		const existingReceipt = JSON.parse(existing.value_json) as MigrationReceipt;
+		if (existingReceipt.stage === "pending_backup") {
+			return completePendingBackupMove(dataDir, db, existingReceipt);
+		}
+		return existingReceipt;
 	}
 
 	const collected = await collectLegacyData(dataDir, options);
@@ -578,6 +754,7 @@ export async function migrateLegacyJsonToSqlite(
 			version: 1,
 			migrated: false,
 			reason: "fresh_install",
+			stage: "completed",
 			appliedAt,
 			counts: emptyCounts(),
 		};
@@ -590,6 +767,18 @@ export async function migrateLegacyJsonToSqlite(
 	}
 
 	const counts = emptyCounts();
+	const backupStamp = appliedAt.replace(/[:.]/g, "-");
+	const backupDir = path.join(dataDir, "_migration-backups", `json-to-sqlite-${backupStamp}`);
+	const pendingReceipt: MigrationReceipt = {
+		version: 1,
+		migrated: true,
+		stage: "pending_backup",
+		appliedAt,
+		backupDir,
+		pendingBackupEntries: [...collected.presentEntries],
+		...(collected.skippedFiles.length ? { skippedFiles: collected.skippedFiles } : {}),
+		counts,
+	};
 
 	db.transaction(() => {
 		if (collected.settings) {
@@ -835,6 +1024,10 @@ export async function migrateLegacyJsonToSqlite(
 			}
 		}
 
+		canonicalizeLegacyHistoryTreesInDb(db, {
+			normalizeAiResponses: options.normalizeAiResponses,
+		});
+
 		// Verify counts inside transaction before committing
 		const dbCampaigns = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM campaigns`)?.count ?? 0;
 		const dbEntities = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM campaign_entities`)?.count ?? 0;
@@ -848,30 +1041,20 @@ export async function migrateLegacyJsonToSqlite(
 		) {
 			throw new Error("SQLite migration count verification failed.");
 		}
+
+		db.run(
+			`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+			JSON_TO_SQLITE_MIGRATION_KEY,
+			JSON.stringify(pendingReceipt),
+		);
 	});
 
-	const backupStamp = appliedAt.replace(/[:.]/g, "-");
-	const backupDir = path.join(dataDir, "_migration-backups", `json-to-sqlite-${backupStamp}`);
-	await fs.mkdir(backupDir, { recursive: true });
-	for (const entryName of collected.presentEntries) {
-		const sourcePath = path.join(dataDir, entryName);
-		const destPath = path.join(backupDir, entryName);
-		if (await pathExists(sourcePath)) {
-			await renameWithRetry(sourcePath, destPath);
-		}
+	if (collected.skippedFiles.length > 0) {
+		console.warn(
+			`[SQLite migration] Skipped ${collected.skippedFiles.length} unreadable legacy file(s):`,
+			collected.skippedFiles.map((entry) => `${entry.path} (${entry.kind})`).join(", "),
+		);
 	}
 
-	const receipt: MigrationReceipt = {
-		version: 1,
-		migrated: true,
-		appliedAt,
-		backupDir,
-		counts,
-	};
-	db.run(
-		`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
-		JSON_TO_SQLITE_MIGRATION_KEY,
-		JSON.stringify(receipt),
-	);
-	return receipt;
+	return completePendingBackupMove(dataDir, db, pendingReceipt);
 }

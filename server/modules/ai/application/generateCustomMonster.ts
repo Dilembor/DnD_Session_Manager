@@ -377,7 +377,7 @@ function createDraft({
 		customSession: AnyRecord | null;
 	};
 	encounterLocalFlow: {
-		isEnabled(payload: AnyRecord): boolean;
+		isEnabled(payload?: AnyRecord): unknown;
 		createDraft(input: AnyRecord): unknown;
 	};
 	customMonsterFlow: {
@@ -419,28 +419,28 @@ async function executeGenerateCustomMonster({
 	dependencies: {
 		readCustomBestiary: () => Promise<AnyRecord>;
 		writeCustomBestiaryMonsters: (
-			monsters: AnyRecord[],
+			monsters: unknown,
 		) => Promise<AnyRecord[]>;
 		readCampaign: (slug: string) => Promise<AnyRecord>;
 		readSession: (slug: string, fileName: string) => Promise<AnyRecord>;
 		appendCampaignContext: (
 			targetContext: AnyRecord,
 			campaignSlug: string,
-			campaign: AnyRecord | null,
+			campaign: AnyRecord | null | undefined,
 			contextConfig: unknown,
 		) => Promise<void>;
 		generateContent: (input: AnyRecord) => Promise<AnyRecord>;
 		historyWriter: {
 			saveFailed(
-				payload: AnyRecord,
-				error: unknown,
-				status: number,
+				payload?: AnyRecord,
+				error?: unknown,
+				status?: number | null,
 			): Promise<unknown>;
 		};
 		fillCurrentTargetIds: (content: AnyRecord, targets: AnyRecord) => void;
-		assertGeneratedContent: (content: AnyRecord, options: AnyRecord) => void;
+		assertGeneratedContent: (content: AnyRecord, options: AnyRecord) => unknown;
 		encounterLocalFlow: {
-			isEnabled(payload: AnyRecord): boolean;
+			isEnabled(payload?: AnyRecord): unknown;
 			createDraft(input: AnyRecord): unknown;
 		};
 		customMonsterFlow: {

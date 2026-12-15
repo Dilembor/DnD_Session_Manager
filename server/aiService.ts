@@ -262,21 +262,21 @@ async function generateContent({
 		imagePromptBasePrompt: imagePromptBasePrompt as string | undefined,
 	});
 
-	let cachedIndexPromise: Promise<unknown> | null = null;
-	const loadBestiaryIndex = (): Promise<unknown> => {
+	let cachedIndexPromise: Promise<Map<string, Record<string, unknown>>> | null = null;
+	const loadBestiaryIndex = (): Promise<Map<string, Record<string, unknown>>> => {
 		if (!cachedIndexPromise) cachedIndexPromise = storage.getBestiaryIndex();
 		return cachedIndexPromise;
 	};
 	const resolvedSessionData = await hydrateEncounterContext(
-		(session as Record<string, unknown> | undefined)?.data as never,
-		loadBestiaryIndex as never,
+		(session as Record<string, unknown> | undefined)?.data as Record<string, unknown> | undefined,
+		loadBestiaryIndex,
 	);
 	const ctxData = contextData as Record<string, unknown> | undefined;
 	const currentSess = ctxData?.currentSession as Record<string, unknown> | undefined;
 	const resolvedCurrentSessionData = currentSess?.data
 		? await hydrateEncounterContext(
-				currentSess.data as never,
-				loadBestiaryIndex as never,
+				currentSess.data as Record<string, unknown>,
+				loadBestiaryIndex,
 			)
 		: currentSess?.data;
 	const hydratedContextData =
@@ -291,11 +291,11 @@ async function generateContent({
 			: ctxData;
 	const sessObj = session as Record<string, unknown> | undefined;
 	const contextJson = buildPromptContext({
-		campaign: campaign as never,
+		campaign: campaign as Record<string, unknown> | null | undefined,
 		session: (resolvedSessionData === sessObj?.data
-			? session
-			: { ...sessObj, data: resolvedSessionData }) as never,
-		contextData: hydratedContextData as never,
+			? sessObj
+			: { ...sessObj, data: resolvedSessionData }) as Record<string, unknown> | null | undefined,
+		contextData: hydratedContextData,
 		entityTargetScope,
 		encounterId,
 		simplifiedNotesEnabled,
@@ -304,7 +304,7 @@ async function generateContent({
 	const userPrompt = buildUserPrompt({
 		contextJson,
 		useKey,
-		imageTarget: imageTarget as never,
+		imageTarget: imageTarget as { type?: unknown } | null | undefined,
 		sceneId,
 		entityTargetScope,
 		encounterId,
@@ -330,8 +330,8 @@ async function generateContent({
 
 	return parseAiResponseText({
 		text,
-		shouldParse: effectiveParseAIResponse,
-	} as never);
+		shouldParse: Boolean(effectiveParseAIResponse),
+	});
 }
 
 const __test = {

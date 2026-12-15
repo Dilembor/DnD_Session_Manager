@@ -30,6 +30,16 @@ async function getDirectoryBytes(dirPath: string): Promise<number> {
 	return total;
 }
 
+async function getFileBytes(filePath: string): Promise<number> {
+	try {
+		const stats = await fs.stat(filePath);
+		return stats.isFile() ? stats.size : 0;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+		throw error;
+	}
+}
+
 function utf8Bytes(value: string | null | undefined): number {
 	return value ? Buffer.byteLength(value, "utf8") : 0;
 }
@@ -57,8 +67,16 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 		for (const row of chatRows) {
 			chatsBytes += utf8Bytes(row.data_json);
 		}
+		const planRows = db.all<{ data_json: string }>(
+			`SELECT data_json FROM ai_plan_journals WHERE campaign = ?`,
+			slug,
+		);
+		let planBytes = 0;
+		for (const row of planRows) {
+			planBytes += utf8Bytes(row.data_json);
+		}
 		return {
-			bytes: (Number(responseStats?.bytes) || 0) + chatsBytes,
+			bytes: (Number(responseStats?.bytes) || 0) + chatsBytes + planBytes,
 			entryCount: responsesCount + chatRows.length,
 		};
 	}
@@ -193,9 +211,10 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 			path.join(storage.IMAGES_DIR, "general"),
 		);
 
-		let appDataBytes = await getDirectoryBytes(
+		const migrationBackupsBytes = await getDirectoryBytes(
 			path.join(storage.DATA_DIR, "_migration-backups"),
 		);
+		let appDataBytes = migrationBackupsBytes;
 		for (const row of db.all<{ data_json: string }>(`SELECT data_json FROM custom_monsters`)) {
 			appDataBytes += utf8Bytes(row.data_json);
 		}
@@ -205,6 +224,22 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 		for (const row of db.all<{ source: string; name: string }>(`SELECT source, name FROM favorites`)) {
 			appDataBytes += utf8Bytes(row.source) + utf8Bytes(row.name);
 		}
+		for (const row of db.all<{ key: string; value_json: string }>(`SELECT key, value_json FROM schema_meta`)) {
+			appDataBytes += utf8Bytes(row.key) + utf8Bytes(row.value_json);
+		}
+		const activePlanScopes = new Set(["bestiary", ...slugs]);
+		for (const row of db.all<{ campaign: string; data_json: string }>(
+			`SELECT campaign, data_json FROM ai_plan_journals`,
+		)) {
+			if (!activePlanScopes.has(row.campaign)) {
+				appDataBytes += utf8Bytes(row.data_json);
+			}
+		}
+
+		const databaseBytes =
+			(await getFileBytes(storage.DB_PATH)) +
+			(await getFileBytes(`${storage.DB_PATH}-wal`)) +
+			(await getFileBytes(`${storage.DB_PATH}-shm`));
 
 		let contentBytes = 0;
 		let campaignsAiBytes = 0;
@@ -242,6 +277,8 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 			imagesBytes: totalImagesBytes,
 			generalImagesBytes,
 			appDataBytes,
+			databaseBytes,
+			migrationBackupsBytes,
 			aiHistory,
 			undoRedo,
 			totalBytes:

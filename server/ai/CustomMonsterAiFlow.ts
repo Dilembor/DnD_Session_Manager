@@ -7,19 +7,19 @@ type AnyRecord = Record<string, unknown>;
 interface CustomMonsterAiFlowDeps {
 	historyWriter: {
 		saveFailed: (
-			payload: AnyRecord,
-			error: { message: string },
-			status: number,
+			payload?: AnyRecord,
+			error?: unknown,
+			status?: number | null,
 		) => Promise<unknown>;
 		formatGeneratedContent: (content: unknown) => string;
 		buildRequestSnapshot: (input: AnyRecord) => AnyRecord;
-		cloneRetryPayload: (payload: unknown) => AnyRecord;
+		cloneRetryPayload: (payload?: unknown) => AnyRecord;
 		addSavedOrEphemeral: (
 			requestPayload: AnyRecord,
 			responsePayload: AnyRecord,
 		) => Promise<unknown>;
 	};
-	buildAiChangeSummary: (resources: unknown[]) => unknown;
+	buildAiChangeSummary: (resources?: unknown) => unknown;
 }
 
 class CustomMonsterAiFlow {
@@ -46,19 +46,19 @@ class CustomMonsterAiFlow {
 	}: AnyRecord): Promise<{ status: number; body: AnyRecord }> {
 		const payloadRecord = (payload || {}) as AnyRecord;
 		const generatedRecord = (generatedContent || {}) as AnyRecord;
-		const applied = (await applyAiOperations({
-			payload: generatedContent,
+		const applied = await applyAiOperations({
+			payload: generatedContent as AnyRecord | null | undefined,
 			campaignSlug: "bestiary",
 			sessionFile: null,
 			entityScope: "custom-bestiary",
-			simplifiedNotes: simplifiedNotesEnabled,
+			simplifiedNotes: Boolean(simplifiedNotesEnabled),
 			permissions: {
 				allowCharacters: false,
 				allowNpcs: false,
 				allowLocations: false,
 				allowEncounters: false,
 			},
-		} as never)) as AnyRecord;
+		});
 		const bestiaryChange = applied.customBestiaryChange as
 			| AnyRecord
 			| undefined;
@@ -81,8 +81,8 @@ class CustomMonsterAiFlow {
 
 		const monsters = (bestiaryChange?.after || []) as AnyRecord[];
 		const customBestiaryChangeResources = buildCustomMonsterChangeResources(
-			beforeCustomMonsters as never,
-			monsters as never,
+			beforeCustomMonsters,
+			monsters,
 		);
 		const aiResponsePayload: AnyRecord = {
 			text: this.historyWriter.formatGeneratedContent(generatedContent),
@@ -127,7 +127,7 @@ class CustomMonsterAiFlow {
 			payloadRecord,
 			aiResponsePayload,
 		);
-		await storage.writeCustomBestiaryMonsters(beforeCustomMonsters as never);
+		await storage.writeCustomBestiaryMonsters(beforeCustomMonsters);
 		return {
 			status: 200,
 			body: {

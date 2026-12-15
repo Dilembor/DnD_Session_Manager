@@ -29,23 +29,23 @@ function conflict(message: string): HttpError {
 	return error;
 }
 
-export interface ChatPlanJournalDeps {
+export interface ChatPlanJournalDeps<TResource extends ChatPlanResource = ChatPlanResource> {
 	db?: SqliteDatabase;
 	root?: string;
-	storage?: SqliteStorage;
-	readResource: (resource: ChatPlanResource) => Promise<unknown>;
-	writeResource: (resource: ChatPlanResource, value: unknown) => Promise<unknown>;
+	storage?: Pick<SqliteStorage, "DATA_DIR" | "getDb">;
+	readResource: (resource: TResource) => Promise<unknown>;
+	writeResource: (resource: TResource, value: unknown) => Promise<unknown>;
 	isCommitted: (journal: ChatPlanJournalRecord) => Promise<boolean>;
 }
 
-export function createChatPlanJournal({
+export function createChatPlanJournal<TResource extends ChatPlanResource = ChatPlanResource>({
 	db: explicitDb,
 	root,
 	storage,
 	readResource,
 	writeResource,
 	isCommitted,
-}: ChatPlanJournalDeps) {
+}: ChatPlanJournalDeps<TResource>) {
 	let queued: Promise<unknown> = Promise.resolve();
 
 	function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -83,13 +83,13 @@ export function createChatPlanJournal({
 		const candidates = journal.resources.slice(0, writtenCount);
 		const pending: string[] = [];
 		for (const resource of [...candidates].reverse()) {
-			const current = await readResource(resource);
+			const current = await readResource(resource as TResource);
 			if (isDeepStrictEqual(current, resource[journal.source])) continue;
 			if (!isDeepStrictEqual(current, resource[journal.destination])) {
 				pending.push(resource.id);
 				continue;
 			}
-			await writeResource(resource, resource[journal.source] ?? null);
+			await writeResource(resource as TResource, resource[journal.source] ?? null);
 		}
 		if (pending.length) {
 			db.run(
@@ -143,7 +143,7 @@ export function createChatPlanJournal({
 				if (priorResult) return priorResult;
 				const source: "before" | "after" = destination === "after" ? "before" : "after";
 				for (const resource of resources) {
-					if (!isDeepStrictEqual(await readResource(resource), resource[source])) {
+					if (!isDeepStrictEqual(await readResource(resource as TResource), resource[source])) {
 						throw conflict(
 							`The resource ${resource.label || resource.id} changed after the AI plan was prepared.`,
 						);
@@ -165,13 +165,13 @@ export function createChatPlanJournal({
 				let attemptedCount = 0;
 				try {
 					for (const resource of resources) {
-						if (!isDeepStrictEqual(await readResource(resource), resource[source])) {
+						if (!isDeepStrictEqual(await readResource(resource as TResource), resource[source])) {
 							throw conflict(
 								`The resource ${resource.label || resource.id} changed while applying the AI plan.`,
 							);
 						}
 						attemptedCount += 1;
-						await writeResource(resource, resource[destination] ?? null);
+						await writeResource(resource as TResource, resource[destination] ?? null);
 					}
 					return await commit();
 				} finally {

@@ -2,7 +2,6 @@ import type {
 	CampaignEntityRecord,
 	CampaignEntityType,
 } from "./ports/campaignEntityRepository.ts";
-import type { SessionRecord } from "../../session/application/ports/sessionRepository.ts";
 import { SCOPE_TYPES, entityKey } from "./campaignEntityScopeCommands.ts";
 
 interface HttpError extends Error {
@@ -28,35 +27,38 @@ export interface EntityTransferRepository {
 	readCampaign(slug: string): Promise<unknown>;
 	readEntity(
 		campaignSlug: string,
-		type: CampaignEntityType,
+		type: string,
 		entitySlug: string,
 	): Promise<CampaignEntityRecord>;
 	listEntities(
 		campaignSlug: string,
-		type: CampaignEntityType,
+		type: string,
 	): Promise<CampaignEntityRecord[]>;
 	writeEntity(
 		campaignSlug: string,
-		type: CampaignEntityType,
+		type: string,
 		entitySlug: string,
 		data: CampaignEntityRecord,
 	): Promise<CampaignEntityRecord>;
 	deleteEntity(
 		campaignSlug: string,
-		type: CampaignEntityType,
+		type: string,
 		entitySlug: string,
 	): Promise<unknown>;
-	readSession(campaignSlug: string, fileName: string): Promise<SessionRecord>;
+	readSession(
+		campaignSlug: string,
+		fileName: string,
+	): Promise<Record<string, unknown>>;
 	writeSession(
 		campaignSlug: string,
 		fileName: string,
-		session: SessionRecord,
+		session: Record<string, unknown>,
 	): Promise<unknown>;
 	sanitizeName(name: unknown): string;
 	toSlug(name: string): string;
 	ensureUniqueSlug(
 		campaignSlug: string,
-		type: CampaignEntityType,
+		type: string,
 		baseSlug: string,
 	): Promise<string>;
 }
@@ -125,8 +127,10 @@ function getEntityName(
 	);
 }
 
+type TransferSessionRecord = Record<string, unknown>;
+
 function getSessionItems(
-	session: SessionRecord,
+	session: TransferSessionRecord,
 	key: "locations" | "npcs",
 ): CampaignEntityRecord[] {
 	const data = session.data as Record<string, unknown> | undefined;
@@ -135,10 +139,10 @@ function getSessionItems(
 }
 
 function updateSession(
-	session: SessionRecord,
+	session: TransferSessionRecord,
 	key: "locations" | "npcs",
 	items: CampaignEntityRecord[],
-): SessionRecord {
+): TransferSessionRecord {
 	const sessionData =
 		session.data && typeof session.data === "object"
 			? (session.data as Record<string, unknown>)
@@ -166,8 +170,7 @@ export function createTransferCampaignEntity(
 		if (
 			from.campaignSlug.toLowerCase() === to.campaignSlug.toLowerCase() &&
 			from.scope === to.scope &&
-			String(from.fileName || "").toLowerCase() ===
-				String(to.fileName || "").toLowerCase()
+			String(from.fileName || "") === String(to.fileName || "")
 		) {
 			fail("Source and destination are the same.");
 		}
@@ -176,7 +179,7 @@ export function createTransferCampaignEntity(
 			await repository.readCampaign(to.campaignSlug);
 		}
 		const key = entityKey(type);
-		let sourceSession: SessionRecord | undefined;
+		let sourceSession: TransferSessionRecord | undefined;
 		let sourceSlug: string | undefined;
 		let entity: CampaignEntityRecord | undefined;
 		if (from.scope === "campaign") {
@@ -215,7 +218,7 @@ export function createTransferCampaignEntity(
 		const cleaned = Object.fromEntries(
 			Object.entries(entity).filter(([name]) => !name.startsWith("_")),
 		) as CampaignEntityRecord;
-		let targetSession: SessionRecord | undefined;
+		let targetSession: TransferSessionRecord | undefined;
 		let targetSlug: string | undefined;
 		let savedEntity: CampaignEntityRecord = cleaned;
 		if (to.scope === "campaign") {
@@ -271,7 +274,7 @@ export function createTransferCampaignEntity(
 				throw error;
 			}
 		}
-		let updatedSourceSession: SessionRecord | null = null;
+		let updatedSourceSession: TransferSessionRecord | null = null;
 		try {
 			if (from.scope === "campaign") {
 				await repository.deleteEntity(
@@ -280,9 +283,9 @@ export function createTransferCampaignEntity(
 					sourceSlug as string,
 				);
 			} else {
-				const items = getSessionItems(sourceSession as SessionRecord, key);
+				const items = getSessionItems(sourceSession as TransferSessionRecord, key);
 				updatedSourceSession = updateSession(
-					sourceSession as SessionRecord,
+					sourceSession as TransferSessionRecord,
 					key,
 					items.filter((item) => String(item.id) !== String(entity.id)),
 				);
@@ -306,7 +309,7 @@ export function createTransferCampaignEntity(
 					await repository.writeSession(
 						from.campaignSlug,
 						from.fileName as string,
-						sourceSession as SessionRecord,
+						sourceSession as TransferSessionRecord,
 					);
 				}
 				if (to.scope === "campaign") {
@@ -319,7 +322,7 @@ export function createTransferCampaignEntity(
 					await repository.writeSession(
 						to.campaignSlug,
 						to.fileName as string,
-						targetSession as SessionRecord,
+						targetSession as TransferSessionRecord,
 					);
 				}
 			} catch (rollbackError) {

@@ -1333,7 +1333,7 @@ interface ChatActionDeps {
 	>;
 	applyAiOperations: (input: AnyRecord) => Promise<AnyRecord>;
 	historyWriter: HistoryWriterLike;
-	buildCustomMonsterChangeResources: (before: unknown, after: unknown) => AnyRecord[];
+	buildCustomMonsterChangeResources: (before?: unknown, after?: unknown) => AnyRecord[];
 	fillCurrentTargetIds: (payload: AnyRecord, targets: AnyRecord) => void;
 	applyMentionsToGeneratedContent: (payload: AnyRecord, names: string[]) => void;
 	validateAiGeneratedContent: (
@@ -1343,7 +1343,8 @@ interface ChatActionDeps {
 	restoreAiResponseSnapshot: (
 		entry: AnyRecord,
 		side: "before" | "after",
-	) => Promise<{ response: AnyRecord; updated?: unknown }>;
+		options?: { resourceIds?: unknown; expectedCampaignSlug?: string },
+	) => Promise<{ response: AnyRecord | null; updated?: unknown; [key: string]: unknown }>;
 	createId?: () => string | number;
 }
 
@@ -1624,7 +1625,7 @@ export async function prepareChatActionCards(
 			historyWriter,
 		});
 
-		let aiResponse =
+		let aiResponse: AnyRecord | null =
 			shouldAutoApply && !raw.typedPlan
 				? await historyWriter.saveParsed({
 						beforeApplyBundle,
@@ -1635,7 +1636,9 @@ export async function prepareChatActionCards(
 						language,
 						userInstructions: title,
 						requestSnapshot: historyContext.requestSnapshot,
-						retryPayload: generatedPayload,
+						retryPayload: raw.typedPlan
+							? { ...generatedPayload, chatActionCardId: cardId }
+							: generatedPayload,
 						extraChangeResources,
 					})
 				: await historyWriter.saveDraftParsed({
@@ -1648,7 +1651,9 @@ export async function prepareChatActionCards(
 						language,
 						userInstructions: title,
 						requestSnapshot: historyContext.requestSnapshot,
-						retryPayload: generatedPayload,
+						retryPayload: raw.typedPlan
+							? { ...generatedPayload, chatActionCardId: cardId }
+							: generatedPayload,
 						extraChangeResources,
 					});
 
@@ -1670,7 +1675,9 @@ export async function prepareChatActionCards(
 		}
 		let updated = applied.updated;
 		if (raw.typedPlan && shouldAutoApply) {
-			const restored = await restoreAiResponseSnapshot(aiResponse, "after");
+			const restored = await restoreAiResponseSnapshot(aiResponse, "after", {
+				expectedCampaignSlug: campaignSlug,
+			});
 			aiResponse = restored.response;
 			updated = restored.updated;
 		}
@@ -1718,6 +1725,43 @@ export async function prepareChatActionCards(
 	};
 }
 
+function assertActionCardMatchesResponse(actionCard: AnyRecord, entry: AnyRecord): void {
+	const entryRetry = isObject(entry?.retryPayload) ? entry.retryPayload : undefined;
+	const linkedCardId = asText(entryRetry?.chatActionCardId);
+	const cardId = asText(actionCard?.id);
+	if (linkedCardId && cardId && linkedCardId !== cardId) {
+		const error = new Error("The linked AI plan does not match this action card.") as HttpError;
+		error.status = 409;
+		throw error;
+	}
+	if (actionCard?.chatPlanVersion === 1 && !linkedCardId) {
+		const cardResources = Array.isArray(actionCard.diffResources)
+			? (actionCard.diffResources as AnyRecord[])
+			: [];
+		const entryChanges = isObject(entry?.changes) ? entry.changes : undefined;
+		const entryResources = Array.isArray(entryChanges?.resources)
+			? (entryChanges.resources as AnyRecord[])
+			: [];
+		if (cardResources.length > 0) {
+			const cardKeys = new Set(
+				cardResources.map((r) => `${String(r?.kind || "")}:${String(r?.id || "")}`),
+			);
+			const entryKeys = new Set(
+				entryResources.map((r) => `${String(r?.kind || "")}:${String(r?.id || "")}`),
+			);
+			const sameShape =
+				cardKeys.size > 0 &&
+				cardKeys.size === entryKeys.size &&
+				[...cardKeys].every((k) => entryKeys.has(k));
+			if (!sameShape) {
+				const error = new Error("The saved AI plan is unavailable.") as HttpError;
+				error.status = 409;
+				throw error;
+			}
+		}
+	}
+}
+
 export async function applyChatActionCard(
 	{
 		storage,
@@ -1759,7 +1803,10 @@ export async function applyChatActionCard(
 			(item) => String(item?.id ?? "") === String(actionCard.aiResponseId),
 		) as AnyRecord | undefined;
 		if (entry) {
-			const restored = await restoreAiResponseSnapshot(entry, "after");
+			assertActionCardMatchesResponse(actionCard, entry);
+			const restored = await restoreAiResponseSnapshot(entry, "after", {
+				expectedCampaignSlug: campaignSlug,
+			});
 			const restoredChanges = isObject(restored?.response?.changes)
 				? (restored.response.changes as AnyRecord)
 				: undefined;
@@ -1944,7 +1991,8 @@ export async function undoChatActionCard(
 		restoreAiResponseSnapshot: (
 			entry: AnyRecord,
 			side: "before" | "after",
-		) => Promise<{ response?: AnyRecord; updated?: unknown }>;
+			options?: { resourceIds?: unknown; expectedCampaignSlug?: string },
+		) => Promise<{ response: AnyRecord | null; updated?: unknown; [key: string]: unknown }>;
 	},
 	{
 		actionCard,
@@ -1970,7 +2018,10 @@ export async function undoChatActionCard(
 		error.status = 404;
 		throw error;
 	}
-	const restored = await restoreAiResponseSnapshot(entry, "before");
+	assertActionCardMatchesResponse(actionCard, entry);
+	const restored = await restoreAiResponseSnapshot(entry, "before", {
+		expectedCampaignSlug: campaignSlug,
+	});
 	const entryChanges = isObject(entry?.changes) ? entry.changes : undefined;
 	const resources = (Array.isArray(entryChanges?.resources)
 		? entryChanges.resources

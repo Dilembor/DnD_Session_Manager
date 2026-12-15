@@ -41,7 +41,7 @@ router.post(
 			res.status(201).json(
 				await sessionCommands.create({
 					campaignSlug: req.campaignSlug!,
-					payload: req.validatedBody as never,
+					payload: req.validatedBody as Record<string, unknown>,
 				}),
 			);
 		} catch (error) {
@@ -141,7 +141,7 @@ router.patch(
 				await sessionCommands.update({
 					campaignSlug: req.campaignSlug!,
 					fileName: req.params.fileName,
-					patch: req.validatedBody as never,
+					patch: req.validatedBody as Record<string, unknown>,
 				}),
 			);
 		} catch (error) {

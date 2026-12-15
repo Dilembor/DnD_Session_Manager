@@ -8,6 +8,7 @@ export const BESTIARY_TOKENS_DIR = path.join(BESTIARY_DIR, "tokens");
 export const SPELLS_DIR = path.join(ROOT_DIR, "database", "spells");
 export const CUSTOM_BESTIARY_SOURCE = "CUSTOM";
 export const ENTITY_TYPES = Object.freeze(["characters", "npc", "locations"] as const);
+export const RESERVED_CAMPAIGN_SLUGS = new Set(["general", "bestiary", "reorder"]);
 export const IMAGE_FILE_RE = /\.(jpg|jpeg|png|webp|gif|svg)$/i;
 export const DEFAULT_IMAGE_PROMPT_BASE_PROMPT =
 	"cinematic, photorealistic, ultra realistic, high detail, 8k, dramatic lighting, volumetric light, sharp focus, depth of field, film still, concept art";
@@ -82,6 +83,18 @@ export function encodeUrlPathSegments(...parts: unknown[]): string {
 		)
 		.map((part) => encodeURIComponent(part))
 		.join("/");
+}
+
+export function buildImageUrl(
+	slug: string,
+	category: string,
+	subcategory?: string,
+	fileName?: string,
+): string {
+	const encodedSub = encodeUrlPathSegments(subcategory);
+	const subPart = encodedSub ? `/${encodedSub}` : "";
+	const filePart = fileName ? `/${encodeURIComponent(String(fileName))}` : "";
+	return `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${subPart}${filePart}`;
 }
 
 export function normalizePathSegments(value: unknown): string[] {

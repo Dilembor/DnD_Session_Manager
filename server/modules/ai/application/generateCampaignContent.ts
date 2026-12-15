@@ -8,10 +8,10 @@ interface CampaignGenerationDeps {
 	appendCampaignContext: (
 		targetContext: AnyRecord,
 		campaignSlug: string,
-		campaign: AnyRecord,
+		campaign: AnyRecord | null | undefined,
 		contextConfig: unknown,
 	) => Promise<void>;
-	filterSessionData: (data: unknown) => AnyRecord;
+	filterSessionData: (data: AnyRecord) => AnyRecord;
 	readCustomBestiary: () => Promise<AnyRecord>;
 	generateContent: (input: AnyRecord) => Promise<AnyRecord>;
 	fillCurrentTargetIds: (content: AnyRecord, targets: AnyRecord) => void;
@@ -25,12 +25,12 @@ interface CampaignGenerationDeps {
 	) => void;
 	historyWriter: {
 		saveFailed(
-			payload: AnyRecord,
-			error: unknown,
-			status: number,
+			payload?: AnyRecord,
+			error?: unknown,
+			status?: number | null,
 		): Promise<unknown>;
 	};
-	assertGeneratedContent: (content: AnyRecord, options: AnyRecord) => void;
+	assertGeneratedContent: (content: AnyRecord, options: AnyRecord) => unknown;
 	campaignFlow: {
 		persistGeneratedContent(input: AnyRecord): Promise<unknown>;
 	};
@@ -79,14 +79,14 @@ function attachCurrentSessionContext(
 	requestPath: AnyRecord,
 	session: AnyRecord | null,
 	entityTargetScope: unknown,
-	filterSessionData: (data: unknown) => AnyRecord,
+	filterSessionData: (data: AnyRecord) => AnyRecord,
 ): void {
 	if (!shouldAttachCurrentSession(entityTargetScope, session)) return;
 	contextData.currentSession = {
 		slug: requestPath.session,
 		fileName: requestPath.session,
 		name: session!.name,
-		data: filterSessionData(session!.data),
+		data: filterSessionData(session!.data as AnyRecord),
 	};
 }
 

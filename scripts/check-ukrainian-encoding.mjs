@@ -7,8 +7,12 @@ const TARGET_DIRS = ["src", "server"];
 const ALLOWED_EXTENSIONS = new Set([
 	".js",
 	".jsx",
+	".ts",
+	".tsx",
 	".mjs",
 	".cjs",
+	".json",
+	".html",
 	".css",
 	".scss",
 	".md",

@@ -45,8 +45,8 @@ export function createRequestValidationError(
 	return new RequestValidationError(issues, message);
 }
 
-export function assertValidRequest<T = unknown>(
-	value: T,
+export function assertValidRequest<T = Record<string, unknown>>(
+	value: unknown,
 	validator: RequestValidator,
 	path = "body",
 ): T {
@@ -54,7 +54,7 @@ export function assertValidRequest<T = unknown>(
 	if (issues.length > 0) {
 		throw createRequestValidationError(issues);
 	}
-	return value;
+	return value as T;
 }
 
 export function validateBody(validator: RequestValidator): RequestHandler {

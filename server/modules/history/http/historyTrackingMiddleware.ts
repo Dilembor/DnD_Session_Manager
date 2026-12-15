@@ -215,6 +215,18 @@ export async function historyTrackingMiddleware(
 		next();
 		return;
 	}
+	let abortedWhileQueued = Boolean(
+		res.destroyed || res.writableEnded || res.socket?.destroyed,
+	);
+	if (abortedWhileQueued) {
+		return;
+	}
+	const onEarlyClose = () => {
+		if (!res.writableEnded) {
+			abortedWhileQueued = true;
+		}
+	};
+	res.on?.("close", onEarlyClose);
 	try {
 		const operation = getOperation(req, req.path);
 		const params = getOperationParams(req, req.path);
@@ -222,10 +234,23 @@ export async function historyTrackingMiddleware(
 			target.kind === "application"
 				? await historyService.beginApplication(operation, params)
 				: await historyService.beginCampaign(target.slug, operation, params);
+		res.off?.("close", onEarlyClose);
+		if (
+			abortedWhileQueued ||
+			res.destroyed ||
+			res.writableEnded ||
+			res.socket?.destroyed
+		) {
+			await finishTrackingContext(context, true).catch((error: unknown) => {
+				console.error("Failed to clean up queued aborted request", error);
+			});
+			return;
+		}
 		const originalEnd = res.end.bind(res) as OriginalEnd;
 		attachResponseTracking(res, context, originalEnd);
 		next();
 	} catch (error) {
+		res.off?.("close", onEarlyClose);
 		next(error);
 	}
 }

@@ -6,15 +6,15 @@ export function createGenerateBestiaryImagePrompt({
 	historyWriter,
 }: {
 	generateContent: (input: AnyRecord) => Promise<AnyRecord | string>;
-	addAiResponse: (input: AnyRecord) => Promise<AnyRecord>;
+	addAiResponse: (input: AnyRecord) => Promise<unknown>;
 	historyWriter: {
 		saveFailed(
-			payload: AnyRecord,
-			error: unknown,
-			status: number,
-		): Promise<AnyRecord>;
+			payload?: AnyRecord,
+			error?: unknown,
+			status?: number | null,
+		): Promise<unknown>;
 		buildRequestSnapshot(input: AnyRecord): AnyRecord;
-		cloneRetryPayload(payload: AnyRecord): AnyRecord;
+		cloneRetryPayload(payload?: unknown): AnyRecord;
 	};
 }) {
 	return async function generateBestiaryImagePrompt({

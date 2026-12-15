@@ -139,11 +139,11 @@ AI features require a `GEMINI_API_KEY`.
 - Language selection.
 - Simplified notes mode.
 - Encounter view preferences.
-- Persistent settings stored in `data/settings.json`.
+- Persistent settings stored in `data/prm.sqlite` (`settings` table).
 
 ## Requirements
 
-- Node.js
+- Node.js 22.18+ (verified on 25.7.0)
 - npm
 
 ## Running the App
@@ -188,11 +188,9 @@ data/
 Important paths:
 
 ```text
-data/campaigns/       Campaign metadata, sessions, and entity JSON files
-data/images/          General and campaign image assets
-data/settings.json    UI and app settings
-data/favorites.json   Bestiary favorites
-data/aiResponses.json Saved AI response history
+data/prm.sqlite          SQLite WAL database (campaigns, sessions, entities, settings, favorites, AI history/chats, FTS5 search, undo/redo history)
+data/images/             General and campaign image assets
+data/_migration-backups/ One-time archived legacy JSON files after SQLite migration
 ```
 
 Reference databases are stored under:
@@ -202,32 +200,26 @@ database/bestiary/
 database/spells/
 ```
 
-Because the app stores plain files, you can back up the workspace by copying `data/` and any customized database files.
+Use built-in `.prma.gz` backup archives from the app UI/API, or back up the whole `data/` directory cleanly when the server is stopped (including `prm.sqlite-wal` / `prm.sqlite-shm` if present) along with any customized `database/` files.
 
 ## Project Structure
 
 ```text
-server/      Express API, storage layer, imports, exports, AI routes
-src/         React application
-src/api.js   Client API wrapper
-src/components/
-src/hooks/
-src/models/
-src/services/
-src/utils/
+server/      Express API (ESM TypeScript), SQLite storage layer, imports, exports, AI routes
+src/         React application (Feature-Sliced Design: app, pages, widgets, features, entities, shared)
 tests/       Node-based regression tests
 scripts/     Local helper scripts
 database/    Local D&D reference data
-data/        Local user data
+data/        Local user data (SQLite DB + images)
 ```
 
 ## Technology
 
 - React
 - Vite
-- Node.js
+- Node.js 22.18+ (native TypeScript type-stripping + `node:sqlite`)
 - Express
-- JSON file storage
+- SQLite (`node:sqlite` + FTS5)
 - Local filesystem image assets
 - Gemini API integration through `@google/generative-ai`
 

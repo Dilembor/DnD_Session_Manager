@@ -50,7 +50,7 @@ export interface DatabaseUpdateState {
 export interface DatabaseUpdateCommandDeps {
 	runStep: (options: {
 		stepId: DatabaseUpdateStepId;
-		onProgress: (progress: DatabaseUpdateProgress) => void;
+		onProgress: (progress: Record<string, unknown>) => void;
 		onLog: (entry: { stream?: string; text?: string }) => void;
 	}) => Promise<{ exitCode?: number } | null | undefined>;
 	readDatabaseFingerprint: () => Promise<string>;

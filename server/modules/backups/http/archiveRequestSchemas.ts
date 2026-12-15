@@ -98,6 +98,20 @@ function validateCampaignBundle(value: unknown, path = "body"): ValidationIssue[
 		`${path}.aiResponses`,
 		issues,
 	);
+	if (Array.isArray(value.aiResponses)) {
+		value.aiResponses.forEach((entry, index) => {
+			if (!isPlainObject(entry) || entry.changes === undefined) return;
+			if (!requireObject(entry.changes, `${path}.aiResponses[${index}].changes`, issues)) {
+				return;
+			}
+			validateObjectArray(
+				entry.changes.resources,
+				`${path}.aiResponses[${index}].changes.resources`,
+				issues,
+			);
+		});
+	}
+	validateObjectArray(value.aiChats, `${path}.aiChats`, issues);
 	return issues;
 }
 
@@ -128,6 +142,11 @@ function validateApplicationData(
 		`${path}.bestiaryAiResponses`,
 		issues,
 	);
+	validateObjectArray(
+		value.bestiaryAiChats,
+		`${path}.bestiaryAiChats`,
+		issues,
+	);
 	validateArchiveImages(value.images, `${path}.images`, issues);
 }
 
@@ -144,6 +163,7 @@ function validateCampaignArchiveBundle(value: unknown, path = "archive"): Valida
 	if (isPlainObject(value.bundle) || value.images !== undefined) {
 		validateArchiveImages(value.images, `${path}.images`, issues);
 	}
+	validateObjectArray(value.aiChats, `${path}.aiChats`, issues);
 	return issues;
 }
 

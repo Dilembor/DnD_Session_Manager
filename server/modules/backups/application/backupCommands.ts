@@ -52,6 +52,43 @@ export function createDownload(payload: unknown, filename: string) {
 	};
 }
 
+export function prevalidateCampaignBundles(entries: unknown[]): void {
+	for (const rawEntry of entries) {
+		const entry = rawEntry as Record<string, unknown> | null | undefined;
+		const bundle =
+			entry && typeof entry === "object" && !Array.isArray(entry) &&
+			entry.bundle && typeof entry.bundle === "object" && !Array.isArray(entry.bundle)
+				? (entry.bundle as Record<string, unknown>)
+				: entry;
+		const meta = bundle?.meta as Record<string, unknown> | undefined;
+		if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+			const error: HttpError = new Error("Invalid bundle format.");
+			error.status = 400;
+			throw error;
+		}
+		if (Array.isArray(bundle?.aiResponses)) {
+			for (const resp of bundle.aiResponses) {
+				if (!resp || typeof resp !== "object" || Array.isArray(resp)) {
+					const error: HttpError = new Error("AI response entry must be an object.");
+					error.status = 400;
+					throw error;
+				}
+				const changes = (resp as Record<string, unknown>).changes as Record<string, unknown> | undefined;
+				if (changes?.resources !== undefined) {
+					if (
+						!Array.isArray(changes.resources) ||
+						changes.resources.some((r) => !r || typeof r !== "object" || Array.isArray(r))
+					) {
+						const error: HttpError = new Error("AI response change resource must be an object.");
+						error.status = 400;
+						throw error;
+					}
+				}
+			}
+		}
+	}
+}
+
 export function createBackupCommands(
 	repository: BackupRepository,
 	{ now = () => new Date() }: { now?: () => Date } = {},
@@ -59,15 +96,16 @@ export function createBackupCommands(
 	const date = () => now().toISOString().slice(0, 10);
 
 	async function importBundles(bundles: unknown[], strategy: ImportStrategy): Promise<void> {
+		prevalidateCampaignBundles(bundles);
 		if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
+		const seenIds = new Set<string>();
 		for (const bundle of bundles) {
 			const rec = bundle as { meta?: { id?: string } } | null | undefined;
-			if (
-				strategy === "replace_by_id" &&
-				rec?.meta?.id !== undefined &&
-				rec?.meta?.id !== null
-			) {
-				const existingSlug = await repository.findCampaignSlugById(rec.meta.id);
+			const rawId = rec?.meta?.id !== undefined && rec?.meta?.id !== null ? String(rec.meta.id) : null;
+			const alreadySeen = rawId !== null && seenIds.has(rawId);
+			if (rawId !== null) seenIds.add(rawId);
+			if (strategy === "replace_by_id" && rawId !== null && !alreadySeen) {
+				const existingSlug = await repository.findCampaignSlugById(rawId);
 				if (existingSlug) {
 					await repository.importCampaignBundle(bundle as Record<string, unknown>, {
 						forcedSlug: existingSlug,
@@ -158,11 +196,25 @@ export function createBackupCommands(
 					? parsed.campaigns
 					: [parsed];
 			const selected = mode === "campaign" ? campaigns.slice(0, 1) : campaigns;
+			prevalidateCampaignBundles(selected);
 			if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
-			for (const bundle of selected) {
+			const seenIds = new Set<string>();
+			for (const entry of selected) {
+				const rec = entry as Record<string, unknown> | null | undefined;
+				const inner =
+					rec?.bundle && typeof rec.bundle === "object" && !Array.isArray(rec.bundle)
+						? (rec.bundle as Record<string, unknown>)
+						: rec;
+				const rawId = (inner?.meta as { id?: unknown } | undefined)?.id;
+				const idKey = rawId != null ? String(rawId) : null;
+				const entryStrategy: ImportStrategy =
+					strategy === "replace_by_id" && idKey !== null && seenIds.has(idKey)
+						? "append"
+						: strategy;
+				if (idKey !== null) seenIds.add(idKey);
 				await repository.importCampaignArchiveBundleWithStrategy(
-					bundle as Record<string, unknown>,
-					strategy,
+					entry as Record<string, unknown>,
+					entryStrategy,
 				);
 			}
 			if (

@@ -74,8 +74,8 @@ const aiHistoryWriter = new AiHistoryWriter();
 const aiHistoryRepository = createSqliteAiHistoryRepository(storage);
 const aiHistoryCommands = createAiHistoryCommands({
 	repository: aiHistoryRepository,
-	restoreSnapshot: restoreAiResponseSnapshot as never,
-	buildChangeSummary: buildAiChangeSummary as never,
+	restoreSnapshot: restoreAiResponseSnapshot,
+	buildChangeSummary: buildAiChangeSummary,
 });
 const aiChatRepository = createSqliteAiChatRepository({ storage });
 const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
@@ -83,25 +83,25 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	chatRepository: aiChatRepository,
 });
 const aiChatCommands = createAiChatCommands({
-	chatRepository: aiChatRepository as never,
+	chatRepository: aiChatRepository,
 	legacyMigration: legacyAiHistoryChatMigration,
 	storage,
-	aiService: aiService as never,
+	aiService,
 	geminiGateway,
-	historyWriter: aiHistoryWriter as never,
-	applyAiOperations: applyAiOperations as never,
-	restoreAiResponseSnapshot: restoreAiResponseSnapshot as never,
-	rejectSavedChatPlan: rejectSavedChatPlan as never,
-	buildCustomMonsterChangeResources: buildCustomMonsterChangeResources as never,
+	historyWriter: aiHistoryWriter,
+	applyAiOperations,
+	restoreAiResponseSnapshot,
+	rejectSavedChatPlan,
+	buildCustomMonsterChangeResources,
 	filterSessionDataForAiContext,
 	fillCurrentTargetIds,
 	applyMentionsToGeneratedContent,
 	processGeneratedTextMentions,
-	validateAiGeneratedContent: validateAiGeneratedContent as never,
+	validateAiGeneratedContent,
 	extractFirstJsonObject,
 	normalizeEscapedNewLines,
-	buildImageParts: buildImageParts as never,
-	buildFileParts: buildFileParts as never,
+	buildImageParts,
+	buildFileParts,
 	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
 });
 const encounterLocalMonsterAiFlow = new EncounterLocalMonsterAiFlow({
@@ -109,11 +109,11 @@ const encounterLocalMonsterAiFlow = new EncounterLocalMonsterAiFlow({
 	buildAiChangeSummary,
 });
 const customMonsterAiFlow = new CustomMonsterAiFlow({
-	historyWriter: aiHistoryWriter as never,
+	historyWriter: aiHistoryWriter,
 	buildAiChangeSummary,
 });
 const campaignAiFlow = new CampaignAiFlow({
-	historyWriter: aiHistoryWriter as never,
+	historyWriter: aiHistoryWriter,
 });
 const appendConfiguredCampaignContext = createAppendConfiguredCampaignContext({
 	listEntities: (campaignSlug, type) => storage.listEntities(campaignSlug, type),
@@ -123,46 +123,42 @@ const appendConfiguredCampaignContext = createAppendConfiguredCampaignContext({
 const generateBestiaryImagePrompt = createGenerateBestiaryImagePrompt({
 	generateContent: (request) =>
 		aiService.generateContent(request) as Promise<Record<string, unknown>>,
-	addAiResponse: (entry) => aiHistoryRepository.add(entry as never),
-	historyWriter: aiHistoryWriter as never,
+	addAiResponse: (entry) => aiHistoryRepository.add(entry),
+	historyWriter: aiHistoryWriter,
 });
 const generateCustomMonster = createGenerateCustomMonster({
 	readCustomBestiary: () => storage.readCustomBestiary(),
 	writeCustomBestiaryMonsters: (monsters) =>
-		storage.writeCustomBestiaryMonsters(monsters as never),
+		storage.writeCustomBestiaryMonsters(monsters),
 	readCampaign: (slug) => storage.readCampaign(slug),
 	readSession: (campaignSlug, sessionSlug) =>
 		storage.readSession(campaignSlug, sessionSlug),
-	appendCampaignContext: ((...args: unknown[]) =>
-		appendConfiguredCampaignContext(
-			...(args as Parameters<typeof appendConfiguredCampaignContext>),
-		)) as never,
+	appendCampaignContext: (...args: Parameters<typeof appendConfiguredCampaignContext>) =>
+		appendConfiguredCampaignContext(...args),
 	generateContent: (request) =>
 		aiService.generateContent(request) as Promise<Record<string, unknown>>,
 	fillCurrentTargetIds,
-	assertGeneratedContent: assertAiGeneratedContentContract as never,
-	historyWriter: aiHistoryWriter as never,
-	encounterLocalFlow: encounterLocalMonsterAiFlow as never,
-	customMonsterFlow: customMonsterAiFlow as never,
+	assertGeneratedContent: assertAiGeneratedContentContract,
+	historyWriter: aiHistoryWriter,
+	encounterLocalFlow: encounterLocalMonsterAiFlow,
+	customMonsterFlow: customMonsterAiFlow,
 });
 const generateCampaignContent = createGenerateCampaignContent({
 	readCampaign: (slug) => storage.readCampaign(slug),
 	readSession: (campaignSlug, sessionSlug) =>
 		storage.readSession(campaignSlug, sessionSlug),
 	readCustomBestiary: () => storage.readCustomBestiary(),
-	appendCampaignContext: ((...args: unknown[]) =>
-		appendConfiguredCampaignContext(
-			...(args as Parameters<typeof appendConfiguredCampaignContext>),
-		)) as never,
-	filterSessionData: filterSessionDataForAiContext as never,
+	appendCampaignContext: (...args: Parameters<typeof appendConfiguredCampaignContext>) =>
+		appendConfiguredCampaignContext(...args),
+	filterSessionData: filterSessionDataForAiContext,
 	generateContent: (request) =>
 		aiService.generateContent(request) as Promise<Record<string, unknown>>,
 	fillCurrentTargetIds,
 	collectMentionCandidates,
 	applyMentionsToGeneratedContent,
-	assertGeneratedContent: assertAiGeneratedContentContract as never,
-	historyWriter: aiHistoryWriter as never,
-	campaignFlow: campaignAiFlow as never,
+	assertGeneratedContent: assertAiGeneratedContentContract,
+	historyWriter: aiHistoryWriter,
+	campaignFlow: campaignAiFlow,
 });
 const generateAiRequest = createGenerateAiRequest({
 	prepareRequest: (input) =>
@@ -170,10 +166,10 @@ const generateAiRequest = createGenerateAiRequest({
 			...input,
 			readCampaign: (slug) => storage.readCampaign(slug),
 		}),
-	generateCustomMonster: generateCustomMonster as never,
-	generateBestiaryImagePrompt: generateBestiaryImagePrompt as never,
-	generateCampaignContent: generateCampaignContent as never,
-	historyWriter: aiHistoryWriter as never,
+	generateCustomMonster,
+	generateBestiaryImagePrompt,
+	generateCampaignContent,
+	historyWriter: aiHistoryWriter,
 	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
 	readSettings: () => storage.readSettings(),
 });
@@ -333,7 +329,7 @@ router.post("/generate-image", async (req, res, next) => {
 			type: "generated-image",
 			modelName: model.name,
 			userInstructions: text,
-		} as never);
+		});
 		res.json({ aiResponse, imageUrl });
 	} catch (error) {
 		const httpError = error as HttpError;
@@ -547,6 +543,9 @@ router.post("/chats/:chatId/generate-image", (req, res, next) =>
 );
 
 router.post("/chats/:chatId/messages/stream", async (req, res) => {
+	if (res.destroyed || res.writableEnded || res.socket?.destroyed) {
+		return;
+	}
 	const campaignSlug = getAiHistoryCampaignSlug(req);
 	if (!campaignSlug) {
 		res.status(400).json({ error: "campaign is required." });
@@ -566,6 +565,11 @@ router.post("/chats/:chatId/messages/stream", async (req, res) => {
 		}
 	};
 	res.on("close", handleClose);
+	if (res.destroyed || res.writableEnded || res.socket?.destroyed) {
+		abortController.abort();
+		res.off("close", handleClose);
+		return;
+	}
 
 	const writeEvent = (eventName: string, data: unknown) => {
 		if (res.writableEnded || abortController.signal.aborted) return;

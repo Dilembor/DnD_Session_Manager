@@ -28,7 +28,7 @@ const campaignCommands = createCampaignCommands(
 	createSqliteCampaignRepository(storage),
 );
 const transferCampaignEntity = createTransferCampaignEntity(
-	createSqliteEntityTransferRepository(storage) as never,
+	createSqliteEntityTransferRepository(storage),
 );
 const validateEntityMoveBody = validateBody(validateEntityMove);
 
@@ -141,7 +141,7 @@ router.post(
 		try {
 			res.status(201).json(
 				await campaignCommands.create({
-					payload: req.validatedBody as never,
+					payload: req.validatedBody as Record<string, unknown>,
 				}),
 			);
 		} catch (error) {
@@ -158,7 +158,7 @@ router.patch(
 			res.json(
 				await campaignCommands.update({
 					slug: req.params.slug as string,
-					patch: req.validatedBody as never,
+					patch: req.validatedBody as Record<string, unknown>,
 				}),
 			);
 		} catch (error) {

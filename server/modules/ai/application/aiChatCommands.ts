@@ -6,8 +6,23 @@ import {
 	stripMonsterOnlyTags,
 	stripMonsterOnlyTagsFromOperations,
 } from "../domain/creatureTextTags.ts";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AiChatRepository = Record<string, (...args: any[]) => Promise<any>>;
+interface AiChatRepository {
+	list(campaignSlug: string): Promise<AnyRecord[]>;
+	get(campaignSlug: string, chatId: unknown): Promise<AnyRecord | null>;
+	create(campaignSlug: string, payload?: AnyRecord): Promise<AnyRecord>;
+	update(campaignSlug: string, chatId: unknown, patch?: AnyRecord): Promise<AnyRecord>;
+	appendTurn?(
+		campaignSlug: string,
+		chatId: unknown,
+		options?: AnyRecord,
+	): Promise<AnyRecord>;
+	delete(campaignSlug: string, chatId: unknown): Promise<AnyRecord[]>;
+	hasLegacyHistoryMigrated(campaignSlug: string): Promise<boolean>;
+	markLegacyHistoryMigrated(
+		campaignSlug: string,
+		archiveChat?: AnyRecord | null,
+	): Promise<AnyRecord[]>;
+}
 import {
 	applyChatActionCard,
 	prepareChatActionCards,
@@ -416,7 +431,15 @@ export function createAiChatCommands({
 		ensureMigrated?: (campaignSlug: string) => Promise<unknown>;
 	} | null;
 	storage: SqliteStorage;
-	aiService: { listAvailableModels?: () => Promise<AnyRecord> } | null;
+	aiService: {
+		listAvailableModels?: () => Promise<{
+			models?: unknown[];
+			imageModels?: unknown[];
+			defaultModel?: unknown;
+			source?: unknown;
+			error?: unknown;
+		}>;
+	} | null;
 	geminiGateway: AnyRecord;
 	historyWriter: Parameters<typeof prepareChatActionCards>[0]["historyWriter"];
 	applyAiOperations: Parameters<typeof prepareChatActionCards>[0]["applyAiOperations"];
@@ -683,6 +706,7 @@ export function createAiChatCommands({
 		onStreamEvent?: ((event: AnyRecord) => void) | null;
 		signal?: AbortSignal | null;
 	}) {
+		signal?.throwIfAborted();
 		if (!isApiKeyConfigured()) {
 			throw createHttpError(
 				"Gemini API key is required.",
@@ -897,6 +921,7 @@ export function createAiChatCommands({
 		>[0]["attachmentParts"];
 
 		onStreamEvent?.({ type: "status", phase: "thinking" });
+		signal?.throwIfAborted();
 
 		let rawAiText = "";
 		let parsed:
@@ -1115,7 +1140,7 @@ export function createAiChatCommands({
 				});
 			}
 		}
-		if (useTools) signal?.throwIfAborted();
+		signal?.throwIfAborted();
 
 		if (parsed.actions.length > 0) {
 			onStreamEvent?.({ type: "status", phase: "preparing_actions" });
@@ -1217,35 +1242,52 @@ export function createAiChatCommands({
 			estimateTokensFromText(systemInstruction) +
 			estimateTokensFromText(processedReply);
 
-		const updatedChat = await chatRepository.update(
-			campaignSlug,
-			String(chat.id),
-			{
-				title: nextTitle,
-				isAutoTitled: needsTitle ? true : effectiveChat.isAutoTitled,
-				model: selectedModel,
-				autoApply: effectiveAutoApply,
-				contextSettings: effectiveContextSettings,
-				anchor: effectiveAnchor ?? {
-					type: workspaceMeta.viewType,
-					title:
-						workspaceMeta.sessionName || campaign?.name || campaignSlug,
-					...(resolvedSessionFileName
-						? { sessionFileName: resolvedSessionFileName }
-						: {}),
-					...(resolvedEncounterId
-						? { encounterId: String(resolvedEncounterId) }
-						: {}),
-					...(resolvedSceneId ? { sceneId: String(resolvedSceneId) } : {}),
-					pinned: false,
-				},
-				summary: compaction.summary,
-				summarizedMessageCount: compaction.summarizedMessageCount,
-				tokenEstimate: totalTokenEstimate,
-				maxTokens,
-				messages: [...chatMessagesAfterTruncate, userMessage, assistantMessage],
+		signal?.throwIfAborted();
+
+		const turnPatch: AnyRecord = {
+			title: nextTitle,
+			isAutoTitled: needsTitle ? true : effectiveChat.isAutoTitled,
+			model: selectedModel,
+			autoApply: effectiveAutoApply,
+			contextSettings: effectiveContextSettings,
+			anchor: effectiveAnchor ?? {
+				type: workspaceMeta.viewType,
+				title:
+					workspaceMeta.sessionName || campaign?.name || campaignSlug,
+				...(resolvedSessionFileName
+					? { sessionFileName: resolvedSessionFileName }
+					: {}),
+				...(resolvedEncounterId
+					? { encounterId: String(resolvedEncounterId) }
+					: {}),
+				...(resolvedSceneId ? { sceneId: String(resolvedSceneId) } : {}),
+				pinned: false,
 			},
-		);
+			summary: compaction.summary,
+			summarizedMessageCount: compaction.summarizedMessageCount,
+			tokenEstimate: totalTokenEstimate,
+			maxTokens,
+		};
+
+		const updatedChat =
+			typeof (chatRepository as { appendTurn?: unknown }).appendTurn === "function"
+				? await (
+						chatRepository as {
+							appendTurn: (
+								slug: string,
+								id: string,
+								options: AnyRecord,
+							) => Promise<unknown>;
+						}
+					).appendTurn(campaignSlug, String(chat.id), {
+						messagesToAppend: [userMessage, assistantMessage],
+						...(truncateFromMessageId ? { truncateFromMessageId } : {}),
+						patch: turnPatch,
+					})
+				: await chatRepository.update(campaignSlug, String(chat.id), {
+						...turnPatch,
+						messages: [...chatMessagesAfterTruncate, userMessage, assistantMessage],
+					});
 
 		return {
 			chat: updatedChat,

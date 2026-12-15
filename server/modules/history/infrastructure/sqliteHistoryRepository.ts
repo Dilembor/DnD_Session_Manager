@@ -6,38 +6,25 @@ import { deleteCampaignFts, reindexCampaignFts } from "../../../db/searchIndex.t
 import { createHttpError } from "../../../shared/types.ts";
 import type { SqliteStorage } from "../../../storage.ts";
 import { normalizeHistory } from "../application/historyStack.ts";
+import {
+	compareTreeEntries,
+	fingerprintTreeEntries,
+	TREE_ARCHIVE_VERSION,
+	type TreeArchive,
+	type TreeEntry,
+	type TreeLocation,
+} from "./campaignTreeCanonical.ts";
 
 export const APPLICATION_HISTORY_FILE = "_applicationChangeHistory.json";
 export const CAMPAIGN_HISTORY_FILE = "_changeHistory.json";
 export const TOMBSTONE_DIRECTORY = "_history-tombstones";
 export const PENDING_DIRECTORY = "_history-pending";
 
-const TREE_ARCHIVE_VERSION = 1;
 const TREE_RESOURCES = new Set([
 	"campaign-directory",
 	"campaign-images",
 	"general-images",
 ]);
-
-interface TreeLocation {
-	resource: "campaign-directory" | "campaign-images" | "general-images";
-	campaignSlug?: string;
-}
-
-interface TreeEntry {
-	path: string;
-	type: "directory" | "file" | "symlink";
-	data?: string;
-	target?: string;
-}
-
-interface TreeArchive {
-	version: number;
-	location: TreeLocation;
-	exists: boolean;
-	fingerprint: string | null;
-	entries: TreeEntry[];
-}
 
 interface TreeReference {
 	kind?: "pending-tree" | "tree-tombstone";
@@ -64,35 +51,6 @@ interface ResourceLocation {
 
 function createConflict(message: string) {
 	return createHttpError(message, 409);
-}
-
-function compareTreeEntries(left: TreeEntry, right: TreeEntry): number {
-	if (left.path < right.path) return -1;
-	if (left.path > right.path) return 1;
-	return 0;
-}
-
-function updateFingerprintPart(hash: crypto.Hash, value: string | Buffer): void {
-	const buffer = Buffer.isBuffer(value) ? value : Buffer.from(String(value), "utf8");
-	hash.update(String(buffer.length));
-	hash.update(":");
-	hash.update(buffer);
-	hash.update(";");
-}
-
-function fingerprintTreeEntries(entries: TreeEntry[]): string {
-	const hash = crypto.createHash("sha256");
-	updateFingerprintPart(hash, `history-tree-v${TREE_ARCHIVE_VERSION}`);
-	for (const entry of entries) {
-		updateFingerprintPart(hash, entry.type);
-		updateFingerprintPart(hash, entry.path);
-		if (entry.type === "file") {
-			updateFingerprintPart(hash, Buffer.from(entry.data || "", "base64"));
-		} else if (entry.type === "symlink") {
-			updateFingerprintPart(hash, Buffer.from(entry.target || "", "base64"));
-		}
-	}
-	return hash.digest("hex");
 }
 
 function serializedFingerprint(serialized: string): string {
@@ -482,6 +440,8 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
 		db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
 		db.run(`DELETE FROM ai_chats_meta WHERE scope = ?`, scope);
+		db.run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, slug);
+		db.run(`DELETE FROM history_pending WHERE scope = ? OR scope = ?`, scope, `campaign-${slug}`);
 		deleteCampaignFts(db, slug);
 	}
 
@@ -818,6 +778,16 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		return { exists: restored.exists, fingerprint: restored.fingerprint };
 	}
 
+	function verifyCampaignDbArchiveState(slug: string, archive: TreeArchive) {
+		const entries = readCampaignDbEntries(slug);
+		const restoredExists = entries !== null;
+		const restoredFingerprint = entries ? fingerprintTreeEntries(entries) : null;
+		if (restoredExists !== archive.exists || restoredFingerprint !== archive.fingerprint) {
+			throw createConflict("History tree restore did not reproduce its snapshot.");
+		}
+		return { exists: restoredExists, fingerprint: restoredFingerprint };
+	}
+
 	async function replaceTree(
 		location: TreeLocation,
 		archive: TreeArchive,
@@ -829,12 +799,10 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			return replaceFsTree(normalized, archive, restoreToken);
 		}
 		const slug = String(normalized.campaignSlug || "");
-		applyCampaignDbArchive(slug, archive, campaignHistory);
-		const restored = await createTreeArchive(normalized);
-		if (restored.exists !== archive.exists || restored.fingerprint !== archive.fingerprint) {
-			throw createConflict("History tree restore did not reproduce its snapshot.");
-		}
-		return { exists: restored.exists, fingerprint: restored.fingerprint };
+		return getDb().transaction(() => {
+			applyCampaignDbArchive(slug, archive, campaignHistory);
+			return verifyCampaignDbArchiveState(slug, archive);
+		});
 	}
 
 	async function replaceLifecycleTree(
@@ -897,19 +865,20 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 					? readJournal(`campaign:${expectedSlug}`)
 					: undefined;
 
-		getDb().transaction(() => {
+		return getDb().transaction(() => {
 			if (expectedExists) {
 				deleteCampaignDbState(expectedSlug);
 				getDb().run(`DELETE FROM history_journals WHERE scope = ?`, `campaign:${expectedSlug}`);
 			}
 			applyCampaignDbArchive(targetSlug, archive, preservedHistory);
+			const entries = readCampaignDbEntries(targetSlug);
+			const restoredExists = entries !== null;
+			const restoredFingerprint = entries ? fingerprintTreeEntries(entries) : null;
+			if (restoredExists !== archive.exists || restoredFingerprint !== archive.fingerprint) {
+				throw createConflict("History lifecycle restore did not reproduce its snapshot.");
+			}
+			return { exists: restoredExists, fingerprint: restoredFingerprint };
 		});
-
-		const restored = await createTreeArchive(target);
-		if (restored.exists !== archive.exists || restored.fingerprint !== archive.fingerprint) {
-			throw createConflict("History lifecycle restore did not reproduce its snapshot.");
-		}
-		return { exists: restored.exists, fingerprint: restored.fingerprint };
 	}
 
 	async function listLifecycleRoots(): Promise<TreeLocation[]> {

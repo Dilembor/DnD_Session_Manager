@@ -365,32 +365,6 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		};
 	}
 
-	function writeAll(
-		scope: string,
-		chats: NormalizedChat[],
-		{ legacyHistoryMigrated = false }: { legacyHistoryMigrated?: boolean } = {},
-	): void {
-		const sorted = sortChatsByUpdatedAt(chats);
-		const db = storage.getDb();
-		db.transaction(() => {
-			db.run(
-				`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
-				scope,
-				legacyHistoryMigrated ? 1 : 0,
-			);
-			db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
-			for (const chat of sorted) {
-				db.run(
-					`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
-					chat.id,
-					scope,
-					chat.updatedAt || 0,
-					JSON.stringify(chat),
-				);
-			}
-		});
-	}
-
 	async function list(campaignSlug: string) {
 		const { chats } = await readAllNormalized(campaignSlug);
 		return chats.map(toChatSummary);
@@ -399,12 +373,33 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 	async function get(campaignSlug: string, chatId: unknown) {
 		const targetId = String(chatId || "").trim();
 		if (!targetId) return null;
-		const { chats } = await readAllNormalized(campaignSlug);
-		return chats.find((chat) => chat.id === targetId) || null;
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
+		const row = storage.getDb().get<{ data_json: string }>(
+			`SELECT data_json FROM ai_chats WHERE scope = ? AND id = ?`,
+			scope,
+			targetId,
+		);
+		if (!row) {
+			const hasMeta = storage.getDb().get<{ ok: number }>(
+				`SELECT 1 AS ok FROM ai_chats_meta WHERE scope = ?`,
+				scope,
+			);
+			const anyChat = storage.getDb().get<{ ok: number }>(
+				`SELECT 1 AS ok FROM ai_chats WHERE scope = ? LIMIT 1`,
+				scope,
+			);
+			if (!hasMeta && !anyChat) {
+				await assertCampaignExists(slug);
+			}
+			return null;
+		}
+		return normalizeChatRecord(JSON.parse(row.data_json), slug, storage.createId);
 	}
 
 	async function create(campaignSlug: string, input: AnyRecord = {}) {
-		const { slug, scope, chats, legacyHistoryMigrated } = await readAllNormalized(campaignSlug);
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
 		await assertCampaignExists(slug);
 		const now = Date.now();
 		const chat = normalizeChatRecord(
@@ -417,46 +412,148 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 			slug,
 			storage.createId,
 		);
-		const nextChats = sortChatsByUpdatedAt([
-			chat,
-			...chats.filter((existing) => existing.id !== chat.id),
-		]);
-		writeAll(scope, nextChats, { legacyHistoryMigrated });
+		const db = storage.getDb();
+		db.transaction(() => {
+			db.run(
+				`INSERT OR IGNORE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, 0)`,
+				scope,
+			);
+			db.run(
+				`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+				chat.id,
+				scope,
+				chat.updatedAt || 0,
+				JSON.stringify(chat),
+			);
+		});
 		return chat;
 	}
 
 	async function update(campaignSlug: string, chatId: unknown, patch: AnyRecord = {}) {
 		const targetId = String(chatId || "").trim();
 		if (!targetId) throw createHttpError("Chat ID is required.", 400);
-		const { slug, scope, chats, legacyHistoryMigrated } = await readAllNormalized(campaignSlug);
-		const index = chats.findIndex((chat) => chat.id === targetId);
-		if (index === -1) throw createHttpError("AI chat not found.", 404);
-		const existing = chats[index];
-		const merged = {
-			...existing,
-			...(patch && typeof patch === "object" ? patch : {}),
-			id: existing.id,
-			campaignSlug: slug,
-			createdAt: existing.createdAt,
-			updatedAt: Date.now(),
-		};
-		const normalized = normalizeChatRecord(merged, slug, storage.createId);
-		const nextChats = [...chats];
-		nextChats[index] = normalized;
-		writeAll(scope, nextChats, { legacyHistoryMigrated });
-		return normalized;
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
+		const db = storage.getDb();
+		const updated = db.transaction(() => {
+			const row = db.get<{ data_json: string }>(
+				`SELECT data_json FROM ai_chats WHERE scope = ? AND id = ?`,
+				scope,
+				targetId,
+			);
+			if (!row) return null;
+			const existing = normalizeChatRecord(JSON.parse(row.data_json), slug, storage.createId);
+			const merged = {
+				...existing,
+				...(patch && typeof patch === "object" ? patch : {}),
+				id: existing.id,
+				campaignSlug: slug,
+				createdAt: existing.createdAt,
+				updatedAt: Date.now(),
+			};
+			const normalized = normalizeChatRecord(merged, slug, storage.createId);
+			db.run(
+				`UPDATE ai_chats SET updated_at = ?, data_json = ? WHERE scope = ? AND id = ?`,
+				normalized.updatedAt || 0,
+				JSON.stringify(normalized),
+				scope,
+				targetId,
+			);
+			return normalized;
+		});
+		if (!updated) {
+			await assertCampaignExists(slug);
+			throw createHttpError("AI chat not found.", 404);
+		}
+		return updated;
+	}
+
+	async function appendTurn(
+		campaignSlug: string,
+		chatId: unknown,
+		options: {
+			messagesToAppend?: AnyRecord[];
+			truncateFromMessageId?: string;
+			patch?: AnyRecord;
+		} = {},
+	) {
+		const targetId = String(chatId || "").trim();
+		if (!targetId) throw createHttpError("Chat ID is required.", 400);
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
+		const db = storage.getDb();
+		const updated = db.transaction(() => {
+			const row = db.get<{ data_json: string }>(
+				`SELECT data_json FROM ai_chats WHERE scope = ? AND id = ?`,
+				scope,
+				targetId,
+			);
+			if (!row) return null;
+			const existing = normalizeChatRecord(JSON.parse(row.data_json), slug, storage.createId);
+			let baseMessages = existing.messages;
+			let baseSummary = existing.summary;
+			let baseSummarizedCount = existing.summarizedMessageCount;
+			const truncateId = options.truncateFromMessageId ? String(options.truncateFromMessageId).trim() : "";
+			if (truncateId) {
+				const cutIndex = existing.messages.findIndex(
+					(msg) => String(msg?.id ?? "") === truncateId,
+				);
+				if (cutIndex !== -1) {
+					baseMessages = existing.messages.slice(0, cutIndex);
+					if (cutIndex < baseSummarizedCount) {
+						baseSummary = "";
+						baseSummarizedCount = 0;
+					}
+				}
+			}
+			const incomingMessages = Array.isArray(options.messagesToAppend)
+				? options.messagesToAppend
+				: [];
+			const patch = options.patch && typeof options.patch === "object" ? options.patch : {};
+			const merged = {
+				...existing,
+				...patch,
+				id: existing.id,
+				campaignSlug: slug,
+				createdAt: existing.createdAt,
+				updatedAt: Date.now(),
+				...(truncateId
+					? { summary: baseSummary, summarizedMessageCount: baseSummarizedCount }
+					: {}),
+				messages: [...baseMessages, ...incomingMessages],
+			};
+			const normalized = normalizeChatRecord(merged, slug, storage.createId);
+			db.run(
+				`UPDATE ai_chats SET updated_at = ?, data_json = ? WHERE scope = ? AND id = ?`,
+				normalized.updatedAt || 0,
+				JSON.stringify(normalized),
+				scope,
+				targetId,
+			);
+			return normalized;
+		});
+		if (!updated) {
+			await assertCampaignExists(slug);
+			throw createHttpError("AI chat not found.", 404);
+		}
+		return updated;
 	}
 
 	async function remove(campaignSlug: string, chatId: unknown) {
 		const targetId = String(chatId || "").trim();
 		if (!targetId) throw createHttpError("Chat ID is required.", 400);
-		const { scope, chats, legacyHistoryMigrated } = await readAllNormalized(campaignSlug);
-		const nextChats = chats.filter((chat) => chat.id !== targetId);
-		if (nextChats.length === chats.length) {
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
+		const res = storage.getDb().run(
+			`DELETE FROM ai_chats WHERE scope = ? AND id = ?`,
+			scope,
+			targetId,
+		);
+		if (!res.changes) {
+			await assertCampaignExists(slug);
 			throw createHttpError("AI chat not found.", 404);
 		}
-		writeAll(scope, nextChats, { legacyHistoryMigrated });
-		return sortChatsByUpdatedAt(nextChats).map(toChatSummary);
+		return list(slug);
 	}
 
 	async function hasLegacyHistoryMigrated(campaignSlug: string): Promise<boolean> {
@@ -473,18 +570,27 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		campaignSlug: string,
 		archiveChat: AnyRecord | null = null,
 	) {
-		const { slug, scope, chats } = await readAllNormalized(campaignSlug);
+		const slug = resolveCampaignSlug(campaignSlug);
+		const scope = scopeForSlug(slug);
 		await assertCampaignExists(slug);
-		let nextChats = chats;
-		if (archiveChat && typeof archiveChat === "object") {
-			const normalizedArchive = normalizeChatRecord(archiveChat, slug, storage.createId);
-			nextChats = [
-				normalizedArchive,
-				...chats.filter((item) => item.id !== normalizedArchive.id),
-			];
-		}
-		writeAll(scope, nextChats, { legacyHistoryMigrated: true });
-		return sortChatsByUpdatedAt(nextChats);
+		const db = storage.getDb();
+		db.transaction(() => {
+			db.run(
+				`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, 1)`,
+				scope,
+			);
+			if (archiveChat && typeof archiveChat === "object") {
+				const normalizedArchive = normalizeChatRecord(archiveChat, slug, storage.createId);
+				db.run(
+					`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+					normalizedArchive.id,
+					scope,
+					normalizedArchive.updatedAt || 0,
+					JSON.stringify(normalizedArchive),
+				);
+			}
+		});
+		return (await readAllNormalized(slug)).chats;
 	}
 
 	return {
@@ -492,6 +598,7 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		get,
 		create,
 		update,
+		appendTurn,
 		delete: remove,
 		hasLegacyHistoryMigrated,
 		markLegacyHistoryMigrated,

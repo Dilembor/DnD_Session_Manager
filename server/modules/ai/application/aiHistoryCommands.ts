@@ -163,11 +163,11 @@ export function createAiHistoryCommands({
 }: {
 	repository: AiHistoryRepository;
 	restoreSnapshot: (
-		entry: AiResponseRecord,
+		entry: Record<string, unknown>,
 		targetState: "before" | "after",
-		options?: { resourceIds?: unknown },
+		options?: { resourceIds?: unknown; expectedCampaignSlug?: string },
 	) => Promise<unknown>;
-	buildChangeSummary: (resources: Record<string, unknown>[]) => unknown;
+	buildChangeSummary: (resources?: unknown) => unknown;
 }) {
 	async function requireEntry(
 		campaignSlug: string,
@@ -210,7 +210,10 @@ export function createAiHistoryCommands({
 			resourceIds?: unknown;
 		}) {
 			const entry = await requireEntry(campaignSlug, id);
-			return restoreSnapshot(entry, "after", { resourceIds });
+			return restoreSnapshot(entry, "after", {
+				resourceIds,
+				expectedCampaignSlug: campaignSlug,
+			});
 		},
 		async undo({
 			campaignSlug,
@@ -222,7 +225,10 @@ export function createAiHistoryCommands({
 			resourceIds?: unknown;
 		}) {
 			const entry = await requireEntry(campaignSlug, id);
-			return restoreSnapshot(entry, "before", { resourceIds });
+			return restoreSnapshot(entry, "before", {
+				resourceIds,
+				expectedCampaignSlug: campaignSlug,
+			});
 		},
 	};
 }

@@ -35672,8 +35672,8 @@ await run("AI history commands edit drafts and delegate apply undo snapshots", a
 		resourceIds: ["resource-1"],
 	});
 	assert.deepEqual(restores, [
-		["draft", "after", { resourceIds: ["resource-1"] }],
-		["draft", "before", { resourceIds: ["resource-1"] }],
+		["draft", "after", { expectedCampaignSlug: "demo", resourceIds: ["resource-1"] }],
+		["draft", "before", { expectedCampaignSlug: "demo", resourceIds: ["resource-1"] }],
 	]);
 	await assert.rejects(
 		commands.apply({ campaignSlug: "demo", id: "missing" }),
@@ -36111,9 +36111,9 @@ await run(
 			["summary", events[1][1]],
 			["update", "кампанія", "stored-id", events[2][3]],
 			["get", "кампанія", "apply-id"],
-			["restore", entry, "after", { resourceIds: undefined }],
+			["restore", entry, "after", { expectedCampaignSlug: "кампанія", resourceIds: undefined }],
 			["get", "кампанія", "undo-id"],
-			["restore", entry, "before", { resourceIds: 0 }],
+			["restore", entry, "before", { expectedCampaignSlug: "кампанія", resourceIds: 0 }],
 		]);
 		assert.deepEqual(events[2][3], {
 			changes: {
@@ -54649,10 +54649,25 @@ await run("campaign backup exports exclude persistent history artifacts", async 
 			name: "Сесія",
 			data: {},
 		});
-		await storage.writeJson(
-			path.join(storage.campaignDir(slug), "_changeHistory.json"),
-			{ version: 1, marker: historyMarker },
+		const db = storage.getDb();
+		db.run(
+			"INSERT OR REPLACE INTO history_journals (scope, data_json) VALUES (?, ?)",
+			`campaign:${slug}`,
+			JSON.stringify({
+				version: 1,
+				revision: 1,
+				limit: 100,
+				past: [{ id: "tx-marker", marker: historyMarker }],
+				future: [],
+				pending: null,
+				restoring: false,
+			}),
 		);
+		const seededHistory = db.get(
+			"SELECT data_json FROM history_journals WHERE scope = ?",
+			`campaign:${slug}`,
+		);
+		assert.equal(String(seededHistory?.data_json || "").includes(historyMarker), true);
 
 		const archive = await storage.exportCampaignArchiveBundle(slug);
 		assert.deepEqual(Object.keys(archive.bundle).sort(), [
@@ -55537,11 +55552,11 @@ await run(
 			const importedSessions = await storage.listSessions(collisionTarget);
 			assert.deepEqual(
 				importedSessions.map((session) => session.fileName).sort(),
-				["Спільна.json-2.json", "Спільна.json.json"],
+				["Спільна-2.json", "Спільна.json"],
 			);
 			const firstSession = await storage.readSession(
 				collisionTarget,
-				"Спільна.json.json",
+				"Спільна.json",
 			);
 			assert.equal(firstSession.name, "Перша сесія");
 			assert.equal(
@@ -55549,7 +55564,7 @@ await run(
 				`/api/images/${encodeURIComponent(collisionTarget)}/portraits/герой.png`,
 			);
 			assert.deepEqual(
-				await storage.readSession(collisionTarget, "Спільна.json-2.json"),
+				await storage.readSession(collisionTarget, "Спільна-2.json"),
 				{},
 			);
 
@@ -55927,7 +55942,7 @@ await run(
 					npc: 1,
 					locations: 1,
 					images: 2,
-					aiHistory: 2,
+					aiHistory: 1,
 				},
 				sections: ["images", "aiHistory", "npc", "sessions", "locations"],
 			});
@@ -67213,7 +67228,7 @@ await run("backups archive route sends gzip payload with dated filename", async 
 });
 
 await run(
-	"administrative imports reset affected history before uncompensated writes",
+	"administrative imports preserve history when writes fail",
 	async () => {
 		const originalFindCampaignSlugById = storage.findCampaignSlugById;
 		const originalImportCampaignBundle = storage.importCampaignBundle;
@@ -67279,8 +67294,6 @@ await run(
 			);
 			assert.equal(partialError, partialFailure);
 			assert.deepEqual(partialEvents, [
-				"clear-application",
-				"clear-campaign:target-campaign",
 				"import-partial",
 			]);
 
@@ -67314,8 +67327,6 @@ await run(
 			assert.equal(fullError, fullFailure);
 			assert.deepEqual(fullEvents, [
 				"find:replace-id",
-				"clear-application",
-				"clear-campaign:existing-campaign",
 				"find:replace-id",
 				"import-full",
 			]);
@@ -69091,14 +69102,15 @@ await run(
 				},
 			);
 
+			const encSub = (sub) => sub.split("/").map(encodeURIComponent).join("/");
 			assert.deepEqual(results, [
 				{
-					oldUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/плани/source/${encodeURIComponent("карта 1.png")}`,
-					newUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/архів/dest/${encodeURIComponent("карта 1.png")}`,
+					oldUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/${encSub(sourceSubcategory)}/${encodeURIComponent("карта 1.png")}`,
+					newUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/${encSub(destinationSubcategory)}/${encodeURIComponent("карта 1.png")}`,
 				},
 				{
-					oldUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/плани/source/набір/рівень/опис файлу.txt`,
-					newUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/архів/dest/набір/рівень/опис файлу.txt`,
+					oldUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/${encSub(sourceSubcategory)}/${encSub("набір/рівень")}/${encodeURIComponent("опис файлу.txt")}`,
+					newUrl: `/api/images/${encodeURIComponent(slug)}/maps%20%26%20notes/${encSub(destinationSubcategory)}/${encSub("набір/рівень")}/${encodeURIComponent("опис файлу.txt")}`,
 				},
 			]);
 			const destinationDir = storage.campaignImagesDir(
@@ -80400,7 +80412,7 @@ await run(
 
 				const versionRow = db.get("SELECT value_json FROM schema_meta WHERE key = 'schema_version'");
 				assert.equal(JSON.parse(versionRow.value_json), SQLITE_SCHEMA_VERSION);
-				assert.equal(SQLITE_SCHEMA_VERSION, 2);
+				assert.equal(SQLITE_SCHEMA_VERSION, 3);
 
 				// Same response ID in another scope does NOT overwrite alpha
 				await isolated.addAiResponse({
@@ -80911,6 +80923,550 @@ await run(
 		} finally {
 			await fs.rm(tempRoot, { recursive: true, force: true });
 		}
+	},
+);
+
+await run(
+	"SQLite client isolates concurrent asyncTransaction queues, recovers txDepth on busy BEGIN IMMEDIATE, and rejects future schema versions",
+	async () => {
+		const { openSqliteDatabase } = require("../server/db/sqliteClient.ts");
+		const { initializeSchema, SQLITE_SCHEMA_VERSION } = require("../server/db/schema.ts");
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-sqlite-tx-"));
+		const dbPath = path.join(tempRoot, "tx.sqlite");
+		const db1 = openSqliteDatabase(dbPath);
+		const db2 = openSqliteDatabase(dbPath, { busyTimeoutMs: 10 });
+		try {
+			initializeSchema(db1);
+			db1.exec("CREATE TABLE tx_probe (id TEXT PRIMARY KEY)");
+
+			const txA = db1.asyncTransaction(async () => {
+				db1.run("INSERT INTO tx_probe (id) VALUES (?)", "from-a");
+				await new Promise((r) => setTimeout(r, 15));
+				throw new Error("abort-a");
+			});
+			const txB = db1.asyncTransaction(async () => {
+				db1.run("INSERT INTO tx_probe (id) VALUES (?)", "from-b");
+				return "ok-b";
+			});
+			const [resA, resB] = await Promise.allSettled([txA, txB]);
+			assert.equal(resA.status, "rejected");
+			assert.equal(resB.status, "fulfilled");
+			assert.deepEqual(
+				db1.all("SELECT id FROM tx_probe").map((r) => r.id),
+				["from-b"],
+			);
+
+			// Busy BEGIN IMMEDIATE must not leave #txDepth corrupted
+			db1.exec("BEGIN IMMEDIATE;");
+			try {
+				assert.throws(() => db2.transaction(() => "should-fail"));
+			} finally {
+				db1.exec("ROLLBACK;");
+			}
+			assert.equal(db2.transaction(() => "recovered-ok"), "recovered-ok");
+
+			// Future schema version throws without overwriting schema_version
+			const futureVersion = SQLITE_SCHEMA_VERSION + 10;
+			db1.run(
+				"INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES ('schema_version', ?)",
+				JSON.stringify(futureVersion),
+			);
+			assert.throws(() => initializeSchema(db1), /Unsupported SQLite schema version/i);
+			const preserved = JSON.parse(
+				db1.get("SELECT value_json FROM schema_meta WHERE key = 'schema_version'").value_json,
+			);
+			assert.equal(preserved, futureVersion);
+		} finally {
+			db2.close();
+			db1.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"Two-phase legacy JSON migration resumes interrupted backups, reports corrupted JSON diagnostics, traverses junctions, and canonicalizes legacy history trees",
+	async () => {
+		const { migrateLegacyJsonToSqlite } = require("../server/db/migrateFromJson.ts");
+		const { openSqliteDatabase } = require("../server/db/sqliteClient.ts");
+		const { initializeSchema } = require("../server/db/schema.ts");
+		const { createHistoryService } = require("../server/modules/history/application/historyService.ts");
+		const {
+			canonicalizeLegacyHistoryTreesInDb,
+			fingerprintTreeEntries,
+		} = require("../server/modules/history/infrastructure/campaignTreeCanonical.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-mig-recover-"));
+		const realTarget = path.join(tempRoot, "real-camp-dir");
+		try {
+			await fs.mkdir(path.join(tempRoot, "campaigns"), { recursive: true });
+			await fs.mkdir(realTarget, { recursive: true });
+			await fs.writeFile(
+				path.join(realTarget, "_campaign.json"),
+				JSON.stringify({ id: "c-junc", slug: "camp-junc", name: "Junction Campaign" }),
+			);
+			await fs.symlink(
+				realTarget,
+				path.join(tempRoot, "campaigns", "camp-junc"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			await fs.mkdir(path.join(tempRoot, "campaigns", "bad-camp"), { recursive: true });
+			await fs.writeFile(path.join(tempRoot, "campaigns", "bad-camp", "_campaign.json"), "{broken");
+
+			// Legacy pretty-printed history journal + tombstone that differs from compact SQLite JSON in main
+			await fs.mkdir(path.join(tempRoot, "_history-tombstones", "tx-del"), { recursive: true });
+			const legacyTreeEntries = [
+				{ path: "", type: "directory" },
+				{
+					path: "_campaign.json",
+					type: "file",
+					data: Buffer.from(
+						JSON.stringify({ id: "c-dead", slug: "dead-camp", name: "Dead" }, null, 2),
+						"utf8",
+					).toString("base64"),
+				},
+				{ path: "characters", type: "directory" },
+				{ path: "sessions", type: "directory" },
+			];
+			const legacyTreeFingerprint = fingerprintTreeEntries(legacyTreeEntries);
+			const legacyTree = {
+				version: 1,
+				location: { resource: "campaign-directory", campaignSlug: "dead-camp" },
+				exists: true,
+				fingerprint: legacyTreeFingerprint,
+				entries: legacyTreeEntries,
+			};
+			await fs.writeFile(
+				path.join(tempRoot, "_history-tombstones", "tx-del", "before.tree.json.gz"),
+				zlib.gzipSync(JSON.stringify(legacyTree)),
+			);
+			await fs.writeFile(
+				path.join(tempRoot, "_applicationChangeHistory.json"),
+				JSON.stringify({
+					version: 1,
+					revision: 1,
+					limit: 100,
+					past: [
+						{
+							id: "tx-del",
+							kind: "campaign-lifecycle",
+							summary: "Delete dead-camp",
+							resources: [{ kind: "campaign-tree", slug: "dead-camp", tombstoneKey: "tx-del" }],
+							changes: [
+								{
+									kind: "campaign-lifecycle",
+									id: "campaign:c-dead",
+									before: {
+										slug: "dead-camp",
+										fingerprint: legacyTreeFingerprint,
+										tree: { fingerprint: legacyTreeFingerprint },
+									},
+									after: null,
+								},
+							],
+						},
+					],
+					future: [],
+					pending: null,
+					restoring: false,
+				}),
+			);
+
+			const db = openSqliteDatabase(path.join(tempRoot, "prm.sqlite"));
+			const warnings = [];
+			const originalWarn = console.warn;
+			console.warn = (...args) => warnings.push(args.join(" "));
+			try {
+				initializeSchema(db);
+				const receipt = await migrateLegacyJsonToSqlite({ dataDir: tempRoot, db });
+				assert.equal(receipt.skippedFiles.length >= 1, true);
+				assert.equal(warnings.some((w) => w.includes("_campaign.json")), true);
+				assert.ok(db.get("SELECT slug FROM campaigns WHERE slug = 'camp-junc'"));
+
+				// Simulate crash recovery when pending_backup stage remained in schema_meta
+				db.run(
+					"INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)",
+					"json_to_sqlite_v1",
+					JSON.stringify({
+						...receipt,
+						stage: "pending_backup",
+						backupDir: path.join(tempRoot, "_migration-backups", "resumed-test"),
+						pendingBackupEntries: ["campaigns"],
+					}),
+				);
+				await fs.mkdir(path.join(tempRoot, "campaigns", "leftover"), { recursive: true });
+				await fs.writeFile(path.join(tempRoot, "campaigns", "leftover", "_campaign.json"), "{}");
+				const resumed = await migrateLegacyJsonToSqlite({ dataDir: tempRoot, db });
+				assert.equal(resumed.stage, "completed");
+				assert.equal(await fs.stat(path.join(tempRoot, "campaigns")).then(() => true).catch(() => false), false);
+				const canonicalTreeRow = db.get(
+					"SELECT data_json FROM history_tombstones WHERE transaction_id = 'tx-del' AND kind = 'tree'",
+				);
+				const canonicalTree = JSON.parse(canonicalTreeRow.data_json);
+				assert.notEqual(canonicalTree.fingerprint, legacyTreeFingerprint);
+				assert.equal(canonicalTree.entries.some((e) => e.path === "characters"), false);
+				const canonicalJournal = db.get("SELECT data_json FROM history_journals WHERE scope = 'application'");
+				assert.equal(canonicalJournal.data_json.includes(canonicalTree.fingerprint), true);
+			} finally {
+				console.warn = originalWarn;
+				db.close();
+			}
+
+			const histStorage = createSqliteStorage({ dataDir: tempRoot });
+			try {
+				await histStorage.initializeStorage();
+				const histService = createHistoryService(histStorage);
+				await histService.clearApplicationHistory();
+				await histStorage.writeCampaign("dead-camp", { id: "c-dead", slug: "dead-camp", name: "Dead" });
+				const delCtx = await histService.beginApplication("campaign.delete", { campaignSlug: "dead-camp" });
+				await histStorage.deleteCampaignData("dead-camp");
+				await histService.finishApplication(delCtx, false);
+
+				// Inject legacy pretty-JSON + empty directories into tombstone & journal, then canonicalize
+				const hdb = histStorage.getDb();
+				const treeRow = hdb.get("SELECT transaction_id, key, data_json FROM history_tombstones WHERE kind = 'tree' LIMIT 1");
+				const treeObj = JSON.parse(treeRow.data_json);
+				const legacyEntries = [
+					{ path: "", type: "directory" },
+					{
+						path: "_campaign.json",
+						type: "file",
+						data: Buffer.from(JSON.stringify({ id: "c-dead", slug: "dead-camp", name: "Dead" }, null, 2), "utf8").toString("base64"),
+					},
+					{ path: "characters", type: "directory" },
+					{ path: "sessions", type: "directory" },
+				];
+				const legacyFp = fingerprintTreeEntries(legacyEntries);
+				const oldFp = treeObj.fingerprint;
+				hdb.run(
+					"UPDATE history_tombstones SET data_json = ? WHERE transaction_id = ? AND key = ? AND kind = 'tree'",
+					JSON.stringify({ ...treeObj, fingerprint: legacyFp, entries: legacyEntries }),
+					treeRow.transaction_id,
+					treeRow.key,
+				);
+				const jRow = hdb.get("SELECT data_json FROM history_journals WHERE scope = 'application'");
+				hdb.run(
+					"UPDATE history_journals SET data_json = ? WHERE scope = 'application'",
+					jRow.data_json.split(oldFp).join(legacyFp),
+				);
+				assert.equal(canonicalizeLegacyHistoryTreesInDb(hdb) >= 1, true);
+
+				const undone = await histService.applyApplicationHistory("undo");
+				assert.ok(undone.transaction);
+				assert.ok(await histStorage.readCampaign("dead-camp"));
+				const redone = await histService.applyApplicationHistory("redo");
+				assert.ok(redone.transaction);
+				assert.equal(await histStorage.campaignExists("dead-camp"), false);
+			} finally {
+				histStorage.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"Backups, campaign rename/delete guards, Ukrainian image paths, and AI draft/SSE/storage integrity protections hold",
+	async () => {
+		const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const { createStorageOverviewCommands } = require("../server/modules/settings/application/storageOverviewCommands.ts");
+		const { createSqliteStorageOverviewRepository } = require("../server/modules/settings/infrastructure/sqliteStorageOverviewRepository.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-remediation-all-"));
+		const isolated = createSqliteStorage({ dataDir: tempRoot });
+		try {
+			await isolated.initializeStorage();
+
+			// 1. Reserved slugs and General images preservation on delete
+			assert.equal(await isolated.ensureUniqueCampaignSlug("general"), "general-2");
+			assert.equal(await isolated.ensureUniqueCampaignSlug("bestiary"), "bestiary-2");
+			await isolated.writeCampaign("general", { id: "g1", slug: "general", name: "General" });
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "general", "shared"), { recursive: true });
+			await fs.writeFile(path.join(isolated.IMAGES_DIR, "general", "shared", "keep.png"), "keep");
+			await isolated.deleteCampaignData("general");
+			assert.equal(await isolated.exists(path.join(isolated.IMAGES_DIR, "general", "shared", "keep.png")), true);
+
+			// 2. Rename propagates prompt maps, custom_monsters images, ai_chats, ai_plan_journals, and cross-campaign FTS
+			await isolated.writeCampaign("alpha", { id: "c-alpha", slug: "alpha", name: "Alpha Дракон" });
+			await isolated.writeCampaign("beta", { id: "c-beta", slug: "beta", name: "Beta" });
+			await isolated.updateSettings({
+				campaignAiBasePrompts: { alpha: "alpha prompt" },
+				campaignImagePromptBasePrompts: { alpha: "alpha img prompt" },
+			});
+			await isolated.writeCustomBestiaryMonsters([
+				{ id: "m-uk", name: "Мавка", imageUrl: "/api/images/general/attachments/%D0%B0%D1%80%D1%82/%D0%BC%D0%B0%D0%B2%D0%BA%D0%B0.png" },
+			]);
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "general", "attachments", "арт"), { recursive: true });
+			await fs.writeFile(path.join(isolated.IMAGES_DIR, "general", "attachments", "арт", "мавка.png"), "img");
+			await isolated.renameImage(
+				"general",
+				"attachments",
+				"арт",
+				"мавка.png",
+				"лісова-мавка.png",
+			);
+			const updatedMonsters = (await isolated.readCustomBestiary()).monster;
+			assert.equal(
+				updatedMonsters[0].imageUrl,
+				"/api/images/general/attachments/%D0%B0%D1%80%D1%82/%D0%BB%D1%96%D1%81%D0%BE%D0%B2%D0%B0-%D0%BC%D0%B0%D0%B2%D0%BA%D0%B0.png",
+			);
+
+			const db = isolated.getDb();
+			db.run("INSERT INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)", "chat-1", "campaign:alpha", 1, JSON.stringify({ id: "chat-1", campaignSlug: "alpha", title: "C", messages: [] }));
+			db.run("INSERT INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)", "plan-a", "alpha", JSON.stringify({ id: "plan-a", campaign: "alpha" }));
+			await isolated.addAiResponse({ responseId: "r-alpha", text: "hi", path: { campaign: "alpha" }, appliedAt: null });
+
+			await isolated.renameCampaignData("alpha", "alpha-new");
+			const settingsAfterRename = await isolated.readSettings();
+			assert.equal(settingsAfterRename.campaignAiBasePrompts["alpha-new"], "alpha prompt");
+			assert.equal(settingsAfterRename.campaignAiBasePrompts.alpha, undefined);
+			assert.equal(db.get("SELECT campaign FROM ai_plan_journals WHERE id = ?", "plan-a").campaign, "alpha-new");
+			assert.equal(db.get("SELECT scope FROM ai_chats WHERE id = ?", "chat-1").scope, "campaign:alpha-new");
+			const dragonMatches = db.all(
+				"SELECT campaign_slug FROM search_fts WHERE search_fts MATCH ?",
+				"Дракон",
+			);
+			assert.equal(dragonMatches.some((r) => r.campaign_slug === "alpha-new"), true);
+			assert.equal(dragonMatches.some((r) => r.campaign_slug === "alpha"), false);
+
+			// 3. Atomic replace_by_id rollback & append new ID
+			await fs.mkdir(path.join(isolated.IMAGES_DIR, "alpha-new", "attachments"), { recursive: true });
+			await fs.writeFile(path.join(isolated.IMAGES_DIR, "alpha-new", "attachments", "keep.png"), "keep");
+			const backupRepo = createSqliteBackupRepository(isolated);
+			const backupCmds = createBackupCommands(backupRepo);
+			const exported = await isolated.exportCampaignArchiveBundle("alpha-new");
+			assert.ok(Array.isArray(exported.aiChats));
+
+			// Corrupt bundle to force rollback during replace_by_id
+			await assert.rejects(() =>
+				backupCmds.importArchive({
+					payload: {
+						version: 2,
+						campaigns: [
+							{
+								bundle: {
+									meta: { id: "c-alpha", slug: "alpha-new", name: "Broken" },
+									sessions: [{ fileName: "bad.json", content: null }],
+									aiResponses: [null],
+								},
+								images: [],
+							},
+						],
+					},
+					mode: "all",
+					strategy: "replace_by_id",
+				}),
+			);
+			assert.equal((await isolated.readCampaign("alpha-new")).name, "Alpha Дракон");
+			assert.equal(await isolated.exists(path.join(isolated.IMAGES_DIR, "alpha-new", "attachments", "keep.png")), true);
+
+			// Append strategy gives distinct ID
+			const appended = await backupCmds.importArchive({
+				payload: exported,
+				mode: "campaign",
+				strategy: "append",
+			});
+			assert.equal(appended.imported, 1);
+			const allCamps = await isolated.listCampaignsDetailed();
+			const appendedCamp = allCamps.find((c) => c.slug !== "alpha-new" && c.slug !== "beta");
+			assert.ok(appendedCamp);
+			assert.notEqual(appendedCamp.id, "c-alpha");
+
+			// Storage overview accounts for ai_plan_journals & databaseBytes
+			const overview = await createStorageOverviewCommands(createSqliteStorageOverviewRepository(isolated)).getOverview();
+			assert.equal(typeof overview.project.databaseBytes, "number");
+			assert.equal(overview.project.databaseBytes > 0, true);
+			assert.equal(typeof overview.project.migrationBackupsBytes, "number");
+		} finally {
+			isolated.close();
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
+await run(
+	"AI draft preview isolation, stable campaign ID 409 guard, partial import aiResponseId remapping, and queued SSE abort hold",
+	async () => {
+		const { CampaignAiFlow } = require("../server/ai/CampaignAiFlow.ts");
+		const { AiHistoryWriter } = require("../server/ai/AiHistoryWriter.ts");
+		const { applyChatActionCard } = require("../server/modules/ai/application/chatActionExecutor.ts");
+		const { createSqliteAiChatRepository } = require("../server/modules/ai/infrastructure/sqliteAiChatRepository.ts");
+		const { buildCustomMonsterChangeResources, restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+		const { validateAiGeneratedContent } = require("../server/modules/ai/domain/aiPayloadSchemas.ts");
+
+		// 1. CampaignAiFlow preview isolation: if saveDraftParsed throws, campaign stays untouched
+		await withTestSlug("ai-draft-preview-iso", async (slug) => {
+			await storage.writeCampaign(slug, { id: "c-iso", slug, name: "Original Name" });
+			const failingWriter = {
+				buildRequestSnapshot: () => ({}),
+				cloneRetryPayload: () => ({}),
+				addResponse: async () => ({}),
+				saveParsed: async () => ({}),
+				saveDraftParsed: async () => {
+					throw new Error("draft-save-failed");
+				},
+			};
+			const flow = new CampaignAiFlow({ historyWriter: failingWriter });
+			await assert.rejects(
+				() =>
+					flow.persistGeneratedContent({
+						payload: {},
+						generatedContent: {
+							version: 2,
+							operations: [{ op: "update", entity: "campaign", scope: "campaign", patch: { name: "Poisoned Name" } }],
+						},
+						path: { campaign: slug },
+						type: "campaign-edit",
+						modelName: "gemini-2.5-flash",
+						responseLanguage: "uk",
+						historyUserInstructions: "rename",
+						parseAIResponse: true,
+						shouldParseAIResponse: true,
+						autoApplyAiChanges: false,
+						characterGenerationEnabled: false,
+						npcGenerationEnabled: false,
+						locationGenerationEnabled: false,
+						encounterGenerationEnabled: false,
+						customMonsterGenerationEnabled: false,
+						encounterCreatureEditingEnabled: false,
+					}),
+				/draft-save-failed/,
+			);
+			assert.equal((await storage.readCampaign(slug)).name, "Original Name");
+		});
+
+		// 2. Stable campaign ID 409 guard & partial import aiResponseId remapping
+		await withTestSlug("ai-stable-id-guard", async (slug) => {
+			const originalCamp = { id: "id-orig-camp", slug, name: "Оригінал" };
+			await storage.writeCampaign(slug, originalCamp);
+			const beforeBundle = await storage.exportCampaignBundle(slug);
+			const afterBundle = {
+				...beforeBundle,
+				meta: { ...beforeBundle.meta, name: "Оновлено ШІ" },
+			};
+			const writer = new AiHistoryWriter();
+			const draft = await writer.saveDraftParsed({
+				beforeApplyBundle: beforeBundle,
+				previewBundle: afterBundle,
+				generatedContent: { version: 2, operations: [] },
+				path: { campaign: slug },
+				type: "campaign-edit",
+				modelName: "gemini-2.5-flash",
+				language: "uk",
+				userInstructions: "edit",
+				requestSnapshot: {},
+				retryPayload: { chatPlanVersion: 1, chatActionCardId: "card-1", version: 2, operations: [] },
+			});
+			// Replace campaign under same slug with a DIFFERENT campaign ID
+			await storage.writeCampaign(slug, { id: "id-replaced-camp", slug, name: "Інша кампанія" });
+			await assert.rejects(
+				() => restoreAiResponseSnapshot(draft, "after", { expectedCampaignSlug: slug }),
+				(err) => err?.status === 409,
+			);
+
+			// Partial export/import remaps aiResponseId on chat actionCards & strips dangling IDs
+			await storage.writeCampaign(slug, originalCamp);
+			const chatRepo = createSqliteAiChatRepository({ storage });
+			const chat = await chatRepo.create(slug, { title: "Chat Remap" });
+			await chatRepo.appendTurn(slug, chat.id, {
+				messagesToAppend: [
+					{
+						id: "m-1",
+						role: "assistant",
+						content: "plan",
+						actionCards: [
+							{ id: "card-1", status: "pending", chatPlanVersion: 1, aiResponseId: draft.id, diffResources: draft.changes.resources },
+							{ id: "card-dangling", status: "pending", aiResponseId: "missing-resp" },
+						],
+					},
+				],
+			});
+			const partial = await storage.exportCampaignPartialArchiveBundle(slug, ["aiHistory"]);
+			const targetSlug = `${slug}-partial`;
+			await cleanupTestData(targetSlug);
+			await storage.writeCampaign(targetSlug, { id: "id-target-partial", slug: targetSlug, name: "Partial Target" });
+			try {
+				await storage.importCampaignPartialArchiveBundle(targetSlug, partial);
+				const importedChats = await chatRepo.list(targetSlug);
+				assert.equal(importedChats.length, 1);
+				const fullImportedChat = await chatRepo.get(targetSlug, importedChats[0].id);
+				const importedCards = fullImportedChat.messages[0].actionCards;
+				const importedResponses = await storage.readAiResponses(targetSlug);
+				assert.equal(importedCards[0].aiResponseId, importedResponses[0].id);
+				assert.equal(importedCards[1].aiResponseId, undefined);
+
+				// Applying wrong card against draft must fail 409
+				await assert.rejects(
+					() =>
+						applyChatActionCard(
+							{
+								storage,
+								applyAiOperations: async () => ({}),
+								historyWriter: writer,
+								buildCustomMonsterChangeResources,
+								validateAiGeneratedContent,
+								restoreAiResponseSnapshot,
+							},
+							{
+								actionCard: { id: "wrong-card", status: "pending", chatPlanVersion: 1, aiResponseId: importedResponses[0].id },
+								campaignSlug: targetSlug,
+							},
+						),
+					(err) => err?.status === 409,
+				);
+			} finally {
+				await cleanupTestData(targetSlug);
+			}
+		});
+
+		// 3. Queued SSE early close before lock acquisition skips handler cleanly
+		await withTestSlug("sse-queued-abort", async (slug) => {
+			await storage.writeCampaign(slug, { id: "c-q-sse", slug, name: "Queued SSE" });
+			const req1 = { method: "PATCH", path: `/api/campaigns/${slug}`, query: {}, body: { description: "hold" } };
+			const res1 = new EventEmitter();
+			res1.writableEnded = false;
+			res1.headersSent = false;
+			res1.destroyed = false;
+			res1.end = () => { res1.writableEnded = true; return res1; };
+			res1.removeHeader = () => {};
+			res1.setHeader = () => {};
+
+			let releaseFirst;
+			const firstDone = new Promise((r) => { releaseFirst = r; });
+			await historyTracking.historyTrackingMiddleware(req1, res1, async () => {
+				await firstDone;
+				res1.end();
+			});
+
+			const req2 = {
+				method: "POST",
+				path: `/api/ai/chats/c1/messages/stream`,
+				query: { campaign: slug },
+				body: {},
+				destroyed: true, // simulates post-express.json() req state!
+			};
+			const res2 = new EventEmitter();
+			res2.writableEnded = false;
+			res2.headersSent = false;
+			res2.destroyed = false;
+			res2.end = () => { res2.writableEnded = true; return res2; };
+			res2.removeHeader = () => {};
+			res2.setHeader = () => {};
+
+			let secondNextCalled = false;
+			const secondPromise = historyTracking.historyTrackingMiddleware(req2, res2, () => {
+				secondNextCalled = true;
+				res2.end();
+			});
+			// Abort res2 while still waiting in queue
+			res2.destroyed = true;
+			res2.emit("close");
+			releaseFirst();
+			await secondPromise;
+			assert.equal(secondNextCalled, false);
+		});
 	},
 );
 

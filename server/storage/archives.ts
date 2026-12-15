@@ -1,13 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
+import { deleteCampaignFts, upsertCampaignFts, upsertEntityFts, upsertSessionFts } from "../db/searchIndex.ts";
 import { createCampaignArchiveImageRestorer, type ArchiveImageEntry } from "../modules/backups/infrastructure/archiveImageRestoration.ts";
+import { normalizeSavedAiResponsesList } from "./aiResponses.ts";
 import {
 	campaignSlug,
 	ENTITY_TYPES,
 	exists as pathExists,
+	renameWithRetry,
 	sanitizeName,
 	sessionFileName,
+	stripUpdatedAtFields,
 	todayString,
 	type StoragePaths,
 } from "./paths.ts";
@@ -43,11 +47,50 @@ function replaceCampaignSlugFields<T>(value: T, oldSlug: string, newSlug: string
 	) as T;
 }
 
+function isPlainRecord(value: unknown): value is AnyRecord {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function rewriteImportedResourceId(
+	resourceId: unknown,
+	sourceSlug: string,
+	slug: string,
+): unknown {
+	if (typeof resourceId !== "string" || sourceSlug === slug) return resourceId;
+	if (resourceId === `campaign:${sourceSlug}`) return `campaign:${slug}`;
+	if (resourceId.startsWith(`session:${sourceSlug}:`)) {
+		return `session:${slug}:${resourceId.slice(`session:${sourceSlug}:`.length)}`;
+	}
+	if (resourceId.startsWith(`entity:${sourceSlug}:`)) {
+		return `entity:${slug}:${resourceId.slice(`entity:${sourceSlug}:`.length)}`;
+	}
+	return resourceId;
+}
+
 function normalizeImportedAiResponse(
 	entry: AnyRecord,
 	sourceSlug: string,
 	slug: string,
 ): AnyRecord {
+	if (!isPlainRecord(entry)) {
+		throw new Error("AI response entry must be an object.");
+	}
+	const rawEntryChanges = entry.changes;
+	if (rawEntryChanges !== undefined && rawEntryChanges !== null) {
+		if (!isPlainRecord(rawEntryChanges)) {
+			throw new Error("AI response changes must be an object.");
+		}
+		if (rawEntryChanges.resources !== undefined) {
+			if (!Array.isArray(rawEntryChanges.resources)) {
+				throw new Error("AI response change resources must be an array.");
+			}
+			for (const item of rawEntryChanges.resources) {
+				if (!isPlainRecord(item)) {
+					throw new Error("AI response change resource must be an object.");
+				}
+			}
+		}
+	}
 	const withImageRefs = replaceImageSlugReferences(entry, sourceSlug, slug);
 	const response = replaceCampaignSlugFields(withImageRefs, sourceSlug, slug);
 	const responsePath =
@@ -60,6 +103,7 @@ function normalizeImportedAiResponse(
 		const res = resource as AnyRecord;
 		return {
 			...res,
+			id: rewriteImportedResourceId(res.id, sourceSlug, slug),
 			campaign: slug,
 			label:
 				typeof res.label === "string"
@@ -71,6 +115,35 @@ function normalizeImportedAiResponse(
 		...response,
 		path: responsePath,
 		changes: { ...rawChanges, resources },
+	};
+}
+
+function remapImportedChatActionCards(
+	chat: AnyRecord,
+	responseIdMap: Map<string, string>,
+): AnyRecord {
+	if (!Array.isArray(chat.messages)) return chat;
+	return {
+		...chat,
+		messages: chat.messages.map((rawMsg) => {
+			if (!isPlainRecord(rawMsg) || !Array.isArray(rawMsg.actionCards)) return rawMsg;
+			return {
+				...rawMsg,
+				actionCards: rawMsg.actionCards.map((rawCard) => {
+					if (!isPlainRecord(rawCard)) return rawCard;
+					const card: AnyRecord = { ...rawCard };
+					if (card.aiResponseId != null) {
+						const mappedId = responseIdMap.get(String(card.aiResponseId));
+						if (mappedId) {
+							card.aiResponseId = mappedId;
+						} else {
+							delete card.aiResponseId;
+						}
+					}
+					return card;
+				}),
+			};
+		}),
 	};
 }
 
@@ -144,18 +217,12 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		paths,
 		getCreateId,
 		readCampaign,
-		writeCampaign,
 		campaignExists,
-		deleteCampaignData,
 		ensureUniqueCampaignSlug,
 		findCampaignSlugById,
 		listSessions,
 		readSession,
-		writeSession,
-		ensureUniqueSessionFile,
 		listEntities,
-		writeEntity,
-		ensureUniqueEntitySlug,
 		readAiResponses,
 		writeAiResponses,
 		readSettings,
@@ -224,9 +291,12 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	}
 
 	async function exportCampaignArchiveBundle(slug: string): Promise<AnyRecord> {
+		const { chats, legacyHistoryMigrated } = readScopeAiChats(`campaign:${path.basename(String(slug || ""))}`);
 		return {
 			bundle: await exportCampaignBundle(slug),
 			images: await listCampaignImagesForArchive(slug),
+			aiChats: chats,
+			aiChatsMeta: { legacyHistoryMigrated },
 		};
 	}
 
@@ -239,12 +309,24 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				readAiResponses("bestiary"),
 				listCampaignImagesForArchive("", campaignSlugs),
 			]);
-		return { settings, customBestiary, favorites, bestiaryAiResponses, images };
+		const bestiaryChatsDoc = readScopeAiChats("bestiary");
+		return {
+			settings,
+			customBestiary,
+			favorites,
+			bestiaryAiResponses,
+			bestiaryAiChats: bestiaryChatsDoc.chats,
+			bestiaryAiChatsMeta: {
+				legacyHistoryMigrated: bestiaryChatsDoc.legacyHistoryMigrated,
+			},
+			images,
+		};
 	}
 
 	async function importApplicationDataArchiveBundle(applicationData: AnyRecord): Promise<void> {
 		if (!applicationData || typeof applicationData !== "object") return;
 		const db = getDb();
+		const createId = getCreateId();
 		db.transaction(() => {
 			if (applicationData.settings !== undefined) {
 				const normalized = normalizeSettings(applicationData.settings as AnyRecord);
@@ -253,6 +335,40 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 					"app",
 					JSON.stringify(normalized),
 				);
+			}
+			if (
+				applicationData.bestiaryAiChats !== undefined ||
+				applicationData.bestiaryAiChatsMeta !== undefined
+			) {
+				const rawChats = Array.isArray(applicationData.bestiaryAiChats)
+					? applicationData.bestiaryAiChats
+					: [];
+				const metaRec = isPlainRecord(applicationData.bestiaryAiChatsMeta)
+					? applicationData.bestiaryAiChatsMeta
+					: null;
+				const migratedFlag = metaRec?.legacyHistoryMigrated ? 1 : 0;
+				db.run(
+					`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
+					"bestiary",
+					migratedFlag,
+				);
+				db.run(`DELETE FROM ai_chats WHERE scope = ?`, "bestiary");
+				const seenIds = new Set<string>();
+				for (const item of rawChats) {
+					if (!isPlainRecord(item)) continue;
+					let chatId = String(item.id || "").trim() || `chat-${createId()}`;
+					if (seenIds.has(chatId)) chatId = `chat-${createId()}`;
+					seenIds.add(chatId);
+					const savedChat: AnyRecord = { ...item, id: chatId, campaignSlug: "bestiary" };
+					const updatedAt = Number(savedChat.updatedAt) || Number(savedChat.createdAt) || 0;
+					db.run(
+						`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+						chatId,
+						"bestiary",
+						updatedAt,
+						JSON.stringify(savedChat),
+					);
+				}
 			}
 		});
 		if (applicationData.customBestiary !== undefined) {
@@ -280,11 +396,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		}
 	}
 
-	function readCampaignAiChats(slug: string): {
+	function readScopeAiChats(scope: string): {
 		chats: AnyRecord[];
 		legacyHistoryMigrated: boolean;
 	} {
-		const scope = `campaign:${path.basename(String(slug || ""))}`;
 		const db = getDb();
 		const rows = db.all<{ data_json: string }>(
 			`SELECT data_json FROM ai_chats WHERE scope = ? ORDER BY updated_at DESC`,
@@ -298,6 +413,13 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			chats: rows.map((row) => JSON.parse(row.data_json) as AnyRecord),
 			legacyHistoryMigrated: Boolean(metaRow?.legacy_history_migrated),
 		};
+	}
+
+	function readCampaignAiChats(slug: string): {
+		chats: AnyRecord[];
+		legacyHistoryMigrated: boolean;
+	} {
+		return readScopeAiChats(`campaign:${path.basename(String(slug || ""))}`);
 	}
 
 	async function exportCampaignPartialArchiveBundle(
@@ -370,61 +492,340 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		const forcedSlug = options.forcedSlug ? path.basename(String(options.forcedSlug)) : null;
 		const slug = forcedSlug || (await ensureUniqueCampaignSlug(campaignSlug(meta.name)));
 		const replaceExisting = Boolean(forcedSlug && options.replaceExisting);
+		const preserveImagesDir = Boolean(options.preserveImagesDir);
+		const createId = getCreateId();
 
-		if (replaceExisting && (await campaignExists(slug))) {
-			await deleteCampaignData(slug);
+		// Assign a fresh unique campaign ID on append/clone when the incoming ID is missing or already in use
+		let nextId = meta.id;
+		const usedIds = options.usedCampaignIds instanceof Set ? (options.usedCampaignIds as Set<string>) : null;
+		if (!replaceExisting) {
+			const idTaken =
+				nextId == null ||
+				(await findCampaignSlugById(nextId)) !== null ||
+				Boolean(usedIds?.has(String(nextId)));
+			if (idTaken) {
+				nextId = createId();
+			}
+		}
+		if (usedIds && nextId != null) {
+			usedIds.add(String(nextId));
 		}
 
 		const newMeta: AnyRecord = {
 			...replaceImageSlugReferences(meta, sourceSlug, slug),
+			...(nextId !== undefined ? { id: nextId } : {}),
 			slug,
 			createdAt: meta.createdAt || new Date().toISOString(),
 		};
 
-		const db = getDb();
-		let returnedMeta: AnyRecord = newMeta;
-		await db.asyncTransaction(async () => {
-			returnedMeta = await writeCampaign(slug, newMeta);
-			for (const session of sessions) {
-				const desiredName = session.fileName
-					? String(session.fileName)
-					: `${sanitizeName((session.content as AnyRecord | undefined)?.name) || todayString()}.json`;
-				const fileName = await ensureUniqueSessionFile(slug, desiredName);
-				const content = replaceImageSlugReferences(
-					(session.content as AnyRecord) || {},
-					sourceSlug,
-					slug,
-				);
-				await writeSession(slug, fileName, content);
+		// Prepare all sessions, entities, AI responses, and AI chats BEFORE mutating DB or disk
+		const usedSessionFiles = new Set<string>(
+			replaceExisting ? [] : (await listSessions(slug)).map((item) => item.fileName),
+		);
+		const preparedSessions: Array<{ fileName: string; content: AnyRecord }> = [];
+		for (const session of sessions) {
+			const desiredName = session.fileName
+				? String(session.fileName)
+				: `${sanitizeName((session.content as AnyRecord | undefined)?.name) || todayString()}.json`;
+			const stripped = desiredName.replace(/\.json$/i, "");
+			const parsed = path.parse(sessionFileName(stripped));
+			let fileName = `${parsed.name}${parsed.ext || ".json"}`;
+			let counter = 2;
+			while (usedSessionFiles.has(fileName)) {
+				fileName = `${parsed.name}-${counter}.json`;
+				counter += 1;
 			}
-			for (const type of ENTITY_TYPES) {
-				const list = Array.isArray(entities[type]) ? (entities[type] as AnyRecord[]) : [];
-				for (const entity of list) {
-					const desiredSlug = entity.slug
-						? String(entity.slug)
-						: campaignSlug(entity.firstName || entity.name || type);
-					const entitySlug = await ensureUniqueEntitySlug(slug, type, desiredSlug);
-					const normalized = replaceImageSlugReferences(entity, sourceSlug, slug);
-					await writeEntity(slug, type, entitySlug, {
+			usedSessionFiles.add(fileName);
+			const content = replaceImageSlugReferences(
+				(session.content as AnyRecord) || {},
+				sourceSlug,
+				slug,
+			);
+			preparedSessions.push({ fileName, content });
+		}
+
+		const preparedEntities: Array<{ type: string; entitySlug: string; data: AnyRecord }> = [];
+		for (const type of ENTITY_TYPES) {
+			const list = Array.isArray(entities[type]) ? (entities[type] as AnyRecord[]) : [];
+			const existingSlugs = new Set<string>(
+				replaceExisting
+					? []
+					: (await listEntities(slug, type)).map((item) => String(item.slug || "")).filter(Boolean),
+			);
+			for (const entity of list) {
+				const desiredSlug = entity.slug
+					? String(entity.slug)
+					: campaignSlug(entity.firstName || entity.name || type);
+				const base = path.basename(String(desiredSlug || "entity"));
+				let entitySlug = base;
+				let counter = 2;
+				while (existingSlugs.has(entitySlug)) {
+					entitySlug = `${base}-${counter}`;
+					counter += 1;
+				}
+				existingSlugs.add(entitySlug);
+				const normalized = replaceImageSlugReferences(entity, sourceSlug, slug);
+				preparedEntities.push({
+					type,
+					entitySlug,
+					data: {
 						...normalized,
 						slug: entitySlug,
-					});
+					},
+				});
+			}
+		}
+
+		const responseIdMap = new Map<string, string>();
+		const preparedAiResponses: AnyRecord[] = [];
+		for (const entry of aiResponses) {
+			const normalized = normalizeImportedAiResponse(entry, sourceSlug, slug);
+			const oldId = entry?.id != null ? String(entry.id) : "";
+			const newRespId = !replaceExisting && oldId ? createId() : oldId || createId();
+			if (oldId) responseIdMap.set(oldId, newRespId);
+			preparedAiResponses.push({ ...normalized, id: newRespId });
+		}
+
+		const rawChatsInput = options.aiChats !== undefined ? options.aiChats : bundle.aiChats;
+		const rawChats = Array.isArray(rawChatsInput)
+			? (rawChatsInput as AnyRecord[])
+			: isPlainRecord(rawChatsInput) && Array.isArray(rawChatsInput.chats)
+				? (rawChatsInput.chats as AnyRecord[])
+				: [];
+		const chatsMetaInput = options.aiChatsMeta !== undefined ? options.aiChatsMeta : bundle.aiChatsMeta;
+		const hasChatsSection =
+			options.aiChats !== undefined ||
+			bundle.aiChats !== undefined ||
+			options.aiChatsMeta !== undefined ||
+			bundle.aiChatsMeta !== undefined;
+		const legacyChatMigrated = Boolean(
+			(isPlainRecord(chatsMetaInput) && chatsMetaInput.legacyHistoryMigrated) ||
+				(isPlainRecord(rawChatsInput) && rawChatsInput.legacyHistoryMigrated),
+		);
+		const seenChatIds = new Set<string>();
+		const preparedChats: AnyRecord[] = [];
+		for (const rawChat of rawChats) {
+			if (!isPlainRecord(rawChat)) continue;
+			const withRefs = replaceImageSlugReferences(rawChat, sourceSlug, slug);
+			const remapped = replaceExisting
+				? withRefs
+				: remapImportedChatActionCards(withRefs, responseIdMap);
+			let chatId = String(remapped.id || "").trim() || `chat-${createId()}`;
+			if (seenChatIds.has(chatId)) chatId = `chat-${createId()}`;
+			seenChatIds.add(chatId);
+			preparedChats.push({
+				...remapped,
+				id: chatId,
+				campaignSlug: slug,
+			});
+		}
+
+		// Serialize & validate everything BEFORE entering DB transaction so non-serializable fields (e.g. BigInt) fail cleanly
+		const serializedMeta = JSON.stringify(stripUpdatedAtFields(newMeta));
+		const parsedMeta = JSON.parse(serializedMeta) as AnyRecord;
+		const serializedSessions = preparedSessions.map((item) => {
+			const cleaned = stripUpdatedAtFields(item.content);
+			const json = JSON.stringify(cleaned);
+			return {
+				fileName: item.fileName,
+				json,
+				parsed: JSON.parse(json) as AnyRecord,
+			};
+		});
+		const serializedEntities = preparedEntities.map((item) => {
+			const cleaned = stripUpdatedAtFields({ ...item.data, slug: item.entitySlug });
+			const json = JSON.stringify(cleaned);
+			return {
+				type: item.type,
+				entitySlug: item.entitySlug,
+				json,
+				parsed: JSON.parse(json) as AnyRecord,
+			};
+		});
+
+		const db = getDb();
+		db.transaction(() => {
+			const scope = `campaign:${slug}`;
+			if (replaceExisting && db.get(`SELECT 1 AS ok FROM campaigns WHERE slug = ?`, slug)) {
+				db.run(`DELETE FROM campaigns WHERE slug = ?`, slug);
+				db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
+				db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
+				db.run(`DELETE FROM ai_chats_meta WHERE scope = ?`, scope);
+				db.run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, slug);
+				db.run(`DELETE FROM history_journals WHERE scope = ?`, scope);
+				db.run(
+					`DELETE FROM history_pending WHERE scope = ? OR scope = ?`,
+					scope,
+					`campaign-${slug}`,
+				);
+				deleteCampaignFts(db, slug);
+			}
+
+			const campId = parsedMeta.id == null ? createId() : String(parsedMeta.id);
+			const campName = String(parsedMeta.name || slug);
+			const campOrder = Number.isFinite(Number(parsedMeta.order)) ? Number(parsedMeta.order) : 0;
+			const campCompleted = parsedMeta.completed ? 1 : 0;
+			const campCompletedAt = parsedMeta.completedAt == null ? null : String(parsedMeta.completedAt);
+			const campCreatedAt = parsedMeta.createdAt == null ? null : String(parsedMeta.createdAt);
+			db.run(
+				`INSERT INTO campaigns (slug, id, name, sort_order, completed, completed_at, created_at, data_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(slug) DO UPDATE SET
+					id = excluded.id,
+					name = excluded.name,
+					sort_order = excluded.sort_order,
+					completed = excluded.completed,
+					completed_at = excluded.completed_at,
+					created_at = excluded.created_at,
+					data_json = excluded.data_json`,
+				slug,
+				campId,
+				campName,
+				campOrder,
+				campCompleted,
+				campCompletedAt,
+				campCreatedAt,
+				serializedMeta,
+			);
+			upsertCampaignFts(db, slug, parsedMeta);
+
+			for (const sess of serializedSessions) {
+				const sessId = sess.parsed.id == null ? createId() : String(sess.parsed.id);
+				const sessName = String(sess.parsed.name || sess.fileName);
+				const sessOrder = Number.isFinite(Number(sess.parsed.order))
+					? Number(sess.parsed.order)
+					: 0;
+				const sessCreatedAt =
+					sess.parsed.createdAt == null ? null : String(sess.parsed.createdAt);
+				db.run(
+					`INSERT OR REPLACE INTO sessions (campaign_slug, file_name, id, name, sort_order, created_at, data_json)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					slug,
+					sess.fileName,
+					sessId,
+					sessName,
+					sessOrder,
+					sessCreatedAt,
+					sess.json,
+				);
+				upsertSessionFts(db, slug, sess.fileName, sess.parsed);
+			}
+
+			for (const ent of serializedEntities) {
+				const entId = ent.parsed.id == null ? createId() : String(ent.parsed.id);
+				const entOrder = Number.isFinite(Number(ent.parsed.order)) ? Number(ent.parsed.order) : 0;
+				const first = typeof ent.parsed.firstName === "string" ? ent.parsed.firstName : "";
+				const last = typeof ent.parsed.lastName === "string" ? ent.parsed.lastName : "";
+				const person = `${first} ${last}`.trim();
+				const displayName = String(ent.parsed.name || person || ent.entitySlug || "");
+				db.run(
+					`INSERT OR REPLACE INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					slug,
+					ent.type,
+					ent.entitySlug,
+					entId,
+					entOrder,
+					displayName,
+					ent.json,
+				);
+				upsertEntityFts(db, slug, ent.type, ent.entitySlug, ent.parsed);
+			}
+
+			if (preparedAiResponses.length > 0) {
+				// Synchronously insert normalized AI responses inside this atomic transaction
+				const normalizedResponses = normalizeSavedAiResponsesList(preparedAiResponses, createId);
+				db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
+				normalizedResponses.forEach((entry, index) => {
+					db.run(
+						`INSERT OR REPLACE INTO ai_responses (id, scope, position, status, created_at, data_json)
+						VALUES (?, ?, ?, ?, ?, ?)`,
+						String(entry.id),
+						scope,
+						index,
+						String(entry.status || "completed"),
+						String(entry.createdAt || ""),
+						JSON.stringify(entry),
+					);
+				});
+			}
+
+			if (hasChatsSection || preparedChats.length > 0) {
+				db.run(
+					`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
+					scope,
+					legacyChatMigrated ? 1 : 0,
+				);
+				for (const chat of preparedChats) {
+					const updatedAt = Number(chat.updatedAt) || Number(chat.createdAt) || 0;
+					db.run(
+						`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
+						String(chat.id),
+						scope,
+						updatedAt,
+						JSON.stringify(chat),
+					);
 				}
 			}
-			if (aiResponses.length > 0) {
-				const normalizedResponses = aiResponses.map((entry) =>
-					normalizeImportedAiResponse(entry, sourceSlug, slug),
-				);
-				await writeAiResponses(slug, normalizedResponses);
-			}
 		});
-		return returnedMeta;
+
+		if (replaceExisting && !preserveImagesDir && slug.toLowerCase() !== "general") {
+			await fs.rm(path.join(paths.IMAGES_DIR, slug), { recursive: true, force: true });
+		}
+
+		return parsedMeta;
+	}
+
+	async function stageReplacedCampaignImages(
+		slug: string,
+		images: ArchiveImageEntry[],
+	): Promise<{
+		stageRoot: string;
+		commit: () => Promise<void>;
+		cleanup: () => Promise<void>;
+	}> {
+		const safeSlug = path.basename(String(slug || "campaign"));
+		const stageRoot = path.join(paths.IMAGES_DIR, `.import-stage-${safeSlug}-${getCreateId()()}`);
+		if (images.length > 0) {
+			await restoreCampaignImagesFromArchive(path.basename(stageRoot), images);
+		}
+		return {
+			stageRoot,
+			async commit() {
+				if (safeSlug.toLowerCase() === "general") return;
+				const targetDir = path.join(paths.IMAGES_DIR, safeSlug);
+				const backupDir = path.join(paths.IMAGES_DIR, `.import-prev-${safeSlug}-${getCreateId()()}`);
+				let hadExisting = false;
+				if (await pathExists(targetDir)) {
+					await renameWithRetry(targetDir, backupDir);
+					hadExisting = true;
+				}
+				try {
+					if (images.length > 0 && (await pathExists(stageRoot))) {
+						await renameWithRetry(stageRoot, targetDir);
+					}
+					if (hadExisting) {
+						await fs.rm(backupDir, { recursive: true, force: true });
+					}
+				} catch (swapError) {
+					if (hadExisting && !(await pathExists(targetDir)) && (await pathExists(backupDir))) {
+						await renameWithRetry(backupDir, targetDir).catch(() => {});
+					}
+					throw swapError;
+				}
+			},
+			async cleanup() {
+				await fs.rm(stageRoot, { recursive: true, force: true }).catch(() => {});
+			},
+		};
 	}
 
 	async function importCampaignArchiveBundle(archiveBundle: AnyRecord): Promise<AnyRecord> {
-		const importedMeta = await importCampaignBundle(
-			(archiveBundle.bundle as AnyRecord) || archiveBundle,
-		);
+		const bundle = (archiveBundle.bundle as AnyRecord) || archiveBundle;
+		const importedMeta = await importCampaignBundle(bundle, {
+			aiChats: archiveBundle.aiChats ?? bundle?.aiChats,
+			aiChatsMeta: archiveBundle.aiChatsMeta ?? bundle?.aiChatsMeta,
+		});
 		await restoreCampaignImagesFromArchive(
 			String(importedMeta.slug),
 			(archiveBundle.images as ArchiveImageEntry[]) || [],
@@ -441,15 +842,21 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			const campaignId = (bundle?.meta as AnyRecord | undefined)?.id;
 			const existingSlug = await findCampaignSlugById(campaignId);
 			if (existingSlug) {
-				const importedMeta = await importCampaignBundle(bundle, {
-					forcedSlug: existingSlug,
-					replaceExisting: true,
-				});
-				await restoreCampaignImagesFromArchive(
-					String(importedMeta.slug),
-					(archiveBundle.images as ArchiveImageEntry[]) || [],
-				);
-				return importedMeta;
+				const images = (archiveBundle.images as ArchiveImageEntry[]) || [];
+				const staged = await stageReplacedCampaignImages(existingSlug, images);
+				try {
+					const importedMeta = await importCampaignBundle(bundle, {
+						forcedSlug: existingSlug,
+						replaceExisting: true,
+						preserveImagesDir: true,
+						aiChats: archiveBundle.aiChats ?? bundle?.aiChats,
+						aiChatsMeta: archiveBundle.aiChatsMeta ?? bundle?.aiChatsMeta,
+					});
+					await staged.commit();
+					return importedMeta;
+				} finally {
+					await staged.cleanup();
+				}
 			}
 		}
 		return importCampaignArchiveBundle(archiveBundle);
@@ -478,28 +885,59 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		const createId = getCreateId();
 
 		const db = getDb();
-		await db.asyncTransaction(async () => {
+		if (sections.includes("aiHistory")) {
+			const rawIncoming = Array.isArray(bundle.aiResponses)
+				? bundle.aiResponses.filter((item): item is AnyRecord => isPlainRecord(item))
+				: [];
+			for (const entry of rawIncoming) {
+				normalizeImportedAiResponse(entry, sourceSlug, target);
+			}
+		}
+
+		db.transaction(() => {
 			for (const section of PARTIAL_ARCHIVE_SECTION_ORDER) {
 				if (!sections.includes(section)) continue;
 				if (section === "sessions") {
 					const list = Array.isArray(bundle.sessions) ? (bundle.sessions as AnyRecord[]) : [];
+					const existingRows = db.all<{ file_name: string; id: string }>(
+						`SELECT file_name, id FROM sessions WHERE campaign_slug = ?`,
+						target,
+					);
 					for (const session of list) {
 						const incomingId = (session?.content as AnyRecord | undefined)?.id;
 						let fileName: string | null = null;
 						if (incomingId != null) {
-							const existingSessions = await listSessions(target);
-							const existing = existingSessions.find(
+							const existing = existingRows.find(
 								(item) => item.id != null && String(item.id) === String(incomingId),
 							);
-							if (existing?.fileName) fileName = existing.fileName;
+							if (existing?.file_name) fileName = existing.file_name;
 						}
 						fileName = fileName || importedSessionFileName(session);
-						const normalizedContent = replaceImageSlugReferences(
-							(session.content as AnyRecord) || {},
-							sourceSlug,
-							target,
+						const normalizedContent = stripUpdatedAtFields(
+							replaceImageSlugReferences(
+								(session.content as AnyRecord) || {},
+								sourceSlug,
+								target,
+							),
 						);
-						await writeSession(target, fileName, normalizedContent);
+						const serialized = JSON.stringify(normalizedContent);
+						const parsed = JSON.parse(serialized) as AnyRecord;
+						const sessId = parsed.id == null ? createId() : String(parsed.id);
+						const sessName = String(parsed.name || fileName);
+						const sessOrder = Number.isFinite(Number(parsed.order)) ? Number(parsed.order) : 0;
+						const sessCreatedAt = parsed.createdAt == null ? null : String(parsed.createdAt);
+						db.run(
+							`INSERT OR REPLACE INTO sessions (campaign_slug, file_name, id, name, sort_order, created_at, data_json)
+							VALUES (?, ?, ?, ?, ?, ?, ?)`,
+							target,
+							fileName,
+							sessId,
+							sessName,
+							sessOrder,
+							sessCreatedAt,
+							serialized,
+						);
+						upsertSessionFts(db, target, fileName, parsed);
 						imported.sessions += 1;
 					}
 				} else if (section === "npc" || section === "locations") {
@@ -509,24 +947,65 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 						: [];
 					for (const entity of list) {
 						const entitySlug = importedEntitySlug(section, entity);
-						const normalizedEntity = replaceImageSlugReferences(entity, sourceSlug, target);
-						await writeEntity(target, section, entitySlug, {
-							...normalizedEntity,
+						const normalizedEntity = stripUpdatedAtFields({
+							...replaceImageSlugReferences(entity, sourceSlug, target),
 							slug: entitySlug,
 						});
+						const serialized = JSON.stringify(normalizedEntity);
+						const parsed = JSON.parse(serialized) as AnyRecord;
+						const entId = parsed.id == null ? createId() : String(parsed.id);
+						const entOrder = Number.isFinite(Number(parsed.order)) ? Number(parsed.order) : 0;
+						const first = typeof parsed.firstName === "string" ? parsed.firstName : "";
+						const last = typeof parsed.lastName === "string" ? parsed.lastName : "";
+						const person = `${first} ${last}`.trim();
+						const displayName = String(parsed.name || person || entitySlug || "");
+						db.run(
+							`INSERT OR REPLACE INTO campaign_entities (campaign_slug, type, slug, id, sort_order, display_name, data_json)
+							VALUES (?, ?, ?, ?, ?, ?, ?)`,
+							target,
+							section,
+							entitySlug,
+							entId,
+							entOrder,
+							displayName,
+							serialized,
+						);
+						upsertEntityFts(db, target, section, entitySlug, parsed);
 						imported[section] += 1;
 					}
 				} else if (section === "aiHistory") {
-					const existing = await readAiResponses(target);
+					const scope = `campaign:${target}`;
+					const existingRows = db.all<{ position: number; data_json: string }>(
+						`SELECT position, data_json FROM ai_responses WHERE scope = ? ORDER BY position ASC`,
+						scope,
+					);
+					let minPosition = existingRows.reduce(
+						(min, row) => Math.min(min, row.position),
+						0,
+					);
 					const rawIncoming = Array.isArray(bundle.aiResponses)
-						? (bundle.aiResponses as AnyRecord[])
+						? bundle.aiResponses.filter((item): item is AnyRecord => isPlainRecord(item))
 						: [];
-					const incoming = rawIncoming.map((entry) => ({
-						...normalizeImportedAiResponse(entry, sourceSlug, target),
-						id: createId(),
-					}));
-					if (incoming.length > 0) {
-						await writeAiResponses(target, [...existing, ...incoming]);
+					const responseIdMap = new Map<string, string>();
+					const incomingWithIds = rawIncoming.map((entry) => {
+						const normalized = normalizeImportedAiResponse(entry, sourceSlug, target);
+						const oldId = entry?.id != null ? String(entry.id) : "";
+						const newId = createId();
+						if (oldId) responseIdMap.set(oldId, newId);
+						return { ...normalized, id: newId };
+					});
+					const incoming = normalizeSavedAiResponsesList(incomingWithIds, createId);
+					for (const entry of incoming) {
+						minPosition -= 1;
+						db.run(
+							`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+							String(entry.id),
+							scope,
+							minPosition,
+							String(entry.status || "completed"),
+							String(entry.createdAt || ""),
+							JSON.stringify(entry),
+						);
 					}
 
 					const rawChats = Array.isArray(bundle.aiChats)
@@ -542,10 +1021,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 						const existingIds = new Set(
 							existingDoc.chats.map((c) => String(c?.id || "").trim()).filter(Boolean),
 						);
-						const scope = `campaign:${target}`;
 						for (const chat of rawChats) {
 							if (!chat || typeof chat !== "object" || Array.isArray(chat)) continue;
-							const normalized = replaceImageSlugReferences(chat, sourceSlug, target);
+							const withRefs = replaceImageSlugReferences(chat, sourceSlug, target);
+							const normalized = remapImportedChatActionCards(withRefs, responseIdMap);
 							const rawId = String(normalized.id || "").trim();
 							const id = !rawId || existingIds.has(rawId) ? `chat-${createId()}` : rawId;
 							existingIds.add(id);

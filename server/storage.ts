@@ -143,14 +143,19 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 	async function initializeStorage(): Promise<MigrationReceipt | null> {
 		if (initializedPromise) return initializedPromise;
 		initializedPromise = (async () => {
-			const db = getDefaultDb();
-			return migrateLegacyJsonToSqlite({
-				dataDir: paths.DATA_DIR,
-				db,
-				normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
-				normalizeSettings,
-				normalizeAiResponses: aiResponsesStorage.normalizeSavedAiResponses,
-			});
+			try {
+				const db = getDefaultDb();
+				return await migrateLegacyJsonToSqlite({
+					dataDir: paths.DATA_DIR,
+					db,
+					normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
+					normalizeSettings,
+					normalizeAiResponses: aiResponsesStorage.normalizeSavedAiResponses,
+				});
+			} catch (error) {
+				initializedPromise = null;
+				throw error;
+			}
 		})();
 		return initializedPromise;
 	}

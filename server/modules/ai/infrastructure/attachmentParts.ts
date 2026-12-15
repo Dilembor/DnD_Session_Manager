@@ -323,10 +323,10 @@ async function appendAttachedImagePart(
 }
 
 export async function buildImageParts(
-	attachedImages: AttachedItemInput[] = [],
+	attachedImages: unknown[] = [],
 ): Promise<InlineDataPart[]> {
 	const images = getCappedAttachmentList<AttachedItemInput>(
-		attachedImages,
+		attachedImages as AttachedItemInput[],
 		MAX_AI_IMAGES,
 	);
 	const parts: InlineDataPart[] = [];
@@ -395,10 +395,10 @@ function attachedFileToPart(file: AttachedItemInput = {}): AttachmentPart[] {
 }
 
 export function buildFileParts(
-	attachedFiles: AttachedItemInput[] = [],
+	attachedFiles: unknown[] = [],
 ): AttachmentPart[] {
 	return getCappedAttachmentList<AttachedItemInput>(
-		attachedFiles,
+		attachedFiles as AttachedItemInput[],
 		MAX_AI_FILES,
 	).flatMap(attachedFileToPart);
 }

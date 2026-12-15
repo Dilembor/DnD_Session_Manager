@@ -204,7 +204,8 @@ function getMonsterFieldEditDraft(
 	if (mode === "edit") {
 		const refName = (target.bestiaryRef as { name?: unknown } | undefined)?.name;
 		if (typeof refName === "string" && refName.trim()) {
-			const { nameOverride: _dropped, ...rest } = target;
+			const rest = { ...target };
+			delete rest.nameOverride;
 			return { ...rest, name: refName };
 		}
 		return target;

@@ -1,6 +1,7 @@
 import express from "express";
 import multer from "multer";
 import storage from "../storage.ts";
+import { buildImageUrl } from "../storage/paths.ts";
 import { createImageCommands } from "../modules/images/application/imageCommands.ts";
 import { createImageRepository } from "../modules/images/infrastructure/imageRepository.ts";
 
@@ -95,14 +96,14 @@ router.post(
 	"/campaigns/:slug/images/:category",
 	upload.single("image"),
 	(req, res) => {
-		const sub = req.body.subcategory
-			? `/${encodeURIComponent(req.body.subcategory)}`
-			: "";
-		const slug = encodeURIComponent(req.params.slug as string);
-		const cat = encodeURIComponent(req.params.category as string);
 		res.status(201).json({
 			name: req.file!.filename,
-			url: `/api/images/${slug}/${cat}${sub}/${encodeURIComponent(req.file!.filename)}`,
+			url: buildImageUrl(
+				req.params.slug as string,
+				req.params.category as string,
+				req.body.subcategory || "",
+				req.file!.filename,
+			),
 		});
 	},
 );

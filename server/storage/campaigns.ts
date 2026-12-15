@@ -7,12 +7,122 @@ import {
 	ensureDir,
 	exists as pathExists,
 	renameWithRetry,
+	RESERVED_CAMPAIGN_SLUGS,
 	stripUpdatedAtFields,
 	type StoragePaths,
 } from "./paths.ts";
 import type { SessionSummary } from "./sessions.ts";
 
 type CampaignRecord = Record<string, unknown>;
+
+function rewriteCampaignSlugInHistoryValue<T>(
+	value: T,
+	oldSlug: string,
+	newSlug: string,
+): T {
+	if (!value || !oldSlug || !newSlug || oldSlug === newSlug) return value;
+	if (Array.isArray(value)) {
+		return value.map((item) =>
+			rewriteCampaignSlugInHistoryValue(item, oldSlug, newSlug),
+		) as T;
+	}
+	if (typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>).map(([key, entryValue]) => {
+			if (key === "campaignSlug" && entryValue === oldSlug) {
+				return [key, newSlug];
+			}
+			return [key, rewriteCampaignSlugInHistoryValue(entryValue, oldSlug, newSlug)];
+		}),
+	) as T;
+}
+
+function rewriteRenamedResourceId(
+	resource: Record<string, unknown>,
+	oldSlug: string,
+	newSlug: string,
+): Record<string, unknown> {
+	const next: Record<string, unknown> = { ...resource };
+	if (next.campaign === oldSlug) {
+		next.campaign = newSlug;
+	}
+	if (next.kind === "campaign") {
+		if (next.id === `campaign:${oldSlug}`) {
+			next.id = `campaign:${newSlug}`;
+		}
+		for (const side of ["before", "after"] as const) {
+			const val = next[side];
+			if (val && typeof val === "object" && !Array.isArray(val)) {
+				const rec = val as Record<string, unknown>;
+				if (rec.slug === oldSlug) {
+					next[side] = { ...rec, slug: newSlug };
+				}
+			}
+		}
+	} else if (next.kind === "session" && typeof next.id === "string") {
+		const prefix = `session:${oldSlug}:`;
+		if (next.id.startsWith(prefix)) {
+			next.id = `session:${newSlug}:${next.id.slice(prefix.length)}`;
+		}
+	} else if (next.kind === "entity" && typeof next.id === "string") {
+		const prefix = `entity:${oldSlug}:`;
+		if (next.id.startsWith(prefix)) {
+			next.id = `entity:${newSlug}:${next.id.slice(prefix.length)}`;
+		}
+	}
+	return next;
+}
+
+function rewriteRenamedAiResponseRecord(
+	parsed: CampaignRecord,
+	oldSlug: string,
+	newSlug: string,
+): CampaignRecord {
+	const withImages = replaceImageSlugReferences(parsed, oldSlug, newSlug);
+	const next = { ...withImages };
+	if (
+		next.path &&
+		typeof next.path === "object" &&
+		!Array.isArray(next.path) &&
+		(next.path as Record<string, unknown>).campaign === oldSlug
+	) {
+		next.path = {
+			...(next.path as Record<string, unknown>),
+			campaign: newSlug,
+		};
+	}
+	if (next.retryPayload && typeof next.retryPayload === "object" && !Array.isArray(next.retryPayload)) {
+		const retry = next.retryPayload as Record<string, unknown>;
+		if (
+			retry.path &&
+			typeof retry.path === "object" &&
+			!Array.isArray(retry.path) &&
+			(retry.path as Record<string, unknown>).campaign === oldSlug
+		) {
+			next.retryPayload = {
+				...retry,
+				path: {
+					...(retry.path as Record<string, unknown>),
+					campaign: newSlug,
+				},
+			};
+		}
+	}
+	if (next.changes && typeof next.changes === "object" && !Array.isArray(next.changes)) {
+		const changes = next.changes as Record<string, unknown>;
+		if (Array.isArray(changes.resources)) {
+			next.changes = {
+				...changes,
+				resources: changes.resources.map((item) =>
+					item && typeof item === "object" && !Array.isArray(item)
+						? rewriteRenamedResourceId(item as Record<string, unknown>, oldSlug, newSlug)
+						: item,
+				),
+			};
+		}
+	}
+	return next;
+}
 
 export function replaceImageSlugReferences<T>(
 	value: T,
@@ -43,10 +153,10 @@ export function createCampaignsStorage(deps: {
 	getDb: () => SqliteDatabase;
 	paths: StoragePaths;
 	getCreateId: () => () => string;
-	listSessions: (slug: string) => Promise<SessionSummary[]>;
+	listSessions?: (slug: string) => Promise<SessionSummary[]>;
 	moveCampaignImagesToGeneral: (slug: string) => Promise<unknown[]>;
 }) {
-	const { getDb, paths, getCreateId, listSessions, moveCampaignImagesToGeneral } = deps;
+	const { getDb, paths, getCreateId, moveCampaignImagesToGeneral } = deps;
 
 	async function campaignExists(slug: string): Promise<boolean> {
 		const safeSlug = path.basename(String(slug || ""));
@@ -119,19 +229,29 @@ export function createCampaignsStorage(deps: {
 	}
 
 	async function listCampaignsDetailed(): Promise<CampaignRecord[]> {
-		const slugs = await listCampaignSlugs();
-		const campaignPromises = slugs.map(async (slug) => {
-			try {
-				const meta = await readCampaign(slug);
-				const sessions = await listSessions(slug);
-				return { ...meta, slug, sessionCount: sessions.length };
-			} catch {
-				return null;
-			}
-		});
-		const result = (await Promise.all(campaignPromises)).filter(
-			(item): item is CampaignRecord & { slug: string; sessionCount: number } => Boolean(item),
+		const rows = getDb().all<{
+			slug: string;
+			data_json: string;
+			session_count: number;
+		}>(
+			`SELECT c.slug, c.data_json, COUNT(s.file_name) AS session_count
+			FROM campaigns c
+			LEFT JOIN sessions s ON s.campaign_slug = c.slug
+			GROUP BY c.slug`,
 		);
+		const result: Array<CampaignRecord & { slug: string; sessionCount: number }> = [];
+		for (const row of rows) {
+			try {
+				const meta = stripUpdatedAtFields(JSON.parse(row.data_json) as CampaignRecord);
+				result.push({
+					...meta,
+					slug: row.slug,
+					sessionCount: Number(row.session_count) || 0,
+				});
+			} catch {
+				// Ignore malformed row.
+			}
+		}
 		return result.sort(
 			(a, b) =>
 				(Number(a.order) || 0) - (Number(b.order) || 0) ||
@@ -156,7 +276,8 @@ export function createCampaignsStorage(deps: {
 		let counter = 2;
 		while (true) {
 			const imagesDir = path.join(paths.IMAGES_DIR, path.basename(slug));
-			const taken = (await campaignExists(slug)) || (await pathExists(imagesDir));
+			const reserved = RESERVED_CAMPAIGN_SLUGS.has(slug.toLowerCase()) && slug !== ignoreSlug;
+			const taken = reserved || (await campaignExists(slug)) || (await pathExists(imagesDir));
 			if (!taken || slug === ignoreSlug) return slug;
 			slug = `${baseSlug}-${counter}`;
 			counter += 1;
@@ -193,7 +314,7 @@ export function createCampaignsStorage(deps: {
 			db.run(`DELETE FROM history_pending WHERE scope = ? OR scope = ?`, scope, pendingScope);
 			deleteCampaignFts(db, safeSlug);
 		});
-		if (!options.moveImagesToGeneral) {
+		if (!options.moveImagesToGeneral && safeSlug.toLowerCase() !== "general") {
 			await fs.rm(path.join(paths.IMAGES_DIR, safeSlug), {
 				recursive: true,
 				force: true,
@@ -263,6 +384,35 @@ export function createCampaignsStorage(deps: {
 					safeNew,
 				);
 
+				// Migrate per-campaign prompt maps in settings
+				const settingsRow = db.get<{ value_json: string }>(
+					`SELECT value_json FROM settings WHERE key = ?`,
+					"app",
+				);
+				if (settingsRow) {
+					const settingsObj = JSON.parse(settingsRow.value_json) as CampaignRecord;
+					let settingsChanged = false;
+					for (const mapKey of ["campaignAiBasePrompts", "campaignImagePromptBasePrompts"] as const) {
+						const promptMap = settingsObj[mapKey];
+						if (promptMap && typeof promptMap === "object" && !Array.isArray(promptMap)) {
+							const nextMap = { ...(promptMap as Record<string, unknown>) };
+							if (Object.prototype.hasOwnProperty.call(nextMap, safeOld)) {
+								nextMap[safeNew] = nextMap[safeOld];
+								delete nextMap[safeOld];
+								settingsObj[mapKey] = nextMap;
+								settingsChanged = true;
+							}
+						}
+					}
+					if (settingsChanged) {
+						db.run(
+							`UPDATE settings SET value_json = ? WHERE key = ?`,
+							JSON.stringify(settingsObj),
+							"app",
+						);
+					}
+				}
+
 				// Update scope & campaign keys in AI & history tables
 				db.run(`UPDATE ai_responses SET scope = ? WHERE scope = ?`, newScope, oldScope);
 				db.run(`UPDATE ai_chats SET scope = ? WHERE scope = ?`, newScope, oldScope);
@@ -276,7 +426,87 @@ export function createCampaignsStorage(deps: {
 					`campaign-${safeOld}`,
 				);
 
-				// Rewrite image URL references across all campaigns, entities, sessions, AI responses, and AI chats
+				// Update campaignSlug pointers inside migrated campaign history & pending journals
+				const renamedJournalRow = db.get<{ data_json: string }>(
+					`SELECT data_json FROM history_journals WHERE scope = ?`,
+					newScope,
+				);
+				if (renamedJournalRow) {
+					const parsedJournal = JSON.parse(renamedJournalRow.data_json) as CampaignRecord;
+					const rewrittenJournal = rewriteCampaignSlugInHistoryValue(
+						parsedJournal,
+						safeOld,
+						safeNew,
+					);
+					const serializedJournal = JSON.stringify(rewrittenJournal);
+					if (serializedJournal !== renamedJournalRow.data_json) {
+						db.run(
+							`UPDATE history_journals SET data_json = ? WHERE scope = ?`,
+							serializedJournal,
+							newScope,
+						);
+					}
+				}
+				for (const pendingRow of db.all<{
+					scope: string;
+					transaction_id: string;
+					key: string;
+					data_json: string;
+				}>(`SELECT scope, transaction_id, key, data_json FROM history_pending WHERE scope = ?`, newScope)) {
+					const parsedPending = JSON.parse(pendingRow.data_json);
+					const rewrittenPending = rewriteCampaignSlugInHistoryValue(
+						parsedPending,
+						safeOld,
+						safeNew,
+					);
+					const serializedPending = JSON.stringify(rewrittenPending);
+					if (serializedPending !== pendingRow.data_json) {
+						db.run(
+							`UPDATE history_pending SET data_json = ? WHERE scope = ? AND transaction_id = ? AND key = ?`,
+							serializedPending,
+							pendingRow.scope,
+							pendingRow.transaction_id,
+							pendingRow.key,
+						);
+					}
+				}
+
+				// Update campaign slug metadata inside AI plan journals
+				for (const planRow of db.all<{ id: string; data_json: string }>(
+					`SELECT id, data_json FROM ai_plan_journals WHERE campaign = ?`,
+					safeNew,
+				)) {
+					const parsedPlan = JSON.parse(planRow.data_json) as CampaignRecord;
+					const nextPlan: CampaignRecord = {
+						...replaceImageSlugReferences(parsedPlan, safeOld, safeNew),
+						campaign: safeNew,
+						...(Array.isArray(parsedPlan.resources)
+							? {
+									resources: parsedPlan.resources.map((item) =>
+										item && typeof item === "object" && !Array.isArray(item)
+											? rewriteRenamedResourceId(
+													replaceImageSlugReferences(
+														item as Record<string, unknown>,
+														safeOld,
+														safeNew,
+													),
+													safeOld,
+													safeNew,
+												)
+											: item,
+									),
+								}
+							: {}),
+					};
+					db.run(
+						`UPDATE ai_plan_journals SET data_json = ? WHERE id = ?`,
+						JSON.stringify(nextPlan),
+						planRow.id,
+					);
+				}
+
+				// Rewrite image URL references across all campaigns, entities, sessions, AI responses, AI chats, and custom monsters
+				const touchedCampaigns = new Set<string>([safeNew]);
 				for (const campRow of db.all<{ slug: string; data_json: string }>(
 					`SELECT slug, data_json FROM campaigns`,
 				)) {
@@ -288,6 +518,7 @@ export function createCampaignsStorage(deps: {
 							JSON.stringify(next),
 							campRow.slug,
 						);
+						touchedCampaigns.add(campRow.slug);
 					}
 				}
 				for (const entRow of db.all<{
@@ -306,6 +537,7 @@ export function createCampaignsStorage(deps: {
 							entRow.type,
 							entRow.slug,
 						);
+						touchedCampaigns.add(entRow.campaign_slug);
 					}
 				}
 				for (const sessRow of db.all<{
@@ -322,17 +554,35 @@ export function createCampaignsStorage(deps: {
 							sessRow.campaign_slug,
 							sessRow.file_name,
 						);
+						touchedCampaigns.add(sessRow.campaign_slug);
+					}
+				}
+				for (const monsterRow of db.all<{ id: string; data_json: string }>(
+					`SELECT id, data_json FROM custom_monsters`,
+				)) {
+					const parsed = JSON.parse(monsterRow.data_json) as CampaignRecord;
+					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (next !== parsed) {
+						db.run(
+							`UPDATE custom_monsters SET data_json = ? WHERE id = ?`,
+							JSON.stringify(next),
+							monsterRow.id,
+						);
 					}
 				}
 				for (const aiRow of db.all<{ scope: string; id: string; data_json: string }>(
 					`SELECT scope, id, data_json FROM ai_responses`,
 				)) {
 					const parsed = JSON.parse(aiRow.data_json) as CampaignRecord;
-					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-					if (next !== parsed) {
+					const next =
+						aiRow.scope === newScope
+							? rewriteRenamedAiResponseRecord(parsed, safeOld, safeNew)
+							: replaceImageSlugReferences(parsed, safeOld, safeNew);
+					const nextJson = JSON.stringify(next);
+					if (nextJson !== aiRow.data_json) {
 						db.run(
 							`UPDATE ai_responses SET data_json = ? WHERE scope = ? AND id = ?`,
-							JSON.stringify(next),
+							nextJson,
 							aiRow.scope,
 							aiRow.id,
 						);
@@ -342,11 +592,15 @@ export function createCampaignsStorage(deps: {
 					`SELECT scope, id, data_json FROM ai_chats`,
 				)) {
 					const parsed = JSON.parse(chatRow.data_json) as CampaignRecord;
-					const next = replaceImageSlugReferences(parsed, safeOld, safeNew);
-					if (next !== parsed) {
+					let next = replaceImageSlugReferences(parsed, safeOld, safeNew);
+					if (chatRow.scope === newScope && next.campaignSlug === safeOld) {
+						next = { ...next, campaignSlug: safeNew };
+					}
+					const nextJson = JSON.stringify(next);
+					if (nextJson !== chatRow.data_json) {
 						db.run(
 							`UPDATE ai_chats SET data_json = ? WHERE scope = ? AND id = ?`,
-							JSON.stringify(next),
+							nextJson,
 							chatRow.scope,
 							chatRow.id,
 						);
@@ -354,7 +608,9 @@ export function createCampaignsStorage(deps: {
 				}
 
 				deleteCampaignFts(db, safeOld);
-				reindexCampaignFts(db, safeNew);
+				for (const touched of touchedCampaigns) {
+					reindexCampaignFts(db, touched);
+				}
 			});
 		} catch (error) {
 			if (renamedImages) {
@@ -375,6 +631,7 @@ export function createCampaignsStorage(deps: {
 			db.run(`DELETE FROM history_journals WHERE scope LIKE 'campaign:%'`);
 			db.run(`DELETE FROM history_pending WHERE scope LIKE 'campaign:%' OR scope LIKE 'campaign-%'`);
 			db.run(`DELETE FROM search_fts`);
+			db.run(`DELETE FROM search_fts_docs`);
 		});
 		await fs.rm(paths.IMAGES_DIR, { recursive: true, force: true });
 		await ensureDir(paths.IMAGES_DIR);

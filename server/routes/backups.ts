@@ -146,14 +146,7 @@ function createBackupsRouter({
 		return [...new Set(slugs)];
 	}
 
-	async function resetImportedChangeHistory(
-		payload: unknown,
-		strategy: string,
-	): Promise<void> {
-		const affectedCampaigns = await findReplacedCampaignSlugs(
-			payload,
-			strategy,
-		);
+	async function clearHistoryForSlugs(affectedCampaigns: string[]): Promise<void> {
 		await activeHistoryService.clearApplicationHistory();
 		for (const slug of affectedCampaigns) {
 			await activeHistoryService.clearCampaignHistory(slug);
@@ -197,7 +190,7 @@ function createBackupsRouter({
 					res,
 					await backupCommands.exportPartialArchive({
 						slug: req.params.slug,
-						sections: req.query.sections as never,
+						sections: req.query.sections,
 					}),
 				);
 			} catch (error) {
@@ -216,24 +209,21 @@ function createBackupsRouter({
 					? (parsed.campaigns[0] as Record<string, unknown>)
 					: parsed;
 				const selectedSections = parseList(req.body?.sections);
-				const validatedArchive = assertValidRequest(
+				const validatedArchive = assertValidRequest<Record<string, unknown>>(
 					selectedSections.length > 0
 						? {
 								...archiveBundle,
 								sections: selectedSections,
 							}
 						: archiveBundle,
-					validatePartialArchiveBundle as never,
+					validatePartialArchiveBundle,
 					"archive",
-				);
-				await activeHistoryService.clearApplicationHistory();
-				await activeHistoryService.clearCampaignHistory(
-					req.params.slug as string,
 				);
 				const result = await backupCommands.importPartialArchive({
 					slug: req.params.slug as string,
-					payload: validatedArchive as never,
+					payload: validatedArchive,
 				});
+				await clearHistoryForSlugs([req.params.slug as string]);
 				res.status(201).json(result);
 			} catch (error) {
 				next(error);
@@ -246,14 +236,16 @@ function createBackupsRouter({
 		validateBody(validateCampaignBundleCollection),
 		async (req, res, next) => {
 			try {
-				const strategy = normalizeImportStrategy(
-					req.query.strategy as never,
+				const strategy = normalizeImportStrategy(req.query.strategy);
+				const affectedCampaigns = await findReplacedCampaignSlugs(
+					req.validatedBody,
+					strategy,
 				);
-				await resetImportedChangeHistory(req.validatedBody, strategy);
 				const result = await backupCommands.importAll({
-					payload: req.validatedBody as never,
+					payload: req.validatedBody,
 					strategy,
 				});
+				await clearHistoryForSlugs(affectedCampaigns);
 				res.status(201).json(result);
 			} catch (error) {
 				next(error);
@@ -266,22 +258,26 @@ function createBackupsRouter({
 		archiveUpload.single("archive"),
 		async (req, res, next) => {
 			try {
-				const payload = assertValidRequest(
+				const payload = assertValidRequest<Record<string, unknown>>(
 					readUploadedArchivePayload(req),
-					validateCampaignArchiveEnvelope as never,
+					validateCampaignArchiveEnvelope,
 					"archive",
 				);
 				const mode = req.query.mode === "campaign" ? "campaign" : "all";
 				const strategy =
 					mode === "all"
-						? normalizeImportStrategy(req.query.strategy as never)
+						? normalizeImportStrategy(req.query.strategy)
 						: "append";
-				await resetImportedChangeHistory(payload, strategy);
+				const affectedCampaigns = await findReplacedCampaignSlugs(
+					payload,
+					strategy,
+				);
 				const result = await backupCommands.importArchive({
-					payload: payload as never,
+					payload,
 					mode,
 					strategy,
 				});
+				await clearHistoryForSlugs(affectedCampaigns);
 				res.status(201).json(result);
 			} catch (error) {
 				next(error);

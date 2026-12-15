@@ -3,6 +3,7 @@ import path from "node:path";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
 import { reindexCampaignFts } from "../db/searchIndex.ts";
 import {
+	buildImageUrl,
 	encodeUrlPathSegments,
 	ensureDir,
 	exists as pathExists,
@@ -56,7 +57,7 @@ function imageUrlFromParts(slug: string, relParts: string[]): string {
 	const [category, ...rest] = relParts;
 	const fileName = rest.pop() || "";
 	const subcategory = rest.join("/");
-	return `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${subcategory ? "/" + encodeURIComponent(subcategory) : ""}/${encodeURIComponent(fileName)}`;
+	return buildImageUrl(slug, category, subcategory, fileName);
 }
 
 async function ensureUniqueImagePath(filePath: string): Promise<string> {
@@ -165,6 +166,20 @@ export function createImagesStorage(deps: {
 				}
 			}
 
+			for (const row of db.all<{ id: string; data_json: string }>(
+				`SELECT id, data_json FROM custom_monsters`,
+			)) {
+				const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
+				const updated = replaceSerializedImageUrls(parsed, moveResults);
+				if (updated) {
+					db.run(
+						`UPDATE custom_monsters SET data_json = ? WHERE id = ?`,
+						JSON.stringify(updated),
+						row.id,
+					);
+				}
+			}
+
 			for (const campaignSlug of touchedCampaigns) {
 				reindexCampaignFts(db, campaignSlug);
 			}
@@ -237,7 +252,7 @@ export function createImagesStorage(deps: {
 			.filter((e) => e.isFile() && IMAGE_FILE_RE.test(e.name))
 			.map(async (e) => ({
 				name: e.name,
-				url: `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${sub ? "/" + encodeURIComponent(sub) : ""}/${encodeURIComponent(e.name)}`,
+				url: buildImageUrl(slug, category, sub, e.name),
 				path: path.join(category, sub, e.name),
 				sizeBytes: await getFileSize(path.join(dir, e.name)),
 			}));
@@ -574,11 +589,7 @@ export function createImagesStorage(deps: {
 			subcategory: string,
 			fileName: string,
 			isDir: boolean,
-		): string => {
-			const urlSub = subcategory ? `/${subcategory.split(path.sep).join("/")}` : "";
-			const urlFile = isDir ? "" : `/${encodeURIComponent(fileName)}`;
-			return `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${urlSub}${urlFile}`;
-		};
+		): string => buildImageUrl(slug, category, subcategory, isDir ? undefined : fileName);
 
 		const results: ImageMoveResult[] = [];
 		for (const name of items) {
@@ -628,10 +639,9 @@ export function createImagesStorage(deps: {
 		}
 		await renameWithRetry(oldPath, newPath);
 		const normalizedSub = subcategory || "";
-		const urlSub = normalizedSub ? `/${normalizedSub.split(path.sep).join("/")}` : "";
 		const result: ImageMoveResult = {
-			oldUrl: `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${urlSub}/${encodeURIComponent(oldName)}`,
-			newUrl: `/api/images/${encodeURIComponent(slug)}/${encodeURIComponent(category)}${urlSub}/${encodeURIComponent(newName)}`,
+			oldUrl: buildImageUrl(slug, category, normalizedSub, oldName),
+			newUrl: buildImageUrl(slug, category, normalizedSub, newName),
 		};
 		await updateAllImageReferences([result]);
 		return result;

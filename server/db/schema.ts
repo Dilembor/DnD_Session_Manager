@@ -1,6 +1,8 @@
+import { canonicalizeLegacyHistoryTreesInDb } from "../modules/history/infrastructure/campaignTreeCanonical.ts";
+import { rebuildAllFtsIndex } from "./searchIndex.ts";
 import type { SqliteDatabase } from "./sqliteClient.ts";
 
-export const SQLITE_SCHEMA_VERSION = 2;
+export const SQLITE_SCHEMA_VERSION = 3;
 
 function getTableSql(db: SqliteDatabase, tableName: string): string {
 	const row = db.get<{ sql: string | null }>(
@@ -10,7 +12,25 @@ function getTableSql(db: SqliteDatabase, tableName: string): string {
 	return String(row?.sql || "");
 }
 
-function upgradeLegacySchema(db: SqliteDatabase): void {
+function readExistingSchemaVersion(db: SqliteDatabase): number | null {
+	const tableExists = db.get<{ ok: number }>(
+		`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'`,
+	);
+	if (!tableExists) return null;
+	const row = db.get<{ value_json: string }>(
+		`SELECT value_json FROM schema_meta WHERE key = ?`,
+		"schema_version",
+	);
+	if (!row) return null;
+	try {
+		const parsed = Number(JSON.parse(row.value_json));
+		return Number.isFinite(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+function upgradeLegacySchema(db: SqliteDatabase, existingVersion: number | null): void {
 	const aiResponsesSql = getTableSql(db, "ai_responses");
 	if (/id\s+TEXT\s+PRIMARY\s+KEY/i.test(aiResponsesSql)) {
 		db.transaction(() => {
@@ -74,9 +94,25 @@ function upgradeLegacySchema(db: SqliteDatabase): void {
 			`);
 		});
 	}
+
+	const docsCount = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM search_fts_docs`)?.count ?? 0;
+	const campaignsCount = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM campaigns`)?.count ?? 0;
+	if ((existingVersion !== null && existingVersion < 3) || (docsCount === 0 && campaignsCount > 0)) {
+		db.transaction(() => {
+			rebuildAllFtsIndex(db);
+			canonicalizeLegacyHistoryTreesInDb(db);
+		});
+	}
 }
 
 export function initializeSchema(db: SqliteDatabase): void {
+	const existingVersion = readExistingSchemaVersion(db);
+	if (existingVersion !== null && existingVersion > SQLITE_SCHEMA_VERSION) {
+		throw new Error(
+			`Unsupported SQLite schema version ${existingVersion} (max supported: ${SQLITE_SCHEMA_VERSION}).`,
+		);
+	}
+
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS schema_meta (
 			key TEXT PRIMARY KEY,
@@ -203,6 +239,17 @@ export function initializeSchema(db: SqliteDatabase): void {
 			PRIMARY KEY (transaction_id, key, kind)
 		);
 
+		CREATE TABLE IF NOT EXISTS search_fts_docs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			campaign_slug TEXT NOT NULL,
+			resource_type TEXT NOT NULL,
+			resource_key TEXT NOT NULL,
+			UNIQUE (campaign_slug, resource_type, resource_key)
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_search_fts_docs_campaign
+			ON search_fts_docs(campaign_slug);
+
 		CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
 			campaign_slug UNINDEXED,
 			resource_type UNINDEXED,
@@ -212,11 +259,13 @@ export function initializeSchema(db: SqliteDatabase): void {
 		);
 	`);
 
-	upgradeLegacySchema(db);
+	upgradeLegacySchema(db, existingVersion);
 
-	db.run(
-		`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
-		"schema_version",
-		JSON.stringify(SQLITE_SCHEMA_VERSION),
-	);
+	db.transaction(() => {
+		db.run(
+			`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+			"schema_version",
+			JSON.stringify(SQLITE_SCHEMA_VERSION),
+		);
+	});
 }

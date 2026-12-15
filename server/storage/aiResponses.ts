@@ -175,6 +175,21 @@ function stripInternalRetryResponseId(payload: unknown): AiRecord {
 	return next;
 }
 
+export function normalizeSavedAiResponsesList(
+	saved: unknown,
+	createId: () => string,
+): AiRecord[] {
+	const list = Array.isArray(saved)
+		? saved
+		: isObjectLike(saved) && Array.isArray(saved.responses)
+			? saved.responses
+			: [];
+	return list
+		.map((item) => normalizeAiResponseWithCreateId(item, createId))
+		.filter((item): item is AiRecord => Boolean(item))
+		.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
 export function createAiResponsesStorage(deps: {
 	getDb: () => SqliteDatabase;
 	getCreateId: () => () => string;
@@ -182,16 +197,7 @@ export function createAiResponsesStorage(deps: {
 	const { getDb, getCreateId } = deps;
 
 	function normalizeSavedAiResponses(saved: unknown): AiRecord[] {
-		const createId = getCreateId();
-		const list = Array.isArray(saved)
-			? saved
-			: isObjectLike(saved) && Array.isArray(saved.responses)
-				? saved.responses
-				: [];
-		return list
-			.map((item) => normalizeAiResponseWithCreateId(item, createId))
-			.filter((item): item is AiRecord => Boolean(item))
-			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+		return normalizeSavedAiResponsesList(saved, getCreateId());
 	}
 
 	async function readAiResponses(campaignSlugValue: string): Promise<AiRecord[]> {
@@ -251,63 +257,137 @@ export function createAiResponsesStorage(deps: {
 		campaignSlugValue: string,
 		id: string | number,
 	): Promise<AiRecord | null> {
-		const responses = await readAiResponses(campaignSlugValue);
-		return responses.find((entry) => entry.id === String(id)) || null;
+		const slug = normalizeCampaignSlug(campaignSlugValue);
+		if (!slug) return null;
+		const row = getDb().get<{ data_json: string }>(
+			`SELECT data_json FROM ai_responses WHERE scope = ? AND id = ?`,
+			scopeKeyForSlug(slug),
+			String(id),
+		);
+		if (!row) return null;
+		try {
+			return JSON.parse(row.data_json) as AiRecord;
+		} catch {
+			return null;
+		}
 	}
 
 	async function deleteAiResponse(
 		campaignSlugValue: string,
 		id: string | number,
 	): Promise<AiRecord[]> {
-		const responses = await readAiResponses(campaignSlugValue);
-		const next = responses.filter((entry) => entry.id !== String(id));
-		await writeAiResponses(campaignSlugValue, next);
-		return next;
+		const slug = normalizeCampaignSlug(campaignSlugValue);
+		if (!slug) return [];
+		const scope = scopeKeyForSlug(slug);
+		getDb().run(`DELETE FROM ai_responses WHERE scope = ? AND id = ?`, scope, String(id));
+		return readAiResponses(slug);
 	}
 
 	async function addAiResponse(payload: unknown): Promise<AiRecord> {
 		const createId = getCreateId();
 		const payloadPath = isObjectLike(payload) && isObjectLike(payload.path) ? payload.path : null;
 		const campaignSlugValue = String(payloadPath?.campaign || "");
+		const targetSlug = normalizeCampaignSlug(campaignSlugValue);
 		const requestedId = getRequestedAiResponseId(payload);
 		const sanitizedPayload = stripInternalRetryResponseId(payload);
-		const responses = await readAiResponses(campaignSlugValue);
-		const existingEntry = requestedId
-			? responses.find((item) => item.id === requestedId) || null
-			: null;
-		let sourceEntry: AiRecord | null = null;
-		if (!existingEntry && requestedId) {
-			const retryPayload =
-				isObjectLike(payload) && isObjectLike(payload.retryPayload)
-					? payload.retryPayload
-					: null;
-			const retryPath = retryPayload && isObjectLike(retryPayload.path) ? retryPayload.path : null;
-			const sourceCampaign = normalizeCampaignSlug(retryPath?.campaign);
-			if (sourceCampaign && sourceCampaign !== normalizeCampaignSlug(campaignSlugValue)) {
-				sourceEntry = await getAiResponse(sourceCampaign, requestedId);
-				if (sourceEntry) {
-					await deleteAiResponse(sourceCampaign, requestedId);
+		const db = getDb();
+
+		return db.transaction(() => {
+			let existingEntry: AiRecord | null = null;
+			let existingPosition: number | null = null;
+			let sourceEntry: AiRecord | null = null;
+			let sourceScopeToDelete: string | null = null;
+
+			if (targetSlug && requestedId) {
+				const targetScope = scopeKeyForSlug(targetSlug);
+				const targetRow = db.get<{ position: number; data_json: string }>(
+					`SELECT position, data_json FROM ai_responses WHERE scope = ? AND id = ?`,
+					targetScope,
+					requestedId,
+				);
+				if (targetRow) {
+					try {
+						existingEntry = JSON.parse(targetRow.data_json) as AiRecord;
+						existingPosition = targetRow.position;
+					} catch {
+						existingEntry = null;
+					}
+				}
+				if (!existingEntry) {
+					const retryPayload =
+						isObjectLike(payload) && isObjectLike(payload.retryPayload)
+							? payload.retryPayload
+							: null;
+					const retryPath = retryPayload && isObjectLike(retryPayload.path) ? retryPayload.path : null;
+					const sourceCampaign = normalizeCampaignSlug(retryPath?.campaign);
+					if (sourceCampaign && sourceCampaign !== targetSlug) {
+						const sourceScope = scopeKeyForSlug(sourceCampaign);
+						const sourceRow = db.get<{ data_json: string }>(
+							`SELECT data_json FROM ai_responses WHERE scope = ? AND id = ?`,
+							sourceScope,
+							requestedId,
+						);
+						if (sourceRow) {
+							try {
+								sourceEntry = JSON.parse(sourceRow.data_json) as AiRecord;
+								sourceScopeToDelete = sourceScope;
+							} catch {
+								sourceEntry = null;
+							}
+						}
+					}
 				}
 			}
-		}
-		const baseEntry = existingEntry || sourceEntry;
-		const entry = normalizeAiResponseWithCreateId(
-			{
-				...(baseEntry || {}),
-				...sanitizedPayload,
-				id: baseEntry?.id || requestedId || createId(),
-				createdAt: baseEntry?.createdAt || new Date().toISOString(),
-			},
-			createId,
-		);
-		if (!entry) {
-			throw new Error("AI response text is required.");
-		}
-		const remaining = existingEntry
-			? responses.filter((item) => item.id !== entry.id)
-			: responses;
-		await writeAiResponses(campaignSlugValue, [entry, ...remaining]);
-		return entry;
+
+			const baseEntry = existingEntry || sourceEntry;
+			const entry = normalizeAiResponseWithCreateId(
+				{
+					...(baseEntry || {}),
+					...sanitizedPayload,
+					id: baseEntry?.id || requestedId || createId(),
+					createdAt: baseEntry?.createdAt || new Date().toISOString(),
+				},
+				createId,
+			);
+			if (!entry) {
+				throw new Error("AI response text is required.");
+			}
+
+			if (targetSlug) {
+				const targetScope = scopeKeyForSlug(targetSlug);
+				const serialized = JSON.stringify(entry);
+				const position =
+					existingPosition !== null
+						? existingPosition
+						: (
+								(
+									db.get<{ min_pos: number | null }>(
+										`SELECT MIN(position) AS min_pos FROM ai_responses WHERE scope = ?`,
+										targetScope,
+									)?.min_pos ?? 1
+								) - 1
+							);
+				db.run(
+					`INSERT OR REPLACE INTO ai_responses (id, scope, position, status, created_at, data_json)
+					VALUES (?, ?, ?, ?, ?, ?)`,
+					String(entry.id),
+					targetScope,
+					position,
+					String(entry.status || "completed"),
+					String(entry.createdAt || ""),
+					serialized,
+				);
+				if (sourceScopeToDelete) {
+					db.run(
+						`DELETE FROM ai_responses WHERE scope = ? AND id = ?`,
+						sourceScopeToDelete,
+						String(entry.id),
+					);
+				}
+			}
+
+			return entry;
+		});
 	}
 
 	async function updateAiResponse(
@@ -315,12 +395,26 @@ export function createAiResponsesStorage(deps: {
 		id: string | number,
 		patch: AiRecord = {},
 	): Promise<AiRecord | null> {
+		const slug = normalizeCampaignSlug(campaignSlugValue);
+		if (!slug) return null;
+		const scope = scopeKeyForSlug(slug);
 		const createId = getCreateId();
-		const responses = await readAiResponses(campaignSlugValue);
-		let updatedEntry: AiRecord | null = null;
-		const next = responses.map((entry) => {
-			if (entry.id !== String(id)) return entry;
-			updatedEntry = normalizeAiResponseWithCreateId(
+		const db = getDb();
+
+		return db.transaction(() => {
+			const row = db.get<{ data_json: string }>(
+				`SELECT data_json FROM ai_responses WHERE scope = ? AND id = ?`,
+				scope,
+				String(id),
+			);
+			if (!row) return null;
+			let entry: AiRecord;
+			try {
+				entry = JSON.parse(row.data_json) as AiRecord;
+			} catch {
+				return null;
+			}
+			const updatedEntry = normalizeAiResponseWithCreateId(
 				{
 					...entry,
 					...patch,
@@ -329,11 +423,17 @@ export function createAiResponsesStorage(deps: {
 				},
 				createId,
 			);
-			return updatedEntry || entry;
+			if (!updatedEntry) return null;
+			db.run(
+				`UPDATE ai_responses SET status = ?, created_at = ?, data_json = ? WHERE scope = ? AND id = ?`,
+				String(updatedEntry.status || "completed"),
+				String(updatedEntry.createdAt || ""),
+				JSON.stringify(updatedEntry),
+				scope,
+				String(entry.id),
+			);
+			return updatedEntry;
 		});
-		if (!updatedEntry) return null;
-		await writeAiResponses(campaignSlugValue, next);
-		return updatedEntry;
 	}
 
 	async function clearAiResponses(campaignSlugValue: string): Promise<AiRecord[]> {

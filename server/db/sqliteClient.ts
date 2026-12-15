@@ -1,6 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+
+const activeAsyncTxDbs = new AsyncLocalStorage<Set<SqliteDatabase>>();
 
 export type SqliteRow = Record<string, unknown>;
 
@@ -79,9 +82,9 @@ export class SqliteDatabase {
 
 	transaction<T>(fn: () => T): T {
 		const depth = this.#txDepth;
-		this.#txDepth += 1;
 		if (depth === 0) {
 			this.#db.exec("BEGIN IMMEDIATE;");
+			this.#txDepth = depth + 1;
 			try {
 				const result = fn();
 				this.#db.exec("COMMIT;");
@@ -100,6 +103,7 @@ export class SqliteDatabase {
 
 		const savepoint = `sp_${depth}`;
 		this.#db.exec(`SAVEPOINT ${savepoint};`);
+		this.#txDepth = depth + 1;
 		try {
 			const result = fn();
 			this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
@@ -118,11 +122,12 @@ export class SqliteDatabase {
 	}
 
 	async asyncTransaction<T>(fn: () => Promise<T>): Promise<T> {
-		if (this.#txDepth > 0) {
+		const ownedDbs = activeAsyncTxDbs.getStore();
+		if (ownedDbs?.has(this)) {
 			const depth = this.#txDepth;
-			this.#txDepth += 1;
 			const savepoint = `sp_${depth}`;
 			this.#db.exec(`SAVEPOINT ${savepoint};`);
+			this.#txDepth = depth + 1;
 			try {
 				const result = await fn();
 				this.#db.exec(`RELEASE SAVEPOINT ${savepoint};`);
@@ -142,10 +147,12 @@ export class SqliteDatabase {
 
 		const runTopLevel = async (): Promise<T> => {
 			const depth = this.#txDepth;
-			this.#txDepth += 1;
 			this.#db.exec("BEGIN IMMEDIATE;");
+			this.#txDepth = depth + 1;
+			const nextOwned = new Set(ownedDbs || []);
+			nextOwned.add(this);
 			try {
-				const result = await fn();
+				const result = await activeAsyncTxDbs.run(nextOwned, fn);
 				this.#db.exec("COMMIT;");
 				return result;
 			} catch (error) {

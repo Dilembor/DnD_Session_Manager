@@ -92,16 +92,15 @@ class CampaignAiFlow {
 			};
 		}
 
-		const beforeApplyBundle = await storage.exportCampaignBundle(
-			String(pathRecord.campaign || ""),
-		);
-		const applied = (await applyAiOperations({
-			payload: generatedContent,
-			campaignSlug: pathRecord.campaign,
-			sessionFile: session ? pathRecord.session : null,
+		const targetCampaignSlug = String(pathRecord.campaign || "");
+		const beforeApplyBundle = await storage.exportCampaignBundle(targetCampaignSlug);
+		const applyArgs = {
+			payload: generatedContent as AnyRecord | null | undefined,
+			campaignSlug: String(pathRecord.campaign || ""),
+			sessionFile: session ? (pathRecord.session as string | null) : null,
 			encounterId: pathRecord.encounter,
-			entityScope: entityTargetScope,
-			simplifiedNotes: simplifiedNotesEnabled,
+			entityScope: String(entityTargetScope || ""),
+			simplifiedNotes: Boolean(simplifiedNotesEnabled),
 			permissions: {
 				allowCharacters: characterGenerationEnabled,
 				allowCustomMonsters: customMonsterGenerationEnabled,
@@ -111,20 +110,29 @@ class CampaignAiFlow {
 				allowLocations: locationGenerationEnabled,
 				allowEncounters: encounterGenerationEnabled,
 			},
-		} as never)) as AnyRecord;
-		const bestiaryChange = applied.customBestiaryChange as
-			| AnyRecord
-			| undefined;
-		const extraChangeResources = bestiaryChange?.hasChanges
-			? buildCustomMonsterChangeResources(
-					bestiaryChange.before as never,
-					bestiaryChange.after as never,
-				)
-			: [];
+		};
 
 		if (!autoApplyAiChanges) {
+			const { applied, previewBundle } = await storage.withCampaignPreview(
+				targetCampaignSlug,
+				async () => {
+					const previewApplied = await applyAiOperations(applyArgs);
+					const exported = await storage.exportCampaignBundle(targetCampaignSlug);
+					return { applied: previewApplied, previewBundle: exported };
+				},
+			);
+			const bestiaryChange = applied.customBestiaryChange as
+				| AnyRecord
+				| undefined;
+			const extraChangeResources = bestiaryChange?.hasChanges
+				? buildCustomMonsterChangeResources(
+						bestiaryChange.before,
+						bestiaryChange.after,
+					)
+				: [];
 			const aiResponse = await this.historyWriter.saveDraftParsed({
 				beforeApplyBundle,
+				previewBundle,
 				generatedContent,
 				path,
 				type,
@@ -144,6 +152,17 @@ class CampaignAiFlow {
 				},
 			};
 		}
+
+		const applied = await applyAiOperations(applyArgs);
+		const bestiaryChange = applied.customBestiaryChange as
+			| AnyRecord
+			| undefined;
+		const extraChangeResources = bestiaryChange?.hasChanges
+			? buildCustomMonsterChangeResources(
+					bestiaryChange.before,
+					bestiaryChange.after,
+				)
+			: [];
 
 		const aiResponse = await this.historyWriter.saveParsed({
 			beforeApplyBundle,

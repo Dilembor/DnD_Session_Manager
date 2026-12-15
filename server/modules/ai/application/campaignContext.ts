@@ -358,10 +358,10 @@ export function createAppendConfiguredCampaignContext({
 	readSession: (campaignSlug: string, fileName: string) => Promise<AnyRecord>;
 }) {
 	return async function appendConfiguredCampaignContext(
-		targetContext: { campaign: AnyRecord; sessions: AnyRecord[] },
+		targetContext: AnyRecord,
 		campaignSlug: string,
 		campaign: AnyRecord | null | undefined,
-		contextConfig: AnyRecord | null | undefined,
+		contextConfig: unknown,
 	): Promise<void> {
 		if (
 			!canAppendConfiguredCampaignContext(
@@ -372,14 +372,18 @@ export function createAppendConfiguredCampaignContext({
 		) {
 			return;
 		}
+		const typedTarget = targetContext as {
+			campaign: AnyRecord;
+			sessions: AnyRecord[];
+		};
 		const options = {
-			targetContext,
+			targetContext: typedTarget,
 			campaignSlug,
-			contextConfig: contextConfig!,
+			contextConfig: contextConfig as AnyRecord,
 			listEntities,
 			readSession,
 		};
-		appendCampaignNotes(targetContext, campaign!, contextConfig!);
+		appendCampaignNotes(typedTarget, campaign!, options.contextConfig);
 		await appendConfiguredCampaignCharacters(options);
 		await appendConfiguredCampaignNpcs(options);
 		await appendConfiguredCampaignLocations(options);

@@ -4452,7 +4452,7 @@ async function persistChangedSession(
 			return typedSessionRepository.write(
 				String(state.campaignSlug),
 				effectiveFile,
-				sessionData as never,
+				sessionData as Parameters<typeof typedSessionRepository.write>[2],
 			);
 		}
 		await storage.writeSession(
@@ -4557,20 +4557,22 @@ async function applyAiOperations({
 	permissions = {},
 	typedPlan = false,
 }: {
-	payload: AnyRecord | null | undefined;
-	campaignSlug: string;
+	payload?: AnyRecord | null;
+	campaignSlug?: string;
 	sessionFile?: string | null;
 	encounterId?: unknown;
 	entityScope?: string;
 	simplifiedNotes?: boolean;
 	permissions?: AnyRecord;
 	typedPlan?: boolean;
+	[key: string]: unknown;
 }): Promise<AnyRecord> {
+	const safeSlug = String(campaignSlug || "");
 	const operations = getAiOperations(payload);
-	const targets = await loadAiOperationTargets(campaignSlug, sessionFile);
+	const targets = await loadAiOperationTargets(safeSlug, sessionFile);
 	const state = createAiOperationState({
 		operations,
-		campaignSlug,
+		campaignSlug: safeSlug,
 		sessionFile,
 		entityScope: String(entityScope || ""),
 		encounterId,

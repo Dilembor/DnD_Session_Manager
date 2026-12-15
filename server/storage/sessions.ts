@@ -156,7 +156,8 @@ export function createSessionsStorage(deps: {
 		desiredName: string,
 		ignoreFileName: string | null = null,
 	): Promise<string> {
-		const parsed = path.parse(sessionFileName(desiredName));
+		const stripped = String(desiredName || "").replace(/\.json$/i, "");
+		const parsed = path.parse(sessionFileName(stripped));
 		let fileName = `${parsed.name}${parsed.ext || ".json"}`;
 		let counter = 2;
 		while (true) {

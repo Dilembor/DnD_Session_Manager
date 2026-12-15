@@ -402,7 +402,7 @@
 ### Import, Export, Backups
 
 - What: full backup/archive, campaign archive, partial campaign archive, custom bestiary import/export.
-- Backend: `server/routes/backups.js`, `server/storage.js`.
+- Backend: `server/routes/backups.ts`, `server/storage.ts`.
 - UI: `src/features/campaign-create/ui/CreateCampaignModalContent.tsx`, `src/pages/campaign/ui/components/PartialArchiveModal.tsx`, `src/widgets/bestiary-browser`.
 - Partial campaign archive currently covers sessions, NPC, locations, images, AI history. Custom monsters are handled from Bestiary.
 
@@ -410,7 +410,7 @@
 
 - What: theme, language, simplified notes, encounter UI, AI base prompts, auto-apply parsed AI changes.
 - UI: `src/features/settings/ui/SettingsModalContent.tsx`.
-- Backend/data: `server/routes/settings.js`, `data/settings.json`.
+- Backend/data: `server/routes/settings.ts`, `settings` table in `data/prm.sqlite`.
 - Localization: `src/langs/uk.json`; `src/langs/en.json` currently appears empty/minimal.
 
 ## Data Flow
@@ -421,16 +421,16 @@
   - `/campaign/:slug/session/:fileName`
   - `/campaign/:slug/session/:fileName/encounter/:encounterId`
 - Views і slices викликають власні domain API clients. Усі clients використовують `src/shared/api/httpClient.ts` для Express routes під `/api`.
-- `server/storage.js` reads/writes JSON and files under `data/`.
-- Campaign metadata: `data/campaigns/{slug}/_campaign.json`.
-- Entities: `data/campaigns/{slug}/characters|npc|locations/{entitySlug}/info.json`.
-- Sessions: `data/campaigns/{slug}/sessions/{fileName}.json`.
+- `server/storage.ts` reads/writes structured records in `data/prm.sqlite` and image files under `data/images/`.
+- Campaign metadata (logical archive key): `campaigns/{slug}/_campaign.json`.
+- Entities (logical archive key): `campaigns/{slug}/characters|npc|locations/{entitySlug}/info.json`.
+- Sessions (logical archive key): `campaigns/{slug}/sessions/{fileName}`.
 - AI parsed response flow:
   1. `AiAssistantPanel.tsx` sends payload to `/api/ai/generate`.
-  2. `server/aiService.js` builds prompt/context.
-  3. `server/modules/ai/domain/aiPayloadSchemas.js` validates operation schema.
-  4. `server/aiPatchService.js` applies targeted operations.
-  5. `server/storage.js` persists changes and response history.
+  2. `server/aiService.ts` builds prompt/context.
+  3. `server/modules/ai/domain/aiPayloadSchemas.ts` validates operation schema.
+  4. `server/aiPatchService.ts` applies targeted operations.
+  5. `server/storage.ts` persists changes and response history in SQLite.
   6. UI shows draft/enhanced diff in `widgets/ai-response-modal` through its public composition.
 - Image move/rename updates references across campaign metadata, entities and sessions via `storage.updateAllImageReferences`.
 - Service worker caches `/api/bestiary` and `/api/spells` GET responses for reference data. Be careful when debugging stale bestiary/spell data.
