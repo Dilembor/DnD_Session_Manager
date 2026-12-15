@@ -67231,7 +67231,7 @@ await run(
 	"administrative imports preserve history when writes fail",
 	async () => {
 		const originalFindCampaignSlugById = storage.findCampaignSlugById;
-		const originalImportCampaignBundle = storage.importCampaignBundle;
+		const originalImportBatch = storage.importArchiveBatchWithStrategy;
 		const originalImportCampaignPartialArchiveBundle =
 			storage.importCampaignPartialArchiveBundle;
 		const { createBackupsRouter } = require("../server/routes/backups.ts");
@@ -67304,7 +67304,8 @@ await run(
 				fullEvents.push(`find:${id}`);
 				return "existing-campaign";
 			};
-			storage.importCampaignBundle = async () => {
+			storage.importArchiveBatchWithStrategy = async (request) => {
+				assert.deepEqual(request, { entries: [bundle], strategy: "replace_by_id" });
 				fullEvents.push("import-full");
 				throw fullFailure;
 			};
@@ -67327,12 +67328,11 @@ await run(
 			assert.equal(fullError, fullFailure);
 			assert.deepEqual(fullEvents, [
 				"find:replace-id",
-				"find:replace-id",
 				"import-full",
 			]);
 		} finally {
 			storage.findCampaignSlugById = originalFindCampaignSlugById;
-			storage.importCampaignBundle = originalImportCampaignBundle;
+			storage.importArchiveBatchWithStrategy = originalImportBatch;
 			storage.importCampaignPartialArchiveBundle =
 				originalImportCampaignPartialArchiveBundle;
 		}
@@ -82483,6 +82483,45 @@ await run("Batch archives reserve image folders and reject a racing campaign ins
 		assert.equal(fsSync.existsSync(path.join(store.IMAGES_DIR, "forest-3")), false);
 	} finally {
 		fs.writeFile = originalWriteFile;
+		store.close();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+await run("Batch archive remaps cross-campaign images and prompts and rolls back shared files", async () => {
+	const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+	const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-shared-images-"));
+	const store = createSqliteStorage({ dataDir: root });
+	try {
+		await store.initializeStorage();
+		await store.writeCampaign("sun", { id: "local", name: "Sun" });
+		const general = path.join(store.IMAGES_DIR, "general");
+		await fs.mkdir(general);
+		await fs.writeFile(path.join(general, "keep.png"), "local");
+		const commands = createBackupCommands(createSqliteBackupRepository(store));
+		const campaigns = [
+			{ meta: { name: "Moon", id: "moon", imageUrl: "/api/images/sun/a.png" } },
+			{ meta: { name: "Sun", id: "sun" }, images: [{ relativePath: "a.png", base64: "eA==" }] },
+		];
+		const applicationData = {
+			settings: { campaignAiBasePrompts: { sun: "Сонце" } },
+			images: [{ relativePath: "general/shared.png", base64: "eA==" }],
+		};
+		const db = store.getDb();
+		db.exec("CREATE TEMP TRIGGER fail_sun BEFORE INSERT ON campaigns WHEN NEW.id='sun' BEGIN SELECT RAISE(ABORT,'stop'); END;");
+		await assert.rejects(commands.importAll({ payload: campaigns, strategy: "replace_by_id" }), /stop/);
+		assert.equal(await store.campaignExists("moon"), false);
+		await assert.rejects(commands.importArchive({ payload: { campaigns, applicationData } }), /stop/);
+		assert.equal(fsSync.existsSync(path.join(general, "shared.png")), false);
+		assert.equal(await fs.readFile(path.join(general, "keep.png"), "utf8"), "local");
+		db.exec("DROP TRIGGER fail_sun");
+		await commands.importArchive({ payload: { campaigns, applicationData } });
+		assert.equal((await store.readCampaign("moon")).imageUrl, "/api/images/sun-2/a.png");
+		assert.equal((await store.readSettings()).campaignAiBasePrompts["sun-2"], "Сонце");
+		assert.equal(await fs.readFile(path.join(general, "shared.png"), "utf8"), "x");
+		assert.equal(await fs.readFile(path.join(general, "keep.png"), "utf8"), "local");
+	} finally {
 		store.close();
 		await fs.rm(root, { recursive: true, force: true });
 	}

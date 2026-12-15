@@ -130,20 +130,12 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 			),
 		readAiResponses: (...args) =>
 			(storageRef.readAiResponses as typeof aiResponsesStorage.readAiResponses)(...args),
-		writeAiResponses: (...args) =>
-			(storageRef.writeAiResponses as typeof aiResponsesStorage.writeAiResponses)(...args),
 		readSettings: () =>
 			(storageRef.readSettings as typeof settingsStorage.readSettings)(),
 		readCustomBestiary: (...args) =>
 			(storageRef.readCustomBestiary as typeof bestiaryStorage.readCustomBestiary)(...args),
-		writeCustomBestiaryMonsters: (...args) =>
-			(
-				storageRef.writeCustomBestiaryMonsters as typeof bestiaryStorage.writeCustomBestiaryMonsters
-			)(...args),
 		readFavorites: (...args) =>
 			(storageRef.readFavorites as typeof bestiaryStorage.readFavorites)(...args),
-		writeFavorites: (...args) =>
-			(storageRef.writeFavorites as typeof bestiaryStorage.writeFavorites)(...args),
 	});
 
 	async function repairReservedBestiaryCampaigns(db: SqliteDatabase): Promise<void> {

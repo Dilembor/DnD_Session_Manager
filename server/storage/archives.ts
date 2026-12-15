@@ -437,12 +437,9 @@ export interface ArchivesStorageDeps {
 	) => Promise<AnyRecord & { slug: string }>;
 	ensureUniqueEntitySlug: (campaignSlug: string, type: string, baseSlug: string) => Promise<string>;
 	readAiResponses: (slug: string) => Promise<AnyRecord[]>;
-	writeAiResponses: (slug: string, responses: unknown) => Promise<AnyRecord[]>;
 	readSettings: () => Promise<AnyRecord>;
 	readCustomBestiary: () => Promise<AnyRecord>;
-	writeCustomBestiaryMonsters: (monsters: unknown) => Promise<AnyRecord[]>;
 	readFavorites: () => Promise<Array<{ source: string; name: string }>>;
-	writeFavorites: (favorites: unknown) => Promise<void>;
 }
 
 export function createArchivesStorage(deps: ArchivesStorageDeps) {
@@ -460,12 +457,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		readSession,
 		listEntities,
 		readAiResponses,
-		writeAiResponses,
 		readSettings,
 		readCustomBestiary,
-		writeCustomBestiaryMonsters,
 		readFavorites,
-		writeFavorites,
 	} = deps;
 
 	const restoreCampaignImagesFromArchive = createCampaignArchiveImageRestorer({
@@ -531,18 +525,88 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		}
 	}
 
-	async function stageImagesIntoDirs(
-		jobs: Array<{ stageDir: string; images: ArchiveImageEntry[] }>,
-	): Promise<void> {
-		const createdStageDirs: string[] = [];
-		try {
-			for (const job of jobs) {
-				if (job.images.length === 0) continue;
-				createdStageDirs.push(job.stageDir);
-				await restoreCampaignImagesFromArchive(path.basename(job.stageDir), job.images);
+	interface ImageJob {
+		slug: string;
+		mode: "create" | "replace" | "overlay";
+		images: ArchiveImageEntry[];
+		rootFile?: boolean;
+	}
+
+	function addSharedImages(
+		jobs: Map<string, ImageJob>,
+		images: ArchiveImageEntry[],
+		slugMap: ReadonlyMap<string, string>,
+	): void {
+		const localCampaigns = new Set(getDb().all<{ slug: string }>("SELECT slug FROM campaigns")
+			.map(({ slug }) => slug.toLowerCase()));
+		for (const image of images) {
+			if (!image.base64 || !image.relativePath) continue;
+			const rel = path.posix.normalize(image.relativePath.replace(/\\/g, "/").replace(/^\/+/, ""));
+			const [prefix, ...parts] = rel.split("/");
+			if (!prefix || prefix.startsWith(".") || prefix.includes(":")) continue;
+			const slug = slugMap.get(prefix) ?? prefix;
+			const rootFile = parts.length === 0;
+			const key = slug.toLowerCase();
+			if (!jobs.has(key) && localCampaigns.has(key) && key !== "general") {
+				throw Object.assign(new Error("Shared images conflict with a local campaign."), { status: 409 });
 			}
+			const job: ImageJob = jobs.get(key) ?? { slug, mode: "overlay", images: [], rootFile };
+			if (Boolean(job.rootFile) !== rootFile) {
+				throw Object.assign(new Error("Conflicting archive image paths."), { status: 409 });
+			}
+			job.images.push({ ...image, relativePath: parts.join("/") });
+			jobs.set(key, job);
+		}
+	}
+
+	async function stageImageJobs(jobs: Iterable<ImageJob>, token: string): Promise<ImageDirSwapInput[]> {
+		const swaps: ImageDirSwapInput[] = [];
+		try {
+			for (const { slug, mode, images, rootFile } of jobs) {
+				if (!slug || path.basename(slug) !== slug || slug === "." || slug === "..") {
+					throw new Error("Invalid image destination.");
+				}
+				if (!images.length && mode !== "replace") continue;
+				const key = `${slug}-${token}-${swaps.length}`;
+				const activeDir = path.join(paths.IMAGES_DIR, slug);
+				const stageDir = path.join(paths.IMAGES_DIR, `.import-stage-${key}`);
+				swaps.push({
+					activeDir,
+					backupDir: path.join(paths.IMAGES_DIR, `.import-prev-${key}`),
+					stageDir,
+					hasReplacement: images.length > 0,
+					mustBeAbsent: mode === "create",
+				});
+				if (!images.length) continue;
+				if (mode === "overlay") {
+					const existing = await fs.lstat(activeDir).catch((error: NodeJS.ErrnoException) => {
+						if (error.code === "ENOENT") return null;
+						throw error;
+					});
+					if (existing && !(rootFile ? existing.isFile() : existing.isDirectory())) {
+						throw Object.assign(new Error("Conflicting image destination."), { status: 409 });
+					}
+					if (existing && !rootFile) {
+						await fs.cp(activeDir, stageDir, {
+							recursive: true,
+							filter: async (source) => {
+								if ((await fs.lstat(source)).isSymbolicLink()) {
+									throw new Error("Cannot merge images through symbolic links.");
+								}
+								return true;
+							},
+						});
+					}
+				}
+				if (rootFile) {
+					await fs.writeFile(stageDir, Buffer.from(images[images.length - 1].base64!, "base64"));
+				} else {
+					await restoreCampaignImagesFromArchive(path.basename(stageDir), images);
+				}
+			}
+			return swaps;
 		} catch (error) {
-			for (const stageDir of createdStageDirs) {
+			for (const { stageDir } of swaps) {
 				await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
 			}
 			throw error;
@@ -630,81 +694,6 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			},
 			images,
 		};
-	}
-
-	async function importApplicationDataArchiveBundle(applicationData: AnyRecord): Promise<void> {
-		if (!applicationData || typeof applicationData !== "object") return;
-		assertValidArchiveImages(applicationData.images);
-		const db = getDb();
-		await db.waitForIdle();
-		const createId = getCreateId();
-		db.transaction(() => {
-			if (applicationData.settings !== undefined) {
-				const normalized = normalizeSettings(applicationData.settings as AnyRecord);
-				db.run(
-					`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
-					"app",
-					JSON.stringify(normalized),
-				);
-			}
-			if (
-				applicationData.bestiaryAiChats !== undefined ||
-				applicationData.bestiaryAiChatsMeta !== undefined
-			) {
-				const rawChats = Array.isArray(applicationData.bestiaryAiChats)
-					? applicationData.bestiaryAiChats
-					: [];
-				const metaRec = isPlainRecord(applicationData.bestiaryAiChatsMeta)
-					? applicationData.bestiaryAiChatsMeta
-					: null;
-				const migratedFlag = metaRec?.legacyHistoryMigrated ? 1 : 0;
-				db.run(
-					`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, ?)`,
-					"bestiary",
-					migratedFlag,
-				);
-				db.run(`DELETE FROM ai_chats WHERE scope = ?`, "bestiary");
-				const seenIds = new Set<string>();
-				for (const item of rawChats) {
-					if (!isPlainRecord(item)) continue;
-					let chatId = String(item.id || "").trim() || `chat-${createId()}`;
-					if (seenIds.has(chatId)) chatId = `chat-${createId()}`;
-					seenIds.add(chatId);
-					const savedChat: AnyRecord = { ...item, id: chatId, campaignSlug: "bestiary" };
-					const updatedAt = Number(savedChat.updatedAt) || Number(savedChat.createdAt) || 0;
-					db.run(
-						`INSERT OR REPLACE INTO ai_chats (id, scope, updated_at, data_json) VALUES (?, ?, ?, ?)`,
-						chatId,
-						"bestiary",
-						updatedAt,
-						JSON.stringify(savedChat),
-					);
-				}
-			}
-		});
-		if (applicationData.customBestiary !== undefined) {
-			const cb = applicationData.customBestiary as AnyRecord;
-			const list = Array.isArray(cb)
-				? cb
-				: Array.isArray(cb?.monster)
-					? cb.monster
-					: Array.isArray(cb?.monsters)
-						? cb.monsters
-						: [];
-			await writeCustomBestiaryMonsters(list);
-		}
-		if (applicationData.favorites !== undefined) {
-			await writeFavorites(applicationData.favorites);
-		}
-		if (applicationData.bestiaryAiResponses !== undefined) {
-			await writeAiResponses("bestiary", applicationData.bestiaryAiResponses);
-		}
-		if (applicationData.images !== undefined) {
-			await restoreCampaignImagesFromArchive(
-				"",
-				applicationData.images as ArchiveImageEntry[],
-			);
-		}
 	}
 
 	function readScopeAiChats(scope: string): {
@@ -1307,94 +1296,13 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		return single ? [single] : [];
 	}
 
-	function mergeArchiveChatsIntoBundle(archiveBundle: AnyRecord, bundle: AnyRecord): AnyRecord {
-		return {
-			...(bundle || {}),
-			...(archiveBundle.aiChats !== undefined ? { aiChats: archiveBundle.aiChats } : {}),
-			...(archiveBundle.aiChatsMeta !== undefined
-				? { aiChatsMeta: archiveBundle.aiChatsMeta }
-				: {}),
-		};
-	}
-
-	async function commitSingleCampaignArchiveWrite(params: {
-		prepared: PreparedCampaignWrite;
-		images: ArchiveImageEntry[];
-		replaceExisting: boolean;
-	}): Promise<AnyRecord> {
-		const { prepared, images, replaceExisting } = params;
-		const safeSlug = path.basename(String(prepared.slug || "campaign"));
-		const isGeneral = safeSlug.toLowerCase() === "general";
-		const db = getDb();
-		if (!isGeneral && (replaceExisting || images.length > 0)) {
-			const token = getCreateId()();
-			const stageDir = path.join(paths.IMAGES_DIR, `.import-stage-${safeSlug}-${token}`);
-			const backupDir = path.join(paths.IMAGES_DIR, `.import-prev-${safeSlug}-${token}`);
-			const activeDir = path.join(paths.IMAGES_DIR, safeSlug);
-			await stageImagesIntoDirs([{ stageDir, images }]);
-			await executeWithStagedImageSwaps(
-				db,
-				[{ activeDir, backupDir, stageDir, hasReplacement: images.length > 0, mustBeAbsent: !replaceExisting }],
-				token,
-				() => {
-					writePreparedCampaignToDb(db, prepared, { replaceExisting, matchId: replaceExisting });
-				},
-			);
-			return prepared.parsedMeta;
-		}
-
-		await db.waitForIdle();
-		db.transaction(() => {
-			writePreparedCampaignToDb(db, prepared, { replaceExisting, matchId: replaceExisting });
-		});
-		if (images.length > 0) {
-			await restoreCampaignImagesFromArchive(prepared.slug, images);
-		}
-		return prepared.parsedMeta;
-	}
-
 	async function importCampaignArchiveBundleWithStrategy(
 		archiveBundle: AnyRecord,
 		strategy = "append",
 	): Promise<AnyRecord> {
 		return withArchiveLock(async () => {
-			assertValidArchiveImages(archiveBundle?.images);
-			const bundle = (archiveBundle.bundle as AnyRecord) || archiveBundle;
-			const images = (archiveBundle.images as ArchiveImageEntry[]) || [];
-			const mergedBundle = mergeArchiveChatsIntoBundle(archiveBundle, bundle);
-
-			if (strategy === "replace_by_id") {
-				const campaignId = (bundle?.meta as AnyRecord | undefined)?.id;
-				const matches = await getMatchingSlugsById(campaignId);
-				if (matches.length > 1) {
-					const error = new Error(
-						"Multiple campaigns share this ID; cannot safely replace by ID.",
-					) as Error & { status?: number };
-					error.status = 409;
-					throw error;
-				}
-				const existingSlug = matches[0] || null;
-				if (existingSlug) {
-					const prepared = await prepareCampaignBundleForWrite(mergedBundle, {
-						forcedSlug: existingSlug,
-						replaceExisting: true,
-					});
-					return commitSingleCampaignArchiveWrite({
-						prepared,
-						images,
-						replaceExisting: true,
-					});
-				}
-			}
-
-			const prepared = await prepareCampaignBundleForWrite(mergedBundle, {
-				replaceExisting: false,
-			});
-			return commitSingleCampaignArchiveWrite({
-				prepared,
-				images,
-				replaceExisting: false,
-			});
+			const [campaign] = await importBatch([archiveBundle], null, strategy === "replace_by_id");
+			return campaign;
 		});
 	}
 
@@ -1612,37 +1520,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				assertValidArchiveImages(archiveBundle?.images);
 			}
 
-			const isGeneralTarget = target.toLowerCase() === "general";
 			const partialToken = createId();
-			const swaps: ImageDirSwapInput[] = [];
-			if (sections.includes("images") && partialImages.length > 0 && !isGeneralTarget) {
-				const stageDir = path.join(paths.IMAGES_DIR, `.import-stage-${target}-${partialToken}`);
-				const backupDir = path.join(paths.IMAGES_DIR, `.import-prev-${target}-${partialToken}`);
-				const targetDir = path.join(paths.IMAGES_DIR, target);
-				try {
-					await fs.mkdir(stageDir, { recursive: true });
-					if (await pathExists(targetDir)) {
-						await fs.cp(targetDir, stageDir, { recursive: true, force: true });
-					}
-					const stageRestorer = createCampaignArchiveImageRestorer({
-						imagesDir: paths.IMAGES_DIR,
-						ensureDir: async (dirPath) => {
-							await fs.mkdir(dirPath, { recursive: true });
-						},
-						writeFile: (targetPath, buffer) => fs.writeFile(targetPath, buffer),
-					});
-					await stageRestorer(path.basename(stageDir), partialImages);
-				} catch (stageError) {
-					await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
-					throw stageError;
-				}
-				swaps.push({
-					activeDir: targetDir,
-					backupDir,
-					stageDir,
-					hasReplacement: true,
-				});
-			}
+			const swaps = await stageImageJobs([
+				{ slug: target, mode: "overlay", images: partialImages },
+			], partialToken);
 
 			await executeWithStagedImageSwaps(db, swaps, partialToken, () => {
 				let sessionFileMap = new Map<string, string>();
@@ -1689,11 +1570,6 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 					}
 				}
 			});
-
-			if (sections.includes("images") && isGeneralTarget && partialImages.length > 0) {
-				await restoreCampaignImagesFromArchive(target, partialImages);
-				imported.images = partialImages.length;
-			}
 
 			return {
 				ok: true,
@@ -1782,15 +1658,6 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	} {
 		const allocatedSlugs = new Set<string>();
 		const targetSlugs: string[] = new Array(normalizedEntries.length).fill("");
-		const sourceSlugs = normalizedEntries.map(({ meta }) =>
-			String(meta.slug || campaignSlug(meta.name)),
-		);
-		const sourceSlugCounts = new Map<string, number>();
-		for (const src of sourceSlugs) {
-			if (!src) continue;
-			sourceSlugCounts.set(src, (sourceSlugCounts.get(src) || 0) + 1);
-		}
-
 		// Pass A: reserve valid non-reserved original meta.slug entries first
 		for (let i = 0; i < normalizedEntries.length; i += 1) {
 			const safeMetaSlug = extractSafeMetaSlug(normalizedEntries[i].meta);
@@ -1810,6 +1677,19 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			const { meta } = normalizedEntries[i];
 			const preferredBase = extractSafeMetaSlug(meta) || campaignSlug(meta.name);
 			targetSlugs[i] = allocateUniqueSlugFromSet(preferredBase, allocatedSlugs);
+		}
+
+		return buildArchiveSlugMaps(normalizedEntries, targetSlugs);
+	}
+
+	function buildArchiveSlugMaps(normalizedEntries: NormalizedFullEntry[], targetSlugs: string[]) {
+		const sourceSlugs = normalizedEntries.map(({ meta }) =>
+			String(meta.slug || campaignSlug(meta.name)),
+		);
+		const sourceSlugCounts = new Map<string, number>();
+		for (const src of sourceSlugs) {
+			if (!src) continue;
+			sourceSlugCounts.set(src, (sourceSlugCounts.get(src) || 0) + 1);
 		}
 
 		// Only unambiguous source slugs (appearing once) participate in global cross-campaign rewrites.
@@ -2123,6 +2003,83 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		});
 	}
 
+	async function planBatchTargets(entries: NormalizedFullEntry[], replaceById: boolean) {
+		const occupied = new Set(getDb().all<{ slug: string }>("SELECT slug FROM campaigns")
+			.map(({ slug }) => slug.toLowerCase()));
+		await fs.mkdir(paths.IMAGES_DIR, { recursive: true });
+		for (const name of await fs.readdir(paths.IMAGES_DIR)) occupied.add(name.toLowerCase());
+		const seenIds = new Set<string>();
+		const targets: Array<{ slug: string; replaceExisting: boolean }> = [];
+		for (const { meta } of entries) {
+			const id = String(meta.id ?? "");
+			let match: string | undefined;
+			if (replaceById && id.trim() && !seenIds.has(id)) {
+				seenIds.add(id);
+				const matches = await getMatchingSlugsById(meta.id);
+				if (matches.length > 1) {
+					throw Object.assign(new Error("Multiple campaigns share this ID; cannot safely replace by ID."), {
+						status: 409,
+					});
+				}
+				match = matches[0];
+			}
+			targets.push({
+				slug: match || allocateUniqueSlugFromSet(campaignSlug(meta.name), occupied),
+				replaceExisting: Boolean(match),
+			});
+		}
+		return targets;
+	}
+
+	async function importBatch(
+		entries: AnyRecord[],
+		applicationData: AnyRecord | null,
+		replaceById: boolean,
+	): Promise<AnyRecord[]> {
+		const normalized = normalizeFullArchiveEntries(entries, applicationData);
+		const targets = await planBatchTargets(normalized, replaceById);
+		const { globalSlugMap, entrySlugMaps } = buildArchiveSlugMaps(
+			normalized, targets.map(({ slug }) => slug),
+		);
+		const usedCampaignIds = new Set<string>();
+		const prepared: PreparedCampaignWrite[] = [];
+		const jobs = new Map<string, ImageJob>();
+		for (const [i, { bundle, images }] of normalized.entries()) {
+			const { slug, replaceExisting } = targets[i];
+			prepared.push(await prepareCampaignBundleForWrite(bundle, {
+				forcedSlug: slug,
+				replaceExisting,
+				usedCampaignIds,
+				slugMap: entrySlugMaps[i],
+			}));
+			const key = slug.toLowerCase();
+			if (jobs.has(key)) {
+				throw Object.assign(new Error("Campaign image directories overlap."), { status: 409 });
+			}
+			jobs.set(key, {
+				slug,
+				mode: key === "general" ? "overlay" : replaceExisting ? "replace" : "create",
+				images: [...images],
+			});
+		}
+		const app = prepareApplicationDataForReplace(applicationData, globalSlugMap);
+		if (Array.isArray(applicationData?.images)) {
+			addSharedImages(jobs, applicationData.images as ArchiveImageEntry[], globalSlugMap);
+		}
+
+		const token = getCreateId()();
+		const db = getDb();
+		const swaps = await stageImageJobs(jobs.values(), token);
+		await executeWithStagedImageSwaps(db, swaps, token, () => {
+			for (const [i, campaign] of prepared.entries()) {
+				const { replaceExisting } = targets[i];
+				writePreparedCampaignToDb(db, campaign, { replaceExisting, matchId: replaceExisting });
+			}
+			writePreparedAppDataToDb(db, app);
+		});
+		return prepared.map((campaign) => campaign.parsedMeta);
+	}
+
 	async function importArchiveBatchWithStrategy({
 		entries,
 		applicationData = null,
@@ -2133,119 +2090,8 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		strategy?: "append" | "replace_by_id";
 	}): Promise<{ imported: number }> {
 		return withArchiveLock(async () => {
-			const normalizedEntries = normalizeFullArchiveEntries(entries, applicationData);
-			const token = getCreateId()();
-			const occupiedSlugs = new Set<string>(
-				getDb()
-					.all<{ slug: string }>(`SELECT slug FROM campaigns`)
-					.map((row) => row.slug),
-			);
-			for (const name of await fs.readdir(paths.IMAGES_DIR)) {
-				occupiedSlugs.add(name.toLowerCase());
-			}
-			const seenReplaceIds = new Set<string>();
-			const usedIds = new Set<string>();
-			const plannedItems: Array<{
-				prepared: PreparedCampaignWrite;
-				replaceExisting: boolean;
-				images: ArchiveImageEntry[];
-			}> = [];
-			const stageJobs: Array<{ stageDir: string; images: ArchiveImageEntry[] }> = [];
-			const swaps: ImageDirSwapInput[] = [];
-			const generalOverlays: Array<{ slug: string; images: ArchiveImageEntry[] }> = [];
-
-			for (let i = 0; i < normalizedEntries.length; i += 1) {
-				const entry = normalizedEntries[i];
-				const rawId = entry.meta.id;
-				const idKey =
-					rawId !== undefined && rawId !== null && String(rawId).trim() !== ""
-						? String(rawId)
-						: null;
-
-				let matchedSlug: string | null = null;
-				if (strategy === "replace_by_id" && idKey !== null && !seenReplaceIds.has(idKey)) {
-					const matches = await getMatchingSlugsById(rawId);
-					if (matches.length > 1) {
-						const error = new Error(
-							"Multiple campaigns share this ID; cannot safely replace by ID.",
-						) as Error & { status?: number };
-						error.status = 409;
-						throw error;
-					}
-					matchedSlug = matches[0] || null;
-				}
-				if (idKey !== null) {
-					seenReplaceIds.add(idKey);
-				}
-
-				const replaceExisting = Boolean(matchedSlug);
-				const targetSlug = matchedSlug
-					? matchedSlug
-					: allocateUniqueSlugFromSet(campaignSlug(entry.meta.name), occupiedSlugs);
-				occupiedSlugs.add(targetSlug);
-
-				const prepared = await prepareCampaignBundleForWrite(entry.bundle, {
-					forcedSlug: targetSlug,
-					replaceExisting,
-					usedCampaignIds: usedIds,
-				});
-				plannedItems.push({
-					prepared,
-					replaceExisting,
-					images: entry.images,
-				});
-
-				const safeSlug = path.basename(String(prepared.slug || "campaign"));
-				const isGeneral = safeSlug.toLowerCase() === "general";
-				if (!isGeneral && (replaceExisting || entry.images.length > 0)) {
-					const stageDir = path.join(paths.IMAGES_DIR, `.import-stage-${safeSlug}-${token}-${i}`);
-					const backupDir = path.join(paths.IMAGES_DIR, `.import-prev-${safeSlug}-${token}-${i}`);
-					const activeDir = path.join(paths.IMAGES_DIR, safeSlug);
-					if (entry.images.length > 0) {
-						stageJobs.push({ stageDir, images: entry.images });
-					}
-					swaps.push({
-						activeDir,
-						backupDir,
-						stageDir,
-						hasReplacement: entry.images.length > 0,
-						mustBeAbsent: !replaceExisting,
-					});
-				} else if (entry.images.length > 0) {
-					generalOverlays.push({ slug: prepared.slug, images: entry.images });
-				}
-			}
-
-			const preparedAppData = applicationData
-				? prepareApplicationDataForReplace(applicationData, new Map())
-				: null;
-
-			await stageImagesIntoDirs(stageJobs);
-
-			const db = getDb();
-			await executeWithStagedImageSwaps(db, swaps, token, () => {
-				for (const item of plannedItems) {
-					writePreparedCampaignToDb(db, item.prepared, {
-						replaceExisting: item.replaceExisting,
-						matchId: item.replaceExisting,
-					});
-				}
-				if (preparedAppData) {
-					writePreparedAppDataToDb(db, preparedAppData);
-				}
-			});
-
-			for (const overlay of generalOverlays) {
-				await restoreCampaignImagesFromArchive(overlay.slug, overlay.images);
-			}
-			if (applicationData && Array.isArray(applicationData.images)) {
-				await restoreCampaignImagesFromArchive(
-					"",
-					applicationData.images as ArchiveImageEntry[],
-				);
-			}
-
-			return { imported: plannedItems.length };
+			const imported = await importBatch(entries, applicationData, strategy === "replace_by_id");
+			return { imported: imported.length };
 		});
 	}
 
@@ -2259,7 +2105,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		importCampaignArchiveBundleWithStrategy,
 		importArchiveBatchWithStrategy,
 		importApplicationDataArchiveBundle: (applicationData: AnyRecord) =>
-			withArchiveLock(() => importApplicationDataArchiveBundle(applicationData)),
+			withArchiveLock(async () => {
+				await importBatch([], applicationData, false);
+			}),
 		importCampaignPartialArchiveBundle,
 		replaceAllFromArchive,
 	};

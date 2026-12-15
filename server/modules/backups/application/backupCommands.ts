@@ -153,6 +153,13 @@ export function createBackupCommands(
 
 	async function importBundles(bundles: unknown[], strategy: ImportStrategy): Promise<void> {
 		prevalidateCampaignBundles(bundles);
+		if (strategy !== "wipe_and_replace" && repository.importArchiveBatchWithStrategy) {
+			await repository.importArchiveBatchWithStrategy({
+				entries: bundles as Record<string, unknown>[],
+				strategy,
+			});
+			return;
+		}
 		const replaceTargets =
 			strategy === "replace_by_id" ? await resolveBatchReplaceTargets(bundles) : null;
 		if (
@@ -291,9 +298,6 @@ export function createBackupCommands(
 				});
 				return { ok: true, imported: selected.length, strategy };
 			}
-			if (strategy === "replace_by_id") {
-				await resolveBatchReplaceTargets(selected);
-			}
 			const batchStrategy: "append" | "replace_by_id" =
 				strategy === "replace_by_id" ? "replace_by_id" : "append";
 			const hasApplicationData =
@@ -314,6 +318,7 @@ export function createBackupCommands(
 				});
 				return { ok: true, imported: selected.length, strategy };
 			}
+			if (strategy === "replace_by_id") await resolveBatchReplaceTargets(selected);
 			if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
 			const seenIds = new Set<string>();
 			for (const entry of selected) {
