@@ -792,7 +792,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			return replaceFsTree(normalized, archive, restoreToken);
 		}
 		const slug = String(normalized.campaignSlug || "");
-		return getDb().transaction(() => {
+		const db = getDb();
+		await db.waitForIdle();
+		return db.transaction(() => {
 			applyCampaignDbArchive(slug, archive, campaignHistory);
 			return verifyCampaignDbArchiveState(slug, archive);
 		});
@@ -840,6 +842,7 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		const expectedExists = readCampaignDbEntries(expectedSlug) !== null;
 		if (targetMatches && !expectedExists) {
 			if (archive.exists && campaignHistory !== undefined) {
+				await getDb().waitForIdle();
 				writeJournal(`campaign:${targetSlug}`, campaignHistory);
 			}
 			return { exists: archive.exists, fingerprint: archive.fingerprint };
@@ -858,7 +861,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 					? readJournal(`campaign:${expectedSlug}`)
 					: undefined;
 
-		return getDb().transaction(() => {
+		const db = getDb();
+		await db.waitForIdle();
+		return db.transaction(() => {
 			if (expectedExists) {
 				deleteCampaignDbState(expectedSlug);
 				getDb().run(`DELETE FROM history_journals WHERE scope = ?`, `campaign:${expectedSlug}`);
@@ -1091,13 +1096,19 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		applicationPath,
 		campaignPath,
 		readApplication: () => readJournal("application"),
-		writeApplication: async (history: unknown) => writeJournal("application", history),
+		writeApplication: async (history: unknown) => {
+			await getDb().waitForIdle();
+			return writeJournal("application", history);
+		},
 		readCampaign: (slug: string) => readJournal(`campaign:${path.basename(String(slug || ""))}`),
-		writeCampaign: async (slug: string, history: unknown) =>
-			writeJournal(`campaign:${path.basename(String(slug || ""))}`, history),
+		writeCampaign: async (slug: string, history: unknown) => {
+			await getDb().waitForIdle();
+			return writeJournal(`campaign:${path.basename(String(slug || ""))}`, history);
+		},
 		removeCampaign: async (slug: string) => {
 			const safeSlug = path.basename(String(slug || ""));
 			const db = getDb();
+			await db.waitForIdle();
 			db.transaction(() => {
 				db.run(`DELETE FROM history_journals WHERE scope = ?`, `campaign:${safeSlug}`);
 				db.run(
@@ -1109,6 +1120,7 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		},
 		removeApplication: async () => {
 			const db = getDb();
+			await db.waitForIdle();
 			db.transaction(() => {
 				db.run(`DELETE FROM history_journals WHERE scope = ?`, "application");
 				db.run(`DELETE FROM history_tombstones`);
@@ -1116,12 +1128,16 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			});
 		},
 		removeAllPending: async () => {
-			getDb().run(`DELETE FROM history_pending`);
+			const db = getDb();
+			await db.waitForIdle();
+			db.run(`DELETE FROM history_pending`);
 		},
 		writeTombstone: async (transactionId: string, key: string, value: unknown) => {
 			const serialized = JSON.stringify(value);
 			const fingerprint = serializedFingerprint(serialized);
-			getDb().run(
+			const db = getDb();
+			await db.waitForIdle();
+			db.run(
 				`INSERT OR REPLACE INTO history_tombstones (transaction_id, key, kind, data_json) VALUES (?, ?, 'snapshot', ?)`,
 				path.basename(String(transactionId || "unknown")),
 				path.basename(String(key || "campaign")),
@@ -1148,7 +1164,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			return JSON.parse(row.data_json);
 		},
 		removeTombstones: async (transactionId: string) => {
-			getDb().run(
+			const db = getDb();
+			await db.waitForIdle();
+			db.run(
 				`DELETE FROM history_tombstones WHERE transaction_id = ?`,
 				path.basename(String(transactionId || "")),
 			);
@@ -1158,7 +1176,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			const txId = path.basename(String(transactionId || "unknown"));
 			const serialized = JSON.stringify(value);
 			const fingerprint = serializedFingerprint(serialized);
-			getDb().run(
+			const db = getDb();
+			await db.waitForIdle();
+			db.run(
 				`INSERT OR REPLACE INTO history_pending (scope, transaction_id, key, data_json) VALUES (?, ?, '', ?)`,
 				normalizedScope,
 				txId,
@@ -1196,7 +1216,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 		removePendingSnapshot: async (reference: { scopeKey?: string; transactionId?: string }) => {
 			const normalizedScope = normalizeScopeKey(reference?.scopeKey);
 			const txId = path.basename(String(reference?.transactionId || "unknown"));
-			getDb().run(
+			const db = getDb();
+			await db.waitForIdle();
+			db.run(
 				`DELETE FROM history_pending WHERE scope = ? AND transaction_id = ?`,
 				normalizedScope,
 				txId,
@@ -1215,7 +1237,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			const pendingReference = pendingTreeReference(reference, key);
 			const archive = await createTreeArchive(location);
 			if (archive.exists) {
-				getDb().run(
+				const db = getDb();
+				await db.waitForIdle();
+				db.run(
 					`INSERT OR REPLACE INTO history_pending (scope, transaction_id, key, data_json) VALUES (?, ?, ?, ?)`,
 					normalizeScopeKey(pendingReference.scopeKey),
 					pendingReference.transactionId,
@@ -1260,7 +1284,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 				fingerprint: archive.fingerprint,
 			};
 			if (archive.exists) {
-				getDb().run(
+				const db = getDb();
+				await db.waitForIdle();
+				db.run(
 					`INSERT OR REPLACE INTO history_tombstones (transaction_id, key, kind, data_json) VALUES (?, ?, 'tree', ?)`,
 					tombstoneReference.transactionId,
 					tombstoneReference.key,
@@ -1284,7 +1310,9 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 				fingerprint: archive.fingerprint,
 			};
 			if (archive.exists) {
-				getDb().run(
+				const db = getDb();
+				await db.waitForIdle();
+				db.run(
 					`INSERT OR REPLACE INTO history_tombstones (transaction_id, key, kind, data_json) VALUES (?, ?, 'tree', ?)`,
 					reference.transactionId,
 					reference.key,

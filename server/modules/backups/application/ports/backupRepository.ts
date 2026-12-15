@@ -28,6 +28,11 @@ export interface BackupRepository {
 		applicationData?: Record<string, unknown> | null;
 		preserveImages?: boolean;
 	}): Promise<unknown>;
+	importArchiveBatchWithStrategy?(input: {
+		entries: Record<string, unknown>[];
+		applicationData?: Record<string, unknown> | null;
+		strategy?: "append" | "replace_by_id";
+	}): Promise<{ imported: number }>;
 }
 
 const REQUIRED_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
@@ -47,6 +52,7 @@ const REQUIRED_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
 const OPTIONAL_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
 	"findCampaignSlugsById",
 	"replaceAllFromArchive",
+	"importArchiveBatchWithStrategy",
 ]);
 
 export function createBackupRepositoryPort(

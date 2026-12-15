@@ -413,6 +413,7 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 			storage.createId,
 		);
 		const db = storage.getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`INSERT OR IGNORE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, 0)`,
@@ -435,6 +436,7 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		const slug = resolveCampaignSlug(campaignSlug);
 		const scope = scopeForSlug(slug);
 		const db = storage.getDb();
+		await db.waitForIdle();
 		const updated = db.transaction(() => {
 			const row = db.get<{ data_json: string }>(
 				`SELECT data_json FROM ai_chats WHERE scope = ? AND id = ?`,
@@ -482,6 +484,7 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		const slug = resolveCampaignSlug(campaignSlug);
 		const scope = scopeForSlug(slug);
 		const db = storage.getDb();
+		await db.waitForIdle();
 		const updated = db.transaction(() => {
 			const row = db.get<{ data_json: string }>(
 				`SELECT data_json FROM ai_chats WHERE scope = ? AND id = ?`,
@@ -544,7 +547,9 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		if (!targetId) throw createHttpError("Chat ID is required.", 400);
 		const slug = resolveCampaignSlug(campaignSlug);
 		const scope = scopeForSlug(slug);
-		const res = storage.getDb().run(
+		const db = storage.getDb();
+		await db.waitForIdle();
+		const res = db.run(
 			`DELETE FROM ai_chats WHERE scope = ? AND id = ?`,
 			scope,
 			targetId,
@@ -574,6 +579,7 @@ export function createSqliteAiChatRepository({ storage }: { storage: SqliteStora
 		const scope = scopeForSlug(slug);
 		await assertCampaignExists(slug);
 		const db = storage.getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(
 				`INSERT OR REPLACE INTO ai_chats_meta (scope, legacy_history_migrated) VALUES (?, 1)`,

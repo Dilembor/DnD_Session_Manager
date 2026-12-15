@@ -288,6 +288,26 @@ export function createBackupCommands(
 			if (strategy === "replace_by_id") {
 				await resolveBatchReplaceTargets(selected);
 			}
+			const batchStrategy: "append" | "replace_by_id" =
+				strategy === "replace_by_id" ? "replace_by_id" : "append";
+			const hasApplicationData =
+				mode === "all" &&
+				!Array.isArray(parsed) &&
+				Boolean(parsed?.applicationData && typeof parsed.applicationData === "object");
+			if (
+				strategy !== "wipe_and_replace" &&
+				(mode === "all" || selected.length > 1 || hasApplicationData) &&
+				typeof repository.importArchiveBatchWithStrategy === "function"
+			) {
+				await repository.importArchiveBatchWithStrategy({
+					entries: selected as Record<string, unknown>[],
+					applicationData: hasApplicationData
+						? ((parsed as Record<string, unknown>).applicationData as Record<string, unknown>)
+						: null,
+					strategy: batchStrategy,
+				});
+				return { ok: true, imported: selected.length, strategy };
+			}
 			if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
 			const seenIds = new Set<string>();
 			for (const entry of selected) {

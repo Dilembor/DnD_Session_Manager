@@ -262,6 +262,7 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		exportCampaignPartialArchiveBundle: archivesStorage.exportCampaignPartialArchiveBundle,
 		importCampaignBundle: archivesStorage.importCampaignBundle,
 		importCampaignArchiveBundleWithStrategy: archivesStorage.importCampaignArchiveBundleWithStrategy,
+		importArchiveBatchWithStrategy: archivesStorage.importArchiveBatchWithStrategy,
 		importApplicationDataArchiveBundle: archivesStorage.importApplicationDataArchiveBundle,
 		importCampaignPartialArchiveBundle: archivesStorage.importCampaignPartialArchiveBundle,
 		replaceAllFromArchive: archivesStorage.replaceAllFromArchive,
@@ -398,6 +399,11 @@ export type SqliteStorage = {
 		archiveBundle: Record<string, unknown>,
 		strategy?: string,
 	) => Promise<Record<string, unknown>>;
+	importArchiveBatchWithStrategy: (payload: {
+		entries: Record<string, unknown>[];
+		applicationData?: Record<string, unknown> | null;
+		strategy?: "append" | "replace_by_id";
+	}) => Promise<{ imported: number }>;
 	importApplicationDataArchiveBundle: (applicationData: Record<string, unknown>) => Promise<void>;
 	importCampaignPartialArchiveBundle: (
 		targetSlug: string,

@@ -92,6 +92,7 @@ export function createChatPlanJournal<TResource extends ChatPlanResource = ChatP
 			await writeResource(resource as TResource, resource[journal.source] ?? null);
 		}
 		if (pending.length) {
+			await db.waitForIdle();
 			db.run(
 				`INSERT OR REPLACE INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)`,
 				journal.id,
@@ -100,6 +101,7 @@ export function createChatPlanJournal<TResource extends ChatPlanResource = ChatP
 			);
 			throw conflict("Campaign changes prevent automatic recovery of the AI plan.");
 		}
+		await db.waitForIdle();
 		db.run(`DELETE FROM ai_plan_journals WHERE id = ?`, journal.id);
 	}
 
@@ -115,6 +117,7 @@ export function createChatPlanJournal<TResource extends ChatPlanResource = ChatP
 		if (!row) return;
 		const journal = JSON.parse(row.data_json) as ChatPlanJournalRecord;
 		if (await isCommitted(journal)) {
+			await db.waitForIdle();
 			db.run(`DELETE FROM ai_plan_journals WHERE id = ?`, id);
 		} else {
 			await rollback(db, journal, writtenCount);
@@ -156,6 +159,7 @@ export function createChatPlanJournal<TResource extends ChatPlanResource = ChatP
 					destination,
 					resources,
 				};
+				await db.waitForIdle();
 				db.run(
 					`INSERT OR REPLACE INTO ai_plan_journals (id, campaign, data_json) VALUES (?, ?, ?)`,
 					journal.id,

@@ -298,6 +298,7 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 
 	async function clearScopeChats(scope: string): Promise<void> {
 		const db = storage.getDb();
+		await db.waitForIdle();
 		db.transaction(() => {
 			db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
 			db.run(`DELETE FROM ai_chats_meta WHERE scope = ?`, scope);
@@ -307,13 +308,17 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 	async function clearCampaignAiHistory(slug: string): Promise<void> {
 		await storage.clearAiResponses(slug);
 		await clearScopeChats(`campaign:${slug}`);
-		storage.getDb().run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, slug);
+		const db = storage.getDb();
+		await db.waitForIdle();
+		db.run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, slug);
 	}
 
 	async function clearBestiaryAiHistory(): Promise<void> {
 		await storage.clearAiResponses("bestiary");
 		await clearScopeChats("bestiary");
-		storage.getDb().run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, "bestiary");
+		const db = storage.getDb();
+		await db.waitForIdle();
+		db.run(`DELETE FROM ai_plan_journals WHERE campaign = ?`, "bestiary");
 	}
 
 	async function clearAllAiHistory(): Promise<void> {

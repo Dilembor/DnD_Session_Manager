@@ -24,6 +24,7 @@ function normalizeRows<T extends SqliteRow>(rows: unknown[]): T[] {
 export class SqliteDatabase {
 	readonly #db: DatabaseSync;
 	readonly #dbPath: string;
+	#readerDb: DatabaseSync | null = null;
 	#closed = false;
 	#txDepth = 0;
 	#asyncTxActive = false;
@@ -43,6 +44,20 @@ export class SqliteDatabase {
 		this.#db.exec("PRAGMA synchronous = NORMAL;");
 	}
 
+	#getReaderDb(): DatabaseSync {
+		if (!this.#readerDb) {
+			const reader = new DatabaseSync(this.#dbPath);
+			reader.exec("PRAGMA query_only = ON;");
+			reader.exec("PRAGMA busy_timeout = 5000;");
+			this.#readerDb = reader;
+		}
+		return this.#readerDb;
+	}
+
+	isExternalAsyncTxActive(): boolean {
+		return this.#asyncTxActive && !activeAsyncTxDbs.getStore()?.has(this);
+	}
+
 	getPath(): string {
 		return this.#dbPath;
 	}
@@ -60,6 +75,9 @@ export class SqliteDatabase {
 	}
 
 	run(sql: string, ...params: SQLInputValue[]): SqliteRunResult {
+		if (this.isExternalAsyncTxActive()) {
+			throw new Error("Cannot run SQLite write outside the active asyncTransaction.");
+		}
 		const result = this.#db.prepare(sql).run(...params);
 		return {
 			changes: result.changes,
@@ -71,14 +89,22 @@ export class SqliteDatabase {
 		sql: string,
 		...params: SQLInputValue[]
 	): T | undefined {
-		return normalizeRow<T>(this.#db.prepare(sql).get(...params));
+		const target =
+			this.isExternalAsyncTxActive() && this.#dbPath !== ":memory:"
+				? this.#getReaderDb()
+				: this.#db;
+		return normalizeRow<T>(target.prepare(sql).get(...params));
 	}
 
 	all<T extends SqliteRow = SqliteRow>(
 		sql: string,
 		...params: SQLInputValue[]
 	): T[] {
-		return normalizeRows<T>(this.#db.prepare(sql).all(...params));
+		const target =
+			this.isExternalAsyncTxActive() && this.#dbPath !== ":memory:"
+				? this.#getReaderDb()
+				: this.#db;
+		return normalizeRows<T>(target.prepare(sql).all(...params));
 	}
 
 	async waitForIdle(): Promise<void> {
@@ -191,6 +217,14 @@ export class SqliteDatabase {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		if (this.#readerDb) {
+			try {
+				this.#readerDb.close();
+			} catch {
+				// ignore reader cleanup failures on close
+			}
+			this.#readerDb = null;
+		}
 		this.#db.close();
 	}
 }

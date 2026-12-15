@@ -46,5 +46,10 @@ export function createSqliteBackupRepository(
 			applicationData?: Record<string, unknown> | null;
 			preserveImages?: boolean;
 		}) => storage.replaceAllFromArchive(input),
+		importArchiveBatchWithStrategy: (input: {
+			entries: Record<string, unknown>[];
+			applicationData?: Record<string, unknown> | null;
+			strategy?: "append" | "replace_by_id";
+		}) => storage.importArchiveBatchWithStrategy(input),
 	});
 }

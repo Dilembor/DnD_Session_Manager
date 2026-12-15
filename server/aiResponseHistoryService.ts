@@ -828,11 +828,116 @@ function cloneJsonValue(value: unknown): unknown {
 	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function computeCampaignThreeWayMerge(
+function assertSnapshotIdentityMatches(
+	kindLabel: string,
+	existing: JsonRecord | null | undefined,
+	expectedId: unknown,
+): void {
+	if (
+		existing &&
+		existing.id !== undefined &&
+		existing.id !== null &&
+		expectedId !== undefined &&
+		expectedId !== null &&
+		String(existing.id) !== String(expectedId)
+	) {
+		throw Object.assign(
+			new Error(`Target ${kindLabel} identity does not match this AI snapshot.`),
+			{ status: 409 },
+		);
+	}
+}
+
+function resolveSnapshotExpectedId(
+	resource: AiChangeResource,
+	snapshotValue: unknown,
+): unknown {
+	const snap =
+		snapshotValue && typeof snapshotValue === "object" && !Array.isArray(snapshotValue)
+			? (snapshotValue as JsonRecord)
+			: null;
+	return (
+		snap?.id ??
+		(resource.before as JsonRecord | null | undefined)?.id ??
+		(resource.after as JsonRecord | null | undefined)?.id
+	);
+}
+
+function mergePlainObjectThreeWay(
+	existing: JsonRecord,
+	sourceSide: JsonRecord,
+	targetSide: JsonRecord,
+	options: {
+		skipTopKeys?: ReadonlySet<string>;
+		pathPrefix?: string;
+		kindLabel?: string;
+	} = {},
+): JsonRecord {
+	const { skipTopKeys, pathPrefix = "", kindLabel = "Campaign" } = options;
+	const merged: JsonRecord = { ...existing };
+	const keys = new Set([
+		...Object.keys(sourceSide),
+		...Object.keys(targetSide),
+	]);
+	for (const key of keys) {
+		if (!pathPrefix && skipTopKeys?.has(key)) continue;
+		if (aiJsonValuesEqual(sourceSide, targetSide, key)) {
+			continue;
+		}
+		const sourceHas =
+			Object.prototype.hasOwnProperty.call(sourceSide, key) &&
+			sourceSide[key] !== undefined;
+		const targetHas =
+			Object.prototype.hasOwnProperty.call(targetSide, key) &&
+			targetSide[key] !== undefined;
+		const existingHas =
+			Object.prototype.hasOwnProperty.call(existing, key) &&
+			existing[key] !== undefined;
+		const sourceVal = sourceHas ? sourceSide[key] : undefined;
+		const targetVal = targetHas ? targetSide[key] : undefined;
+		const existingVal = existingHas ? existing[key] : undefined;
+
+		if (
+			isPlainJsonRecord(existingVal) &&
+			isPlainJsonRecord(sourceVal) &&
+			isPlainJsonRecord(targetVal)
+		) {
+			merged[key] = mergePlainObjectThreeWay(existingVal, sourceVal, targetVal, {
+				pathPrefix: pathPrefix ? `${pathPrefix}.${key}` : key,
+				kindLabel,
+			});
+			continue;
+		}
+
+		const matchesSource = aiJsonValuesEqual(existing, sourceSide, key);
+		const matchesTarget = aiJsonValuesEqual(existing, targetSide, key);
+		if (!matchesSource && !matchesTarget) {
+			const fieldPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+			throw Object.assign(
+				new Error(
+					`${kindLabel} field "${fieldPath}" changed after this AI snapshot was created.`,
+				),
+				{ status: 409 },
+			);
+		}
+		if (targetHas) {
+			merged[key] = cloneJsonValue(targetVal);
+		} else {
+			delete merged[key];
+		}
+	}
+	return merged;
+}
+
+function computeThreeWayMerge(
 	resource: AiChangeResource,
 	existing: JsonRecord,
-	campaignSlug: string,
 	snapshotKey: "before" | "after",
+	options: {
+		kindLabel: string;
+		skipTopKeys?: ReadonlySet<string>;
+		forcedSlug?: string;
+	},
 ): JsonRecord | null {
 	if (!isPlainJsonRecord(resource.before) || !isPlainJsonRecord(resource.after)) {
 		return null;
@@ -843,40 +948,16 @@ function computeCampaignThreeWayMerge(
 	const targetSide = (
 		snapshotKey === "before" ? resource.before : resource.after
 	) as JsonRecord;
-	const merged: JsonRecord = { ...existing };
-	const keys = new Set([
-		...Object.keys(sourceSide),
-		...Object.keys(targetSide),
-	]);
-	for (const key of keys) {
-		if (key === "slug") continue;
-		if (aiJsonValuesEqual(sourceSide, targetSide, key)) {
-			continue;
-		}
-		const matchesSource = aiJsonValuesEqual(existing, sourceSide, key);
-		const matchesTarget = aiJsonValuesEqual(existing, targetSide, key);
-		if (!matchesSource && !matchesTarget) {
-			throw Object.assign(
-				new Error(
-					`Campaign field "${key}" changed after this AI snapshot was created.`,
-				),
-				{ status: 409 },
-			);
-		}
-		const targetHas =
-			Object.prototype.hasOwnProperty.call(targetSide, key) &&
-			targetSide[key] !== undefined;
-		if (targetHas) {
-			merged[key] = cloneJsonValue(targetSide[key]);
-		} else {
-			delete merged[key];
-		}
-	}
+	const merged = mergePlainObjectThreeWay(existing, sourceSide, targetSide, {
+		skipTopKeys: options.skipTopKeys,
+		kindLabel: options.kindLabel,
+	});
 	if (
-		Object.prototype.hasOwnProperty.call(existing, "slug") ||
-		Object.prototype.hasOwnProperty.call(targetSide, "slug")
+		options.forcedSlug &&
+		(Object.prototype.hasOwnProperty.call(existing, "slug") ||
+			Object.prototype.hasOwnProperty.call(targetSide, "slug"))
 	) {
-		merged.slug = campaignSlug;
+		merged.slug = options.forcedSlug;
 	}
 	return merged;
 }
@@ -901,30 +982,14 @@ async function restoreCampaignSnapshot({
 	}
 	const snapshot = snapshotValue as JsonRecord;
 	const existing = await storage.readCampaign(campaignSlug).catch(() => null);
-	const expectedId =
-		snapshot?.id ??
-		(resource.before as JsonRecord | null | undefined)?.id ??
-		(resource.after as JsonRecord | null | undefined)?.id;
-	if (
-		existing &&
-		existing.id !== undefined &&
-		existing.id !== null &&
-		expectedId !== undefined &&
-		expectedId !== null &&
-		String(existing.id) !== String(expectedId)
-	) {
-		throw Object.assign(
-			new Error("Target campaign identity does not match this AI snapshot."),
-			{ status: 409 },
-		);
-	}
+	const expectedId = resolveSnapshotExpectedId(resource, snapshotValue);
+	assertSnapshotIdentityMatches("campaign", existing, expectedId);
 	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
-		const merged = computeCampaignThreeWayMerge(
-			resource,
-			existing,
-			campaignSlug,
-			snapshotKey,
-		);
+		const merged = computeThreeWayMerge(resource, existing, snapshotKey, {
+			kindLabel: "Campaign",
+			skipTopKeys: new Set(["slug"]),
+			forcedSlug: campaignSlug,
+		});
 		if (merged) {
 			await storage.writeCampaign(campaignSlug, merged);
 			return;
@@ -954,36 +1019,34 @@ async function restoreSessionSnapshot({
 	resource,
 	campaignSlug,
 	snapshotValue,
+	snapshotKey,
 }: {
 	resource: AiChangeResource;
 	campaignSlug: string;
 	snapshotValue: unknown;
+	snapshotKey?: "before" | "after";
 }): Promise<void> {
 	const fileName = getSnapshotSessionFileName(resource);
 	const existing = await storage.readSession(campaignSlug, fileName).catch(() => null);
-	if (existing && existing.id !== undefined && existing.id !== null) {
-		const snapshotId =
-			snapshotValue && typeof snapshotValue === "object" && !Array.isArray(snapshotValue)
-				? (snapshotValue as JsonRecord).id
-				: undefined;
-		const expectedId =
-			snapshotId ??
-			(resource.before as JsonRecord | null | undefined)?.id ??
-			(resource.after as JsonRecord | null | undefined)?.id;
-		if (
-			expectedId !== undefined &&
-			expectedId !== null &&
-			String(existing.id) !== String(expectedId)
-		) {
-			throw Object.assign(
-				new Error("Target session identity does not match this AI snapshot."),
-				{ status: 409 },
-			);
-		}
+	if (existing) {
+		assertSnapshotIdentityMatches(
+			"session",
+			existing,
+			resolveSnapshotExpectedId(resource, snapshotValue),
+		);
 	}
 	if (snapshotValue === null) {
 		await storage.deleteSession(campaignSlug, fileName);
 		return;
+	}
+	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
+		const merged = computeThreeWayMerge(resource, existing, snapshotKey, {
+			kindLabel: "Session",
+		});
+		if (merged) {
+			await storage.writeSession(campaignSlug, fileName, merged);
+			return;
+		}
 	}
 	await storage.writeSession(
 		campaignSlug,
@@ -1011,15 +1074,36 @@ async function restoreEntitySnapshot({
 	resource,
 	campaignSlug,
 	snapshotValue,
+	snapshotKey,
 }: {
 	resource: AiChangeResource;
 	campaignSlug: string;
 	snapshotValue: unknown;
+	snapshotKey?: "before" | "after";
 }): Promise<void> {
 	const { type, slug } = getSnapshotEntityTarget(resource);
+	const existing = await storage.readEntity(campaignSlug, type, slug).catch(() => null);
+	if (existing) {
+		assertSnapshotIdentityMatches(
+			"entity",
+			existing,
+			resolveSnapshotExpectedId(resource, snapshotValue),
+		);
+	}
 	if (snapshotValue === null) {
 		await storage.deleteEntity(campaignSlug, type, slug);
 		return;
+	}
+	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
+		const merged = computeThreeWayMerge(resource, existing, snapshotKey, {
+			kindLabel: "Entity",
+			skipTopKeys: new Set(["slug"]),
+			forcedSlug: slug,
+		});
+		if (merged) {
+			await storage.writeEntity(campaignSlug, type, slug, merged);
+			return;
+		}
 	}
 	await storage.writeEntity(campaignSlug, type, slug, {
 		...(snapshotValue as JsonRecord),
@@ -1570,21 +1654,55 @@ async function assertTargetCampaignMatchesResources(
 			const fileName = resource.fileName ? path.basename(String(resource.fileName)) : "";
 			if (!targetSlug || !fileName) continue;
 			const existing = await storage.readSession(targetSlug, fileName).catch(() => null);
-			if (!existing || existing.id === undefined || existing.id === null) continue;
-			const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
-			const expectedId =
-				snap?.id ??
-				(resource.before as JsonRecord | null | undefined)?.id ??
-				(resource.after as JsonRecord | null | undefined)?.id;
-			if (
-				expectedId !== undefined &&
-				expectedId !== null &&
-				String(existing.id) !== String(expectedId)
-			) {
-				throw Object.assign(
-					new Error("Target session identity does not match this AI snapshot."),
-					{ status: 409 },
+			if (!existing) continue;
+			if (existing.id !== undefined && existing.id !== null) {
+				assertSnapshotIdentityMatches(
+					"session",
+					existing,
+					resolveSnapshotExpectedId(resource, resource[snapshotKey] ?? null),
 				);
+			}
+			if (
+				isPlainJsonRecord(existing) &&
+				isPlainJsonRecord(resource.before) &&
+				isPlainJsonRecord(resource.after)
+			) {
+				computeThreeWayMerge(resource, existing, snapshotKey, {
+					kindLabel: "Session",
+				});
+			}
+			continue;
+		}
+		if (resource.kind === "entity") {
+			const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
+			const type = String(resource.type || "");
+			const entitySlug = path.basename(String(resource.slug || ""));
+			if (
+				!targetSlug ||
+				!(storage.ENTITY_TYPES as readonly string[]).includes(type) ||
+				!entitySlug
+			) {
+				continue;
+			}
+			const existing = await storage.readEntity(targetSlug, type, entitySlug).catch(() => null);
+			if (!existing) continue;
+			if (existing.id !== undefined && existing.id !== null) {
+				assertSnapshotIdentityMatches(
+					"entity",
+					existing,
+					resolveSnapshotExpectedId(resource, resource[snapshotKey] ?? null),
+				);
+			}
+			if (
+				isPlainJsonRecord(existing) &&
+				isPlainJsonRecord(resource.before) &&
+				isPlainJsonRecord(resource.after)
+			) {
+				computeThreeWayMerge(resource, existing, snapshotKey, {
+					kindLabel: "Entity",
+					skipTopKeys: new Set(["slug"]),
+					forcedSlug: entitySlug,
+				});
 			}
 			continue;
 		}
@@ -1596,28 +1714,22 @@ async function assertTargetCampaignMatchesResources(
 			continue;
 		}
 		if (existing.id !== undefined && existing.id !== null) {
-			const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
-			const expectedId =
-				snap?.id ??
-				(resource.before as JsonRecord | null | undefined)?.id ??
-				(resource.after as JsonRecord | null | undefined)?.id;
-			if (
-				expectedId !== undefined &&
-				expectedId !== null &&
-				String(existing.id) !== String(expectedId)
-			) {
-				throw Object.assign(
-					new Error("Target campaign identity does not match this AI snapshot."),
-					{ status: 409 },
-				);
-			}
+			assertSnapshotIdentityMatches(
+				"campaign",
+				existing,
+				resolveSnapshotExpectedId(resource, resource[snapshotKey] ?? null),
+			);
 		}
 		if (
 			isPlainJsonRecord(existing) &&
 			isPlainJsonRecord(resource.before) &&
 			isPlainJsonRecord(resource.after)
 		) {
-			computeCampaignThreeWayMerge(resource, existing, targetSlug, snapshotKey);
+			computeThreeWayMerge(resource, existing, snapshotKey, {
+				kindLabel: "Campaign",
+				skipTopKeys: new Set(["slug"]),
+				forcedSlug: targetSlug,
+			});
 		}
 	}
 }

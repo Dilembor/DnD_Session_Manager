@@ -82114,6 +82114,294 @@ await run(
 	},
 );
 
+await run(
+	"Relative image tx journals, WAL snapshot isolation, session 3-way merge, entity ID guards, and atomic batch archives hold",
+	async () => {
+		const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const { createSqliteAiChatRepository } = require("../server/modules/ai/infrastructure/sqliteAiChatRepository.ts");
+		const { restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+		const {
+			beginImageDirSwap,
+			finalizeImageDirSwap,
+			markImageTxCommittedInDb,
+			recoverPendingImageTransactions,
+			rollbackImageDirSwap,
+		} = require("../server/storage/archiveImageTx.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-hardening-"));
+		try {
+			// 1. Copy isolation: v2 journal uses relative paths so recovering a copy does not touch the original
+			const origDir = path.join(tempRoot, "tx-orig");
+			const copyDir = path.join(tempRoot, "tx-copy");
+			const origStore = createSqliteStorage({ dataDir: origDir });
+			await origStore.initializeStorage();
+			try {
+				await fs.mkdir(path.join(origDir, "images", "a"), { recursive: true });
+				await fs.writeFile(path.join(origDir, "images", "a", "old.png"), "old");
+				const stage = path.join(origDir, "images", ".import-stage-a-1");
+				await fs.mkdir(stage, { recursive: true });
+				await fs.writeFile(path.join(stage, "new.png"), "new");
+				await beginImageDirSwap({
+					dataDir: origDir,
+					token: "tok1",
+					activeDir: path.join(origDir, "images", "a"),
+					backupDir: path.join(origDir, "images", ".import-prev-a-1"),
+					stageDir: stage,
+					hasReplacement: true,
+				});
+			} finally {
+				origStore.close();
+			}
+			await fs.cp(origDir, copyDir, { recursive: true });
+			const copyStore = createSqliteStorage({ dataDir: copyDir });
+			await copyStore.initializeStorage();
+			copyStore.close();
+			assert.equal(fsSync.existsSync(path.join(origDir, ".image-tx-tok1.json")), true);
+			assert.equal(fsSync.existsSync(path.join(origDir, "images", "a", "new.png")), true);
+			assert.equal(fsSync.existsSync(path.join(copyDir, ".image-tx-tok1.json")), false);
+			assert.equal(fsSync.existsSync(path.join(copyDir, "images", "a", "old.png")), true);
+			assert.equal(fsSync.existsSync(path.join(copyDir, "images", "a", "new.png")), false);
+
+			// 2. Journal write failure cleans stage dir; post-commit journal unlink failure keeps commit marker; transient readFile failure keeps journal; incomplete rollback keeps journal
+			const errDir = path.join(tempRoot, "tx-errors");
+			const errStore = createSqliteStorage({ dataDir: errDir });
+			await errStore.initializeStorage();
+			const origWriteFile = fs.writeFile;
+			const origRm = fs.rm;
+			const origReadFile = fs.readFile;
+			try {
+				const failStage = path.join(errDir, "images", ".import-stage-x-1");
+				await fs.mkdir(failStage, { recursive: true });
+				await origWriteFile(path.join(failStage, "x.png"), "x");
+				fs.writeFile = async (p, ...rest) => {
+					if (String(p).includes(".image-tx-")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+					return origWriteFile.call(fs, p, ...rest);
+				};
+				await assert.rejects(() => beginImageDirSwap({
+					dataDir: errDir,
+					token: "failw",
+					activeDir: path.join(errDir, "images", "x"),
+					backupDir: path.join(errDir, "images", ".import-prev-x-1"),
+					stageDir: failStage,
+					hasReplacement: true,
+				}), /EBUSY/);
+				fs.writeFile = origWriteFile;
+				assert.equal(fsSync.existsSync(failStage), false);
+
+				const stageKeep = path.join(errDir, "images", ".import-stage-k-1");
+				await fs.mkdir(stageKeep, { recursive: true });
+				await origWriteFile(path.join(stageKeep, "pic.png"), "new");
+				const keepTx = await beginImageDirSwap({
+					dataDir: errDir,
+					token: "keepcommit",
+					activeDir: path.join(errDir, "images", "k"),
+					backupDir: path.join(errDir, "images", ".import-prev-k-1"),
+					stageDir: stageKeep,
+					hasReplacement: true,
+				});
+				errStore.getDb().transaction(() => markImageTxCommittedInDb(errStore.getDb(), "keepcommit"));
+				fs.rm = async (p, opts) => {
+					if (String(p).includes(".image-tx-keepcommit.json")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+					return origRm.call(fs, p, opts);
+				};
+				await finalizeImageDirSwap(errDir, errStore.getDb(), keepTx);
+				fs.rm = origRm;
+				assert.ok(errStore.getDb().get(`SELECT 1 FROM schema_meta WHERE key = ?`, "image_tx_commit:keepcommit"));
+				await recoverPendingImageTransactions(errDir, errStore.getDb());
+				assert.equal(fsSync.existsSync(path.join(errDir, "images", "k", "pic.png")), true);
+
+				// Incomplete rollback retains journal so next recovery finishes restoring backup
+				const stageRb = path.join(errDir, "images", ".import-stage-r-1");
+				await fs.mkdir(path.join(errDir, "images", "r"), { recursive: true });
+				await origWriteFile(path.join(errDir, "images", "r", "orig.png"), "orig");
+				await fs.mkdir(stageRb, { recursive: true });
+				await origWriteFile(path.join(stageRb, "new.png"), "new");
+				const rbTx = await beginImageDirSwap({
+					dataDir: errDir,
+					token: "rbkeep",
+					activeDir: path.join(errDir, "images", "r"),
+					backupDir: path.join(errDir, "images", ".import-prev-r-1"),
+					stageDir: stageRb,
+					hasReplacement: true,
+				});
+				fs.rm = async (p, opts) => {
+					if (String(p).endsWith(path.join("images", "r"))) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+					return origRm.call(fs, p, opts);
+				};
+				const rbOk = await rollbackImageDirSwap(errDir, rbTx);
+				fs.rm = origRm;
+				assert.equal(rbOk, false);
+				assert.equal(fsSync.existsSync(path.join(errDir, ".image-tx-rbkeep.json")), true);
+
+				// Transient readFile EBUSY preserves journal; restoring fs allows retry to restore orig.png
+				fs.readFile = async (p, enc) => {
+					if (String(p).includes(".image-tx-rbkeep.json")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+					return origReadFile.call(fs, p, enc);
+				};
+				await assert.rejects(() => recoverPendingImageTransactions(errDir, errStore.getDb()), /EBUSY/);
+				fs.readFile = origReadFile;
+				assert.equal(fsSync.existsSync(path.join(errDir, ".image-tx-rbkeep.json")), true);
+				await recoverPendingImageTransactions(errDir, errStore.getDb());
+				assert.equal(fsSync.existsSync(path.join(errDir, "images", "r", "orig.png")), true);
+			} finally {
+				fs.writeFile = origWriteFile;
+				fs.rm = origRm;
+				fs.readFile = origReadFile;
+				errStore.close();
+			}
+
+			// 3. WAL reader snapshot isolation & chat remove serialization under paused asyncTransaction
+			const walDir = path.join(tempRoot, "wal-iso");
+			const walStore = createSqliteStorage({ dataDir: walDir });
+			await walStore.initializeStorage();
+			try {
+				await walStore.writeCampaign("w1", { id: "w1", slug: "w1", name: "Committed", description: "Committed" });
+				const chatRepo = createSqliteAiChatRepository({ storage: walStore });
+				const createdChat = await chatRepo.create("w1", { title: "Side chat" });
+				let releaseTx;
+				const txGate = new Promise((resolve) => {
+					releaseTx = resolve;
+				});
+				const pausedTx = walStore.getDb().asyncTransaction(async () => {
+					await walStore.writeCampaign("w1", { id: "w1", slug: "w1", name: "Uncommitted", description: "Uncommitted" });
+					await txGate;
+					throw new Error("rollback tx");
+				});
+				await new Promise((r) => setTimeout(r, 15));
+				assert.equal((await walStore.readCampaign("w1")).description, "Committed");
+				const removePromise = chatRepo.delete("w1", createdChat.id);
+				releaseTx();
+				await assert.rejects(() => pausedTx, /rollback tx/);
+				await removePromise;
+				assert.equal((await walStore.readCampaign("w1")).description, "Committed");
+				assert.equal((await chatRepo.list("w1")).length, 0);
+			} finally {
+				walStore.close();
+			}
+
+			// 4. Session 3-way merge preserves concurrent note edits; entity ID mismatch returns 409
+			await withTestSlug("sess-3way", async (slug) => {
+				await storage.writeCampaign(slug, { id: `c-${slug}`, slug, name: "S3" });
+				await storage.writeSession(slug, "s1.json", { id: "s1", name: "One", summary: "OldSum", notes: [{ id: "n1", text: "User note" }] });
+				await storage.addAiResponse({
+					id: "ai-s3way",
+					text: "sum",
+					applyState: "draft",
+					path: { campaign: slug, session: "s1.json" },
+					changes: {
+						resources: [{
+							kind: "session",
+							campaign: slug,
+							fileName: "s1.json",
+							id: `session:${slug}:s1.json`,
+							before: { id: "s1", name: "One", summary: "OldSum", notes: [] },
+							after: { id: "s1", name: "One", summary: "AiSum", notes: [] },
+						}],
+					},
+				});
+				const entry = await storage.getAiResponse(slug, "ai-s3way");
+				await restoreAiResponseSnapshot(entry, "after", { expectedCampaignSlug: slug });
+				const sessAfter = await storage.readSession(slug, "s1.json");
+				assert.equal(sessAfter.summary, "AiSum");
+				assert.equal(sessAfter.notes[0].text, "User note");
+
+				await storage.writeEntity(slug, "npc", "fox", { id: "local-fox", slug: "fox", firstName: "Local", notes: "Mine" });
+				await storage.addAiResponse({
+					id: "ai-ent-409",
+					text: "npc",
+					applyState: "draft",
+					path: { campaign: slug },
+					changes: {
+						resources: [{
+							kind: "entity",
+							campaign: slug,
+							type: "npc",
+							slug: "fox",
+							id: `entity:${slug}:npc:fox`,
+							before: { id: "foreign-fox", slug: "fox", firstName: "Foreign", notes: "Old" },
+							after: { id: "foreign-fox", slug: "fox", firstName: "Foreign", notes: "New" },
+						}],
+					},
+				});
+				const entEntry = await storage.getAiResponse(slug, "ai-ent-409");
+				await assert.rejects(
+					() => restoreAiResponseSnapshot(entEntry, "after", { expectedCampaignSlug: slug }),
+					(err) => err?.status === 409,
+				);
+				assert.equal((await storage.readEntity(slug, "npc", "fox")).id, "local-fox");
+			});
+
+			// 5. Concurrent replaceAllFromArchive lock + duplicate source-slug isolation + atomic append & batch replace_by_id
+			const arcDir = path.join(tempRoot, "arc-atomic");
+			const arcStore = createSqliteStorage({ dataDir: arcDir });
+			await arcStore.initializeStorage();
+			const origWriteFile2 = fs.writeFile;
+			try {
+				const b1 = {
+					bundle: {
+						meta: { id: "i1", slug: "same", name: "First", imageUrl: "/api/images/same/npc/pic.png" },
+						aiResponses: [{ id: "resp-stable-1", text: "Hello", path: { campaign: "same" } }],
+					},
+					images: [{ relativePath: "npc/pic.png", base64: Buffer.from("one").toString("base64") }],
+				};
+				const b2 = {
+					bundle: {
+						meta: { id: "i2", slug: "same", name: "Second", imageUrl: "/api/images/same/npc/pic.png" },
+					},
+					images: [{ relativePath: "npc/pic.png", base64: Buffer.from("two").toString("base64") }],
+				};
+				await Promise.all([
+					arcStore.replaceAllFromArchive({ entries: [b1, b2] }),
+					arcStore.replaceAllFromArchive({ entries: [b1, b2] }),
+				]);
+				assert.equal((await arcStore.readCampaign("same")).imageUrl, "/api/images/same/npc/pic.png");
+				assert.equal((await arcStore.readCampaign("same-2")).imageUrl, "/api/images/same-2/npc/pic.png");
+				assert.equal((await origReadFile(path.join(arcDir, "images", "same", "npc", "pic.png"), "utf8")), "one");
+				assert.equal((await origReadFile(path.join(arcDir, "images", "same-2", "npc", "pic.png"), "utf8")), "two");
+				assert.equal((await arcStore.readAiResponses("same"))[0].id, "resp-stable-1");
+
+				// Atomic append failure during image write leaves SQLite unmodified
+				fs.writeFile = async (p, ...rest) => {
+					if (String(p).includes("fail-img.png")) throw Object.assign(new Error("EIO"), { code: "EIO" });
+					return origWriteFile2.call(fs, p, ...rest);
+				};
+				await assert.rejects(() => arcStore.importCampaignArchiveBundleWithStrategy({
+					bundle: { meta: { id: "i3", slug: "ghost", name: "Ghost" } },
+					images: [{ relativePath: "npc/fail-img.png", base64: Buffer.from("g").toString("base64") }],
+				}, "append"), /EIO/);
+				fs.writeFile = origWriteFile2;
+				assert.equal(await arcStore.campaignExists("ghost"), false);
+
+				// Atomic batch replace_by_id failure on second entry rolls back first entry + images
+				arcStore.getDb().exec(`CREATE TEMP TRIGGER fail_second_batch BEFORE INSERT ON campaigns WHEN NEW.slug='same-2' BEGIN SELECT RAISE(ABORT,'batch fail 2'); END;`);
+				try {
+					const cmds = createBackupCommands(createSqliteBackupRepository(arcStore));
+					await assert.rejects(() => cmds.importArchive({
+						mode: "all",
+						strategy: "replace_by_id",
+						payload: {
+							campaigns: [
+								{ bundle: { meta: { id: "i1", slug: "same", name: "Updated1" } }, images: [{ relativePath: "npc/pic.png", base64: Buffer.from("updated-one").toString("base64") }] },
+								{ bundle: { meta: { id: "i2", slug: "same-2", name: "Updated2" } } },
+							],
+						},
+					}), /batch fail 2/);
+				} finally {
+					arcStore.getDb().exec("DROP TRIGGER fail_second_batch");
+				}
+				assert.equal((await arcStore.readCampaign("same")).name, "First");
+				assert.equal((await origReadFile(path.join(arcDir, "images", "same", "npc", "pic.png"), "utf8")), "one");
+			} finally {
+				fs.writeFile = origWriteFile2;
+				arcStore.close();
+			}
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

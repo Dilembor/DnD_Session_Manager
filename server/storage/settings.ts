@@ -101,17 +101,19 @@ export function createSettingsStorage(getDb: () => SqliteDatabase) {
 		);
 		if (!row) {
 			const defaults = cloneDefaults();
-			db.run(
-				`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
-				"app",
-				JSON.stringify(DEFAULT_APP_SETTINGS),
-			);
+			if (!db.isExternalAsyncTxActive()) {
+				db.run(
+					`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
+					"app",
+					JSON.stringify(DEFAULT_APP_SETTINGS),
+				);
+			}
 			return defaults;
 		}
 		try {
 			const saved = JSON.parse(row.value_json) as Record<string, unknown>;
 			const normalized = normalizeSettings(saved);
-			if (JSON.stringify(saved) !== JSON.stringify(normalized)) {
+			if (JSON.stringify(saved) !== JSON.stringify(normalized) && !db.isExternalAsyncTxActive()) {
 				db.run(
 					`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
 					"app",
@@ -121,11 +123,13 @@ export function createSettingsStorage(getDb: () => SqliteDatabase) {
 			return normalized;
 		} catch {
 			const defaults = cloneDefaults();
-			db.run(
-				`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
-				"app",
-				JSON.stringify(DEFAULT_APP_SETTINGS),
-			);
+			if (!db.isExternalAsyncTxActive()) {
+				db.run(
+					`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
+					"app",
+					JSON.stringify(DEFAULT_APP_SETTINGS),
+				);
+			}
 			return defaults;
 		}
 	}
