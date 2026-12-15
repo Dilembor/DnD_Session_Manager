@@ -82527,6 +82527,39 @@ await run("Batch archive remaps cross-campaign images and prompts and rolls back
 	}
 });
 
+await run("AI snapshots reject missing updates and destructive undo after manual edits", async () => {
+	const { restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+	await withTestSlug("ai-snapshot-conflicts", async (slug) => {
+		await storage.writeCampaign(slug, { id: slug, name: "Архів", slug });
+		const draft = async (id, resource) => storage.addAiResponse({
+			id, text: "Зміна", path: { campaign: slug }, applyState: "draft",
+			changes: { resources: [{ id, campaign: slug, ...resource }] },
+		});
+		const session = { id: 0, name: "Перша" };
+		await storage.writeSession(slug, "first.json", session);
+		const edit = await draft("session-edit", {
+			kind: "session", fileName: "first.json", before: session, after: { ...session, notes: ["ШІ"] },
+		});
+		await storage.renameSession(slug, "first.json", "renamed.json");
+		await assert.rejects(restoreAiResponseSnapshot(edit, "after"), { status: 409 });
+		assert.deepEqual((await storage.listSessions(slug)).map((row) => row.fileName), ["renamed.json"]);
+
+		const npc = { id: "n", slug: "fox", firstName: "Лис", notes: "" };
+		const target = { kind: "entity", type: "npc", slug: "fox" };
+		const create = await draft("npc-create", { ...target, before: null, after: npc });
+		const { response } = await restoreAiResponseSnapshot(create, "after");
+		await storage.writeEntity(slug, "npc", "fox", { ...npc, notes: "Ручна зміна" });
+		await assert.rejects(restoreAiResponseSnapshot(response, "before"), { status: 409 });
+		assert.equal((await storage.readEntity(slug, "npc", "fox")).notes, "Ручна зміна");
+		assert.equal((await storage.getAiResponse(slug, create.id)).applyState, "applied");
+		await storage.writeEntity(slug, "npc", "fox", npc);
+		await restoreAiResponseSnapshot(response, "before");
+		const update = await draft("npc-edit", { ...target, before: npc, after: { ...npc, notes: "ШІ" } });
+		await assert.rejects(restoreAiResponseSnapshot(update, "after"), { status: 409 });
+		assert.equal((await storage.listEntities(slug, "npc")).length, 0);
+	});
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

@@ -981,7 +981,7 @@ async function restoreCampaignSnapshot({
 		return;
 	}
 	const snapshot = snapshotValue as JsonRecord;
-	const existing = await storage.readCampaign(campaignSlug).catch(() => null);
+	const existing = await storage.readCampaign(campaignSlug).catch(missingSnapshotTarget);
 	const expectedId = resolveSnapshotExpectedId(resource, snapshotValue);
 	assertSnapshotIdentityMatches("campaign", existing, expectedId);
 	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
@@ -1009,6 +1009,56 @@ async function restoreCampaignSnapshot({
 	});
 }
 
+function missingSnapshotTarget(error: unknown): null {
+	if ((error as StatusError)?.code === "ENOENT") return null;
+	throw error;
+}
+
+// Validate both during preflight and under the write transaction. A missing
+// source is a creation only when the saved plan explicitly describes one.
+function resolveResourceSnapshot(
+	resource: AiChangeResource,
+	existing: JsonRecord | null,
+	target: unknown,
+	snapshotKey: "before" | "after" | undefined,
+	slug?: string,
+): JsonRecord | null {
+	const kindLabel = slug ? "Entity" : "Session";
+	assertSnapshotIdentityMatches(resource.kind, existing, resolveSnapshotExpectedId(resource, target));
+	if (target !== null && !isPlainJsonRecord(target)) {
+		throw createRestoreSelectionError(`Invalid ${resource.kind} snapshot.`);
+	}
+	// Chat plan recovery checks the exact source separately in its journal.
+	if (!snapshotKey) return target;
+
+	const source = snapshotKey === "after" ? resource.before : resource.after;
+	if (existing && isPlainJsonRecord(source) && isPlainJsonRecord(target)) {
+		return computeThreeWayMerge(resource, existing, snapshotKey, {
+			kindLabel,
+			...(slug ? { skipTopKeys: new Set(["slug"]), forcedSlug: slug } : {}),
+		});
+	}
+	if (!existing) {
+		if (source == null || target === null) return target;
+		throw Object.assign(new Error(`${kindLabel} was moved or deleted after this AI snapshot.`), {
+			status: 409,
+		});
+	}
+
+	// A deletion (including undo of a creation) would discard every field.
+	// Replaying a creation is safe only if it already has the requested value.
+	const expected = target === null ? source : target;
+	if (isPlainJsonRecord(expected)) {
+		const normalized = slug ? { ...expected, slug } : expected;
+		if (JSON.stringify(canonicalAiJsonValue(existing)) === JSON.stringify(canonicalAiJsonValue(normalized))) {
+			return target === null ? null : existing;
+		}
+	}
+	throw Object.assign(new Error(`${kindLabel} changed after this AI snapshot was created.`), {
+		status: 409,
+	});
+}
+
 function getSnapshotSessionFileName(resource: AiChangeResource): string {
 	const fileName = path.basename(String(resource.fileName || ""));
 	if (fileName) return fileName;
@@ -1027,32 +1077,13 @@ async function restoreSessionSnapshot({
 	snapshotKey?: "before" | "after";
 }): Promise<void> {
 	const fileName = getSnapshotSessionFileName(resource);
-	const existing = await storage.readSession(campaignSlug, fileName).catch(() => null);
-	if (existing) {
-		assertSnapshotIdentityMatches(
-			"session",
-			existing,
-			resolveSnapshotExpectedId(resource, snapshotValue),
-		);
-	}
-	if (snapshotValue === null) {
+	const existing = await storage.readSession(campaignSlug, fileName).catch(missingSnapshotTarget);
+	const value = resolveResourceSnapshot(resource, existing, snapshotValue, snapshotKey);
+	if (value === null) {
 		await storage.deleteSession(campaignSlug, fileName);
-		return;
+	} else {
+		await storage.writeSession(campaignSlug, fileName, value);
 	}
-	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
-		const merged = computeThreeWayMerge(resource, existing, snapshotKey, {
-			kindLabel: "Session",
-		});
-		if (merged) {
-			await storage.writeSession(campaignSlug, fileName, merged);
-			return;
-		}
-	}
-	await storage.writeSession(
-		campaignSlug,
-		fileName,
-		snapshotValue as JsonRecord,
-	);
 }
 
 function getSnapshotEntityTarget(resource: AiChangeResource): {
@@ -1082,33 +1113,13 @@ async function restoreEntitySnapshot({
 	snapshotKey?: "before" | "after";
 }): Promise<void> {
 	const { type, slug } = getSnapshotEntityTarget(resource);
-	const existing = await storage.readEntity(campaignSlug, type, slug).catch(() => null);
-	if (existing) {
-		assertSnapshotIdentityMatches(
-			"entity",
-			existing,
-			resolveSnapshotExpectedId(resource, snapshotValue),
-		);
-	}
-	if (snapshotValue === null) {
+	const existing = await storage.readEntity(campaignSlug, type, slug).catch(missingSnapshotTarget);
+	const value = resolveResourceSnapshot(resource, existing, snapshotValue, snapshotKey, slug);
+	if (value === null) {
 		await storage.deleteEntity(campaignSlug, type, slug);
-		return;
+	} else {
+		await storage.writeEntity(campaignSlug, type, slug, { ...value, slug });
 	}
-	if (existing && isPlainJsonRecord(existing) && snapshotKey) {
-		const merged = computeThreeWayMerge(resource, existing, snapshotKey, {
-			kindLabel: "Entity",
-			skipTopKeys: new Set(["slug"]),
-			forcedSlug: slug,
-		});
-		if (merged) {
-			await storage.writeEntity(campaignSlug, type, slug, merged);
-			return;
-		}
-	}
-	await storage.writeEntity(campaignSlug, type, slug, {
-		...(snapshotValue as JsonRecord),
-		slug,
-	});
 }
 
 type CampaignFreeSnapshotCommand = (args: {
@@ -1653,24 +1664,8 @@ async function assertTargetCampaignMatchesResources(
 			const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
 			const fileName = resource.fileName ? path.basename(String(resource.fileName)) : "";
 			if (!targetSlug || !fileName) continue;
-			const existing = await storage.readSession(targetSlug, fileName).catch(() => null);
-			if (!existing) continue;
-			if (existing.id !== undefined && existing.id !== null) {
-				assertSnapshotIdentityMatches(
-					"session",
-					existing,
-					resolveSnapshotExpectedId(resource, resource[snapshotKey] ?? null),
-				);
-			}
-			if (
-				isPlainJsonRecord(existing) &&
-				isPlainJsonRecord(resource.before) &&
-				isPlainJsonRecord(resource.after)
-			) {
-				computeThreeWayMerge(resource, existing, snapshotKey, {
-					kindLabel: "Session",
-				});
-			}
+			const existing = await storage.readSession(targetSlug, fileName).catch(missingSnapshotTarget);
+			resolveResourceSnapshot(resource, existing, resource[snapshotKey] ?? null, snapshotKey);
 			continue;
 		}
 		if (resource.kind === "entity") {
@@ -1684,32 +1679,14 @@ async function assertTargetCampaignMatchesResources(
 			) {
 				continue;
 			}
-			const existing = await storage.readEntity(targetSlug, type, entitySlug).catch(() => null);
-			if (!existing) continue;
-			if (existing.id !== undefined && existing.id !== null) {
-				assertSnapshotIdentityMatches(
-					"entity",
-					existing,
-					resolveSnapshotExpectedId(resource, resource[snapshotKey] ?? null),
-				);
-			}
-			if (
-				isPlainJsonRecord(existing) &&
-				isPlainJsonRecord(resource.before) &&
-				isPlainJsonRecord(resource.after)
-			) {
-				computeThreeWayMerge(resource, existing, snapshotKey, {
-					kindLabel: "Entity",
-					skipTopKeys: new Set(["slug"]),
-					forcedSlug: entitySlug,
-				});
-			}
+			const existing = await storage.readEntity(targetSlug, type, entitySlug).catch(missingSnapshotTarget);
+			resolveResourceSnapshot(resource, existing, resource[snapshotKey] ?? null, snapshotKey, entitySlug);
 			continue;
 		}
 		if (resource.kind !== "campaign") continue;
 		const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
 		if (!targetSlug) continue;
-		const existing = await storage.readCampaign(targetSlug).catch(() => null);
+		const existing = await storage.readCampaign(targetSlug).catch(missingSnapshotTarget);
 		if (!existing) {
 			continue;
 		}
