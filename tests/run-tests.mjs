@@ -82455,6 +82455,39 @@ await run("Archive recovery blocks incomplete rollback and retries stale journal
 	}
 });
 
+await run("Batch archives reserve image folders and reject a racing campaign insert", async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-append-"));
+	const store = createSqliteStorage({ dataDir: root });
+	const originalWriteFile = fs.writeFile;
+	try {
+		await store.initializeStorage();
+		const local = path.join(store.IMAGES_DIR, "forest");
+		await fs.mkdir(local);
+		await fs.writeFile(path.join(local, "local.png"), "local");
+		const entry = {
+			meta: { id: "incoming", name: "Forest" },
+			images: [{ relativePath: "new.png", base64: "eA==" }],
+		};
+		await store.importArchiveBatchWithStrategy({ entries: [entry], strategy: "replace_by_id" });
+		assert.equal(await fs.readFile(path.join(local, "local.png"), "utf8"), "local");
+		assert.equal(await store.findCampaignSlugById("incoming"), "forest-2");
+
+		fs.writeFile = async (target, ...args) => {
+			if (path.basename(target) === "new.png") {
+				await store.writeCampaign("forest-3", { name: "Forest", id: "local" });
+			}
+			return originalWriteFile(target, ...args);
+		};
+		await assert.rejects(store.importArchiveBatchWithStrategy({ entries: [entry] }), { status: 409 });
+		assert.equal((await store.readCampaign("forest-3")).id, "local");
+		assert.equal(fsSync.existsSync(path.join(store.IMAGES_DIR, "forest-3")), false);
+	} finally {
+		fs.writeFile = originalWriteFile;
+		store.close();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

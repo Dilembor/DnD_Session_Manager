@@ -477,12 +477,12 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	});
 
 	let recoveryRequired = false;
-	let archiveWriteChain: Promise<void> = Promise.resolve();
+	let archiveQueue: Promise<void> = Promise.resolve();
 
-	async function withArchiveWriteLock<T>(operation: () => Promise<T>): Promise<T> {
-		const prev = archiveWriteChain;
+	async function withArchiveLock<T>(operation: () => Promise<T>): Promise<T> {
+		const prev = archiveQueue;
 		let release!: () => void;
-		archiveWriteChain = new Promise<void>((resolve) => {
+		archiveQueue = new Promise<void>((resolve) => {
 			release = resolve;
 		});
 		await prev;
@@ -1162,15 +1162,19 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	function writePreparedCampaignToDb(
 		db: SqliteDatabase,
 		prepared: PreparedCampaignWrite,
-		options: { replaceExisting?: boolean } = {},
+		options: { replaceExisting?: boolean; matchId?: boolean } = {},
 	): void {
 		const createId = getCreateId();
 		const { slug, serializedMeta, parsedMeta } = prepared;
 		const scope = `campaign:${slug}`;
+		const current = db.get<{ id: string }>("SELECT id FROM campaigns WHERE slug = ?", slug);
 		if (
-			options.replaceExisting &&
-			db.get(`SELECT 1 AS ok FROM campaigns WHERE slug = ?`, slug)
+			(!options.replaceExisting && current) ||
+			(options.matchId && current?.id !== String(parsedMeta.id))
 		) {
+			throw Object.assign(new Error("Campaign changed during import."), { status: 409 });
+		}
+		if (options.replaceExisting && current) {
 			db.run(`DELETE FROM campaigns WHERE slug = ?`, slug);
 			db.run(`DELETE FROM ai_responses WHERE scope = ?`, scope);
 			db.run(`DELETE FROM ai_chats WHERE scope = ?`, scope);
@@ -1193,15 +1197,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		const campCreatedAt = parsedMeta.createdAt == null ? null : String(parsedMeta.createdAt);
 		db.run(
 			`INSERT INTO campaigns (slug, id, name, sort_order, completed, completed_at, created_at, data_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(slug) DO UPDATE SET
-				id = excluded.id,
-				name = excluded.name,
-				sort_order = excluded.sort_order,
-				completed = excluded.completed,
-				completed_at = excluded.completed_at,
-				created_at = excluded.created_at,
-				data_json = excluded.data_json`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			slug,
 			campId,
 			campName,
@@ -1300,7 +1296,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		bundle: AnyRecord | null | undefined,
 		rawOptions: AnyRecord | null = {},
 	): Promise<AnyRecord> {
-		return withArchiveWriteLock(() => importCampaignBundleInternal(bundle, rawOptions));
+		return withArchiveLock(() => importCampaignBundleInternal(bundle, rawOptions));
 	}
 
 	async function getMatchingSlugsById(campaignId: unknown): Promise<string[]> {
@@ -1338,10 +1334,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			await stageImagesIntoDirs([{ stageDir, images }]);
 			await executeWithStagedImageSwaps(
 				db,
-				[{ activeDir, backupDir, stageDir, hasReplacement: images.length > 0 }],
+				[{ activeDir, backupDir, stageDir, hasReplacement: images.length > 0, mustBeAbsent: !replaceExisting }],
 				token,
 				() => {
-					writePreparedCampaignToDb(db, prepared, { replaceExisting });
+					writePreparedCampaignToDb(db, prepared, { replaceExisting, matchId: replaceExisting });
 				},
 			);
 			return prepared.parsedMeta;
@@ -1349,7 +1345,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 
 		await db.waitForIdle();
 		db.transaction(() => {
-			writePreparedCampaignToDb(db, prepared, { replaceExisting });
+			writePreparedCampaignToDb(db, prepared, { replaceExisting, matchId: replaceExisting });
 		});
 		if (images.length > 0) {
 			await restoreCampaignImagesFromArchive(prepared.slug, images);
@@ -1361,7 +1357,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		archiveBundle: AnyRecord,
 		strategy = "append",
 	): Promise<AnyRecord> {
-		return withArchiveWriteLock(async () => {
+		return withArchiveLock(async () => {
 			assertValidArchiveImages(archiveBundle?.images);
 			const bundle = (archiveBundle.bundle as AnyRecord) || archiveBundle;
 			const images = (archiveBundle.images as ArchiveImageEntry[]) || [];
@@ -1579,7 +1575,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		targetSlug: string,
 		archiveBundle: AnyRecord,
 	): Promise<AnyRecord> {
-		return withArchiveWriteLock(async () => {
+		return withArchiveLock(async () => {
 			const target = path.basename(String(targetSlug || ""));
 			if (!target || !(await campaignExists(target))) {
 				throw new Error("Campaign for import was not found.");
@@ -2074,7 +2070,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		applicationData?: AnyRecord | null;
 		preserveImages?: boolean;
 	}): Promise<AnyRecord[]> {
-		return withArchiveWriteLock(async () => {
+		return withArchiveLock(async () => {
 			const normalizedEntries = normalizeFullArchiveEntries(entries, applicationData);
 			const { targetSlugs, globalSlugMap, entrySlugMaps } =
 				allocateFullArchiveSlugs(normalizedEntries);
@@ -2136,7 +2132,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		applicationData?: AnyRecord | null;
 		strategy?: "append" | "replace_by_id";
 	}): Promise<{ imported: number }> {
-		return withArchiveWriteLock(async () => {
+		return withArchiveLock(async () => {
 			const normalizedEntries = normalizeFullArchiveEntries(entries, applicationData);
 			const token = getCreateId()();
 			const occupiedSlugs = new Set<string>(
@@ -2144,6 +2140,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 					.all<{ slug: string }>(`SELECT slug FROM campaigns`)
 					.map((row) => row.slug),
 			);
+			for (const name of await fs.readdir(paths.IMAGES_DIR)) {
+				occupiedSlugs.add(name.toLowerCase());
+			}
 			const seenReplaceIds = new Set<string>();
 			const usedIds = new Set<string>();
 			const plannedItems: Array<{
@@ -2210,6 +2209,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 						backupDir,
 						stageDir,
 						hasReplacement: entry.images.length > 0,
+						mustBeAbsent: !replaceExisting,
 					});
 				} else if (entry.images.length > 0) {
 					generalOverlays.push({ slug: prepared.slug, images: entry.images });
@@ -2227,6 +2227,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				for (const item of plannedItems) {
 					writePreparedCampaignToDb(db, item.prepared, {
 						replaceExisting: item.replaceExisting,
+						matchId: item.replaceExisting,
 					});
 				}
 				if (preparedAppData) {
@@ -2249,6 +2250,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	}
 
 	return {
+		withArchiveLock,
 		exportCampaignBundle,
 		exportCampaignArchiveBundle,
 		exportApplicationDataArchiveBundle,
@@ -2257,7 +2259,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		importCampaignArchiveBundleWithStrategy,
 		importArchiveBatchWithStrategy,
 		importApplicationDataArchiveBundle: (applicationData: AnyRecord) =>
-			withArchiveWriteLock(() => importApplicationDataArchiveBundle(applicationData)),
+			withArchiveLock(() => importApplicationDataArchiveBundle(applicationData)),
 		importCampaignPartialArchiveBundle,
 		replaceAllFromArchive,
 	};

@@ -112,6 +112,8 @@ export function createBackupCommands(
 	{ now = () => new Date() }: { now?: () => Date } = {},
 ) {
 	const date = () => now().toISOString().slice(0, 10);
+	const snapshot = <T>(read: () => Promise<T>) =>
+		repository.withArchiveSnapshot ? repository.withArchiveSnapshot(read) : read();
 
 	async function resolveBatchReplaceTargets(
 		entries: unknown[],
@@ -191,23 +193,27 @@ export function createBackupCommands(
 	}
 
 	return {
-		async exportAll() {
-			const slugs = await repository.listCampaignSlugs();
-			return Promise.all(slugs.map(repository.exportCampaignBundle));
+		exportAll() {
+			return snapshot(async () => {
+				const slugs = await repository.listCampaignSlugs();
+				return Promise.all(slugs.map(repository.exportCampaignBundle));
+			});
 		},
 		async exportAllArchive() {
-			const slugs = await repository.listCampaignSlugs();
-			const [campaigns, applicationData] = await Promise.all([
-				Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
-				repository.exportApplicationDataArchiveBundle(slugs),
-			]);
+			const [campaigns, applicationData] = await snapshot(async () => {
+				const slugs = await repository.listCampaignSlugs();
+				return Promise.all([
+					Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
+					repository.exportApplicationDataArchiveBundle(slugs),
+				]);
+			});
 			return createDownload(
 				buildArchivePayload("all", campaigns, now(), applicationData),
 				`prm-full-backup-${date()}.prma.gz`,
 			);
 		},
 		async exportCampaignArchive({ slug }: { slug: string }) {
-			const campaign = await repository.exportCampaignArchiveBundle(slug);
+			const campaign = await snapshot(() => repository.exportCampaignArchiveBundle(slug));
 			return createDownload(
 				buildArchivePayload("campaign", [campaign], now()),
 				`campaign-${slug}-${date()}.prma.gz`,
@@ -215,7 +221,7 @@ export function createBackupCommands(
 		},
 		async exportPartialArchive({ slug, sections }: { slug: string; sections?: unknown }) {
 			return createDownload(
-				await repository.exportCampaignPartialArchiveBundle(slug, parseList(sections)),
+				await snapshot(() => repository.exportCampaignPartialArchiveBundle(slug, parseList(sections))),
 				`campaign-${slug}-partial-${date()}.prma.gz`,
 			);
 		},

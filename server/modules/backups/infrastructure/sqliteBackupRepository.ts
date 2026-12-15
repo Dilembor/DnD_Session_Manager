@@ -10,6 +10,7 @@ export function createSqliteBackupRepository(
 	storage: SqliteStorage,
 ): Readonly<BackupRepository> {
 	return createBackupRepositoryPort({
+		withArchiveSnapshot: storage.withArchiveLock,
 		listCampaignSlugs: () => storage.listExportableCampaignSlugs(),
 		exportCampaignBundle: (slug: string) => storage.exportCampaignBundle(slug),
 		exportCampaignArchiveBundle: (slug: string) =>

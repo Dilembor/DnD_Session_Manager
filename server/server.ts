@@ -35,6 +35,34 @@ const DIST_DIR = path.join(currentDir, "..", "dist");
 app.use(express.json({ limit: "64mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(realtimeMiddleware);
+// Acquire before history tracking so the before/after snapshots see the same image tree.
+function guardArchiveMutation(_req: Request, res: Response, next: NextFunction): void {
+	void storage.withArchiveLock(async () => {
+		if (res.destroyed || res.writableEnded) return;
+		await new Promise<void>((resolve) => {
+			const release = () => {
+				res.off("finish", release);
+				res.off("close", release);
+				resolve();
+			};
+			res.once("finish", release);
+			res.once("close", release);
+			next();
+		});
+	}).catch(next);
+}
+
+app.post([
+	"/api/campaigns",
+	"/api/campaigns/reorder",
+	"/api/campaigns/:slug/images/*",
+	"/api/images/move",
+	"/api/images/delete",
+	"/api/history/undo",
+	"/api/history/redo",
+], guardArchiveMutation);
+app.patch(["/api/campaigns/:slug", "/api/campaigns/:slug/images/*"], guardArchiveMutation);
+app.delete("/api/campaigns/:slug", guardArchiveMutation);
 app.use(historyTrackingMiddleware);
 
 app.get("/api/health", async (_req, res) => {

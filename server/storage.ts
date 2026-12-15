@@ -256,6 +256,7 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		renameSession: sessionsStorage.renameSession,
 		listSessions: sessionsStorage.listSessions,
 		listCampaignsDetailed: campaignsStorage.listCampaignsDetailed,
+		withArchiveLock: archivesStorage.withArchiveLock,
 		exportCampaignBundle: archivesStorage.exportCampaignBundle,
 		exportCampaignArchiveBundle: archivesStorage.exportCampaignArchiveBundle,
 		exportApplicationDataArchiveBundle: archivesStorage.exportApplicationDataArchiveBundle,
@@ -384,6 +385,7 @@ export type SqliteStorage = {
 		order: number;
 	}>>;
 	listCampaignsDetailed: () => Promise<Record<string, unknown>[]>;
+	withArchiveLock: <T>(operation: () => Promise<T>) => Promise<T>;
 	exportCampaignBundle: (slug: string) => Promise<Record<string, unknown>>;
 	exportCampaignArchiveBundle: (slug: string) => Promise<Record<string, unknown>>;
 	exportApplicationDataArchiveBundle: (campaignSlugs?: string[]) => Promise<Record<string, unknown>>;

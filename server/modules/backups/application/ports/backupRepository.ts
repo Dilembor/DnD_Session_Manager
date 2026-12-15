@@ -2,6 +2,7 @@ export type BackupBundle = Record<string, unknown>;
 export type BackupImportStrategy = "append" | "replace_by_id" | "wipe_and_replace";
 
 export interface BackupRepository {
+	withArchiveSnapshot?<T>(operation: () => Promise<T>): Promise<T>;
 	listCampaignSlugs(): Promise<string[]>;
 	exportCampaignBundle(slug: string): Promise<BackupBundle>;
 	exportCampaignArchiveBundle(slug: string): Promise<BackupBundle>;
@@ -50,6 +51,7 @@ const REQUIRED_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
 ]);
 
 const OPTIONAL_METHODS: readonly (keyof BackupRepository)[] = Object.freeze([
+	"withArchiveSnapshot",
 	"findCampaignSlugsById",
 	"replaceAllFromArchive",
 	"importArchiveBatchWithStrategy",

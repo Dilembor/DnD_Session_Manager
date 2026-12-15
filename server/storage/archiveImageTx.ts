@@ -9,6 +9,7 @@ const ORPHAN_DATA_STAGE_RE = /^\.images-stage-/;
 const ORPHAN_IMAGES_STAGE_RE = /^\.import-stage-/;
 
 export interface ImageDirSwapInput {
+	mustBeAbsent?: boolean;
 	activeDir: string;
 	backupDir: string;
 	stageDir: string;
@@ -95,30 +96,26 @@ export async function beginMultiImageDirSwap(options: {
 	const { dataDir, token, items } = options;
 	const jPath = journalPath(dataDir, token);
 	const swaps: ImageDirSwapEntry[] = [];
-	const stageDirs: string[] = [];
-
-	for (const item of items) {
-		stageDirs.push(item.stageDir);
-		const hadExisting = await pathExists(item.activeDir);
-		swaps.push({
-			activeRel: toContainedRelativePath(dataDir, item.activeDir),
-			backupRel: toContainedRelativePath(dataDir, item.backupDir),
-			stageRel: toContainedRelativePath(dataDir, item.stageDir),
-			hadExisting,
-			hasReplacement: Boolean(item.hasReplacement),
-		});
-	}
-
-	const record: PendingImageTxRecord = {
-		version: 2,
-		token,
-		swaps,
-	};
+	const record: PendingImageTxRecord = { version: 2, token, swaps };
 
 	try {
+		for (const item of items) {
+			const hadExisting = await pathExists(item.activeDir);
+			if (hadExisting && item.mustBeAbsent) {
+				throw Object.assign(new Error("Image directory appeared during import."), { status: 409 });
+			}
+			swaps.push({
+				activeRel: toContainedRelativePath(dataDir, item.activeDir),
+				backupRel: toContainedRelativePath(dataDir, item.backupDir),
+				stageRel: toContainedRelativePath(dataDir, item.stageDir),
+				hadExisting,
+				hasReplacement: Boolean(item.hasReplacement),
+			});
+		}
 		await fs.writeFile(jPath, JSON.stringify(record), "utf8");
 	} catch (writeError) {
-		for (const stageDir of stageDirs) {
+		for (const { stageDir } of items) {
+			if (!isContainedRelative(dataDir, stageDir)) continue;
 			await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
 		}
 		await fs.rm(jPath, { force: true }).catch(() => {});
@@ -133,6 +130,9 @@ export async function beginMultiImageDirSwap(options: {
 				await renameWithRetry(item.activeDir, item.backupDir);
 			}
 			if (swap.hasReplacement && (await pathExists(item.stageDir))) {
+				if (item.mustBeAbsent && (await pathExists(item.activeDir))) {
+					throw Object.assign(new Error("Image directory appeared during import."), { status: 409 });
+				}
 				await renameWithRetry(item.stageDir, item.activeDir);
 			}
 		}
@@ -165,6 +165,7 @@ export async function rollbackImageDirSwap(
 	record: PendingImageTxRecord,
 ): Promise<boolean> {
 	let fullyRolledBack = true;
+	const unusedStages: string[] = [];
 
 	for (let i = record.swaps.length - 1; i >= 0; i -= 1) {
 		const swap = record.swaps[i];
@@ -178,7 +179,9 @@ export async function rollbackImageDirSwap(
 
 		const backupPresent = swap.hadExisting && (await pathExists(backupDir));
 		let activeCleared = true;
-		if ((backupPresent || !swap.hadExisting) && (await pathExists(activeDir))) {
+		// An unconsumed stage belongs to a swap that never installed its files.
+		const installed = !swap.hadExisting && swap.hasReplacement && !(await pathExists(stageDir));
+		if ((backupPresent || installed) && (await pathExists(activeDir))) {
 			try {
 				await fs.rm(activeDir, { recursive: true, force: true });
 			} catch {
@@ -193,18 +196,16 @@ export async function rollbackImageDirSwap(
 				fullyRolledBack = false;
 			}
 		}
-		if (await pathExists(stageDir)) {
-			try {
-				await fs.rm(stageDir, { recursive: true, force: true });
-			} catch {
-				fullyRolledBack = false;
-			}
-		}
+		// Keep unconsumed stages as evidence until the rollback journal is retired.
+		unusedStages.push(stageDir);
 	}
 
 	if (fullyRolledBack) {
 		try {
 			await fs.rm(journalPath(dataDir, record.token), { force: true });
+			for (const stage of unusedStages) {
+				await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+			}
 		} catch {
 			fullyRolledBack = false;
 		}
