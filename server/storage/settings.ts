@@ -131,19 +131,32 @@ export function createSettingsStorage(getDb: () => SqliteDatabase) {
 	}
 
 	async function updateSettings(patch: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-		const current = await readSettings();
-		const next = normalizeSettings({
-			...current,
-			...(patch && typeof patch === "object" ? patch : {}),
-		});
 		const db = getDb();
 		await db.waitForIdle();
-		db.run(
-			`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
-			"app",
-			JSON.stringify(next),
-		);
-		return next;
+		return db.transaction(() => {
+			const current = (() => {
+				const row = db.get<{ value_json: string }>(
+					`SELECT value_json FROM settings WHERE key = ?`,
+					"app",
+				);
+				if (!row) return cloneDefaults();
+				try {
+					return normalizeSettings(JSON.parse(row.value_json) as Record<string, unknown>);
+				} catch {
+					return cloneDefaults();
+				}
+			})();
+			const next = normalizeSettings({
+				...current,
+				...(patch && typeof patch === "object" ? patch : {}),
+			});
+			db.run(
+				`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
+				"app",
+				JSON.stringify(next),
+			);
+			return next;
+		});
 	}
 
 	return {

@@ -4,6 +4,7 @@ import { initializeSchema } from "./db/schema.ts";
 import { searchCampaignFts, type FtsSearchHit } from "./db/searchIndex.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./db/sqliteClient.ts";
 import { createAiResponsesStorage } from "./storage/aiResponses.ts";
+import { recoverPendingImageTransactions } from "./storage/archiveImageTx.ts";
 import { createArchivesStorage } from "./storage/archives.ts";
 import { createBestiaryStorage } from "./storage/bestiary.ts";
 import { createCampaignsStorage, replaceImageSlugReferences } from "./storage/campaigns.ts";
@@ -145,11 +146,22 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 			(storageRef.writeFavorites as typeof bestiaryStorage.writeFavorites)(...args),
 	});
 
+	async function repairReservedBestiaryCampaigns(db: SqliteDatabase): Promise<void> {
+		const rows = db.all<{ slug: string }>(
+			`SELECT slug FROM campaigns WHERE LOWER(slug) = 'bestiary'`,
+		);
+		for (const row of rows) {
+			const targetSlug = await campaignsStorage.ensureUniqueCampaignSlug(row.slug);
+			await campaignsStorage.renameCampaignData(row.slug, targetSlug);
+		}
+	}
+
 	async function initializeStorage(): Promise<MigrationReceipt | null> {
 		if (initializedPromise) return initializedPromise;
 		initializedPromise = (async () => {
 			try {
 				const db = getDefaultDb();
+				await recoverPendingImageTransactions(paths.DATA_DIR, db);
 				const receipt = await migrateLegacyJsonToSqlite({
 					dataDir: paths.DATA_DIR,
 					db,
@@ -157,6 +169,7 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 					normalizeSettings,
 					normalizeAiResponses: aiResponsesStorage.normalizeSavedAiResponses,
 				});
+				await repairReservedBestiaryCampaigns(db);
 				await ensureDir(paths.IMAGES_DIR);
 				return receipt;
 			} catch (error) {

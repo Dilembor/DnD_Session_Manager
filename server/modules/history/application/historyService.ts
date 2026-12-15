@@ -185,20 +185,39 @@ function isLifecycleRestoreArtifactSlug(slug: unknown): boolean {
 	);
 }
 
+function collectAmbiguousCampaignIds(
+	...snapshotLists: Array<ApplicationCampaignSnapshot[] | null | undefined>
+): Set<string> {
+	const ambiguous = new Set<string>();
+	for (const list of snapshotLists) {
+		const seen = new Set<string>();
+		for (const item of list || []) {
+			const id = item?.archive?.bundle?.meta?.id;
+			if (id === null || id === undefined) continue;
+			const token = String(id);
+			if (seen.has(token)) ambiguous.add(token);
+			else seen.add(token);
+		}
+	}
+	return ambiguous;
+}
+
 function campaignIdentity(
 	snapshot: ApplicationCampaignSnapshot | null | undefined,
+	ambiguousIds: ReadonlySet<string> = new Set(),
 ): string {
 	const meta = snapshot?.archive?.bundle?.meta;
-	return meta?.id == null
-		? `slug:${snapshot?.slug}`
-		: `id:${String(meta.id)}`;
+	if (meta?.id == null) return `slug:${snapshot?.slug}`;
+	const token = String(meta.id);
+	return ambiguousIds.has(token) ? `slug:${snapshot?.slug}` : `id:${token}`;
 }
 
 function indexApplicationSnapshot(
 	snapshot: ApplicationCampaignSnapshot[] | null | undefined,
+	ambiguousIds: ReadonlySet<string> = new Set(),
 ): Map<string, ApplicationCampaignSnapshot> {
 	return new Map(
-		(snapshot || []).map((item) => [campaignIdentity(item), item]),
+		(snapshot || []).map((item) => [campaignIdentity(item, ambiguousIds), item]),
 	);
 }
 
@@ -1261,8 +1280,9 @@ export function createHistoryService(storage: SqliteStorage) {
 		beforeExtras?: ApplicationExtrasSnapshot | null,
 		afterExtras?: ApplicationExtrasSnapshot | null,
 	): Promise<HistoryChange[]> {
-		const beforeIndex = indexApplicationSnapshot(before);
-		const afterIndex = indexApplicationSnapshot(after);
+		const ambiguousIds = collectAmbiguousCampaignIds(before, after);
+		const beforeIndex = indexApplicationSnapshot(before, ambiguousIds);
+		const afterIndex = indexApplicationSnapshot(after, ambiguousIds);
 		const keys = new Set([...beforeIndex.keys(), ...afterIndex.keys()]);
 		const changes: HistoryChange[] = [];
 		const coveredCampaignRoots = new Set<string>();
@@ -1686,7 +1706,10 @@ export function createHistoryService(storage: SqliteStorage) {
 		const exists = current !== undefined;
 		const expectedHash =
 			expectedSide === "before" ? change.beforeHash : change.afterHash;
-		if (historyValueHash(current, exists) !== expectedHash) {
+		if (
+			change.resource !== "app-settings" &&
+			historyValueHash(current, exists) !== expectedHash
+		) {
 			throw historyConflict("Resource changed after this history entry.");
 		}
 		if (!validateJsonPatches(current, change.patches || [], expectedSide)) {
@@ -1778,7 +1801,10 @@ export function createHistoryService(storage: SqliteStorage) {
 		);
 		const targetHash =
 			targetSide === "before" ? change.beforeHash : change.afterHash;
-		if (historyValueHash(targetValue, targetExists) !== targetHash) {
+		if (
+			change.resource !== "app-settings" &&
+			historyValueHash(targetValue, targetExists) !== targetHash
+		) {
 			throw historyConflict(
 				"History patch does not produce the expected resource.",
 			);
@@ -1804,11 +1830,22 @@ export function createHistoryService(storage: SqliteStorage) {
 		snapshots: {
 			byIdentity: Map<string, ApplicationCampaignSnapshot>;
 			bySlug: Map<string, ApplicationCampaignSnapshot>;
+			ambiguousIds?: ReadonlySet<string>;
 		},
 	) {
 		const expected = change[expectedSide];
 		const target = change[targetSide];
-		const actual = snapshots.byIdentity.get(change.id) || null;
+		if (
+			change.id.startsWith("id:") &&
+			snapshots.ambiguousIds?.has(change.id.slice("id:".length))
+		) {
+			throw historyConflict(
+				"Multiple campaigns share this ID; cannot safely restore campaign lifecycle.",
+			);
+		}
+		const actual = change.id.startsWith("slug:")
+			? snapshots.bySlug.get(change.id.slice("slug:".length)) || null
+			: snapshots.byIdentity.get(change.id) || null;
 		if (expected === null && actual !== null) {
 			throw historyConflict("Application data changed after this history entry.");
 		}
@@ -2157,9 +2194,11 @@ export function createHistoryService(storage: SqliteStorage) {
 			const current = needsLifecycleSnapshot
 				? await captureApplication("metadata")
 				: [];
+			const ambiguousIds = collectAmbiguousCampaignIds(current);
 			const snapshots = {
-				byIdentity: indexApplicationSnapshot(current),
+				byIdentity: indexApplicationSnapshot(current, ambiguousIds),
 				bySlug: indexApplicationSnapshotBySlug(current),
+				ambiguousIds,
 			};
 			type ValidatedItem =
 				| {

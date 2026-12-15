@@ -960,6 +960,27 @@ async function restoreSessionSnapshot({
 	snapshotValue: unknown;
 }): Promise<void> {
 	const fileName = getSnapshotSessionFileName(resource);
+	const existing = await storage.readSession(campaignSlug, fileName).catch(() => null);
+	if (existing && existing.id !== undefined && existing.id !== null) {
+		const snapshotId =
+			snapshotValue && typeof snapshotValue === "object" && !Array.isArray(snapshotValue)
+				? (snapshotValue as JsonRecord).id
+				: undefined;
+		const expectedId =
+			snapshotId ??
+			(resource.before as JsonRecord | null | undefined)?.id ??
+			(resource.after as JsonRecord | null | undefined)?.id;
+		if (
+			expectedId !== undefined &&
+			expectedId !== null &&
+			String(existing.id) !== String(expectedId)
+		) {
+			throw Object.assign(
+				new Error("Target session identity does not match this AI snapshot."),
+				{ status: 409 },
+			);
+		}
+	}
 	if (snapshotValue === null) {
 		await storage.deleteSession(campaignSlug, fileName);
 		return;
@@ -1544,6 +1565,29 @@ async function assertTargetCampaignMatchesResources(
 		);
 	}
 	for (const resource of selectedResources) {
+		if (resource.kind === "session") {
+			const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
+			const fileName = resource.fileName ? path.basename(String(resource.fileName)) : "";
+			if (!targetSlug || !fileName) continue;
+			const existing = await storage.readSession(targetSlug, fileName).catch(() => null);
+			if (!existing || existing.id === undefined || existing.id === null) continue;
+			const snap = (resource[snapshotKey] as JsonRecord | null | undefined) ?? null;
+			const expectedId =
+				snap?.id ??
+				(resource.before as JsonRecord | null | undefined)?.id ??
+				(resource.after as JsonRecord | null | undefined)?.id;
+			if (
+				expectedId !== undefined &&
+				expectedId !== null &&
+				String(existing.id) !== String(expectedId)
+			) {
+				throw Object.assign(
+					new Error("Target session identity does not match this AI snapshot."),
+					{ status: 409 },
+				);
+			}
+			continue;
+		}
 		if (resource.kind !== "campaign") continue;
 		const targetSlug = resource.campaign ? String(resource.campaign) : entryCampaign;
 		if (!targetSlug) continue;
@@ -1650,8 +1694,23 @@ async function restoreAiResponseSnapshot(
 			commit,
 		})) as { response: JsonRecord | null; responses: JsonRecord[]; updated: unknown };
 	}
-	await writeSelectedAiResourceSnapshots(selectedResources, snapshotKey);
-	return commit() as Promise<{ response: JsonRecord | null; responses: JsonRecord[]; updated: unknown }>;
+	const executeRestore = async () => {
+		await writeSelectedAiResourceSnapshots(selectedResources, snapshotKey);
+		return commit();
+	};
+	const db = typeof storage.getDb === "function" ? storage.getDb() : null;
+	if (db && typeof db.asyncTransaction === "function") {
+		return (await db.asyncTransaction(executeRestore)) as {
+			response: JsonRecord | null;
+			responses: JsonRecord[];
+			updated: unknown;
+		};
+	}
+	return (await executeRestore()) as {
+		response: JsonRecord | null;
+		responses: JsonRecord[];
+		updated: unknown;
+	};
 }
 
 export {

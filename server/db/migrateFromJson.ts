@@ -5,7 +5,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
 import { canonicalizeLegacyHistoryTreesInDb } from "../modules/history/infrastructure/campaignTreeCanonical.ts";
-import { replaceImageSlugReferences } from "../storage/campaigns.ts";
+import { replaceImageSlugMapReferences, replaceImageSlugReferences } from "../storage/campaigns.ts";
 import { RESERVED_CAMPAIGN_SLUGS } from "../storage/paths.ts";
 import type { SqliteDatabase } from "./sqliteClient.ts";
 import {
@@ -39,6 +39,11 @@ export interface MigrationCounts {
 	historyTombstones: number;
 }
 
+export interface MigrationPendingImageMove {
+	from: string;
+	to: string;
+}
+
 export interface MigrationReceipt {
 	version: number;
 	migrated: boolean;
@@ -47,6 +52,7 @@ export interface MigrationReceipt {
 	appliedAt: string;
 	backupDir?: string;
 	pendingBackupEntries?: string[];
+	pendingImageMoves?: MigrationPendingImageMove[];
 	skippedFiles?: MigrationSkippedFile[];
 	counts: MigrationCounts;
 }
@@ -703,6 +709,17 @@ async function completePendingBackupMove(
 	db: SqliteDatabase,
 	receipt: MigrationReceipt,
 ): Promise<MigrationReceipt> {
+	const imageMoves = Array.isArray(receipt.pendingImageMoves) ? receipt.pendingImageMoves : [];
+	for (const move of imageMoves) {
+		const fromSlug = path.basename(String(move?.from || ""));
+		const toSlug = path.basename(String(move?.to || ""));
+		if (!fromSlug || !toSlug || fromSlug === toSlug) continue;
+		const oldImgDir = path.join(dataDir, "images", fromSlug);
+		const newImgDir = path.join(dataDir, "images", toSlug);
+		if ((await pathExists(oldImgDir)) && !(await pathExists(newImgDir))) {
+			await renameWithRetry(oldImgDir, newImgDir);
+		}
+	}
 	const backupDir = receipt.backupDir;
 	const entries = Array.isArray(receipt.pendingBackupEntries)
 		? receipt.pendingBackupEntries
@@ -811,8 +828,10 @@ function rewriteMigratedReservedSlug(
 async function relocateReservedBestiaryCampaigns(
 	dataDir: string,
 	collected: CollectedLegacyData,
-): Promise<void> {
+): Promise<MigrationPendingImageMove[]> {
 	const usedLower = new Set(collected.campaigns.map((c) => c.slug.toLowerCase()));
+	const relocatedSlugMap = new Map<string, string>();
+	const pendingImageMoves: MigrationPendingImageMove[] = [];
 	for (let i = 0; i < collected.campaigns.length; i += 1) {
 		const camp = collected.campaigns[i];
 		if (camp.slug.toLowerCase() !== "bestiary") continue;
@@ -828,6 +847,7 @@ async function relocateReservedBestiaryCampaigns(
 			targetSlug = `bestiary-${counter}`;
 		}
 		usedLower.add(targetSlug.toLowerCase());
+		relocatedSlugMap.set(oldSlug, targetSlug);
 		collected.campaigns[i] = rewriteMigratedReservedSlug(camp, oldSlug, targetSlug);
 		for (const journal of collected.aiPlanJournals) {
 			if (journal.campaign === oldSlug) {
@@ -848,11 +868,51 @@ async function relocateReservedBestiaryCampaigns(
 			}
 		}
 		const oldImgDir = path.join(dataDir, "images", oldSlug);
-		const newImgDir = path.join(dataDir, "images", targetSlug);
-		if ((await pathExists(oldImgDir)) && !(await pathExists(newImgDir))) {
-			await renameWithRetry(oldImgDir, newImgDir);
+		if (await pathExists(oldImgDir)) {
+			pendingImageMoves.push({ from: oldSlug, to: targetSlug });
 		}
 	}
+	if (relocatedSlugMap.size > 0) {
+		for (const camp of collected.campaigns) {
+			camp.meta = replaceImageSlugMapReferences(camp.meta, relocatedSlugMap);
+			for (const ent of camp.entities) {
+				ent.data = replaceImageSlugMapReferences(ent.data, relocatedSlugMap);
+			}
+			for (const sess of camp.sessions) {
+				sess.data = replaceImageSlugMapReferences(sess.data, relocatedSlugMap);
+			}
+			camp.aiResponses = replaceImageSlugMapReferences(camp.aiResponses, relocatedSlugMap);
+			camp.aiChats = replaceImageSlugMapReferences(camp.aiChats, relocatedSlugMap);
+		}
+		collected.customMonsters = replaceImageSlugMapReferences(
+			collected.customMonsters,
+			relocatedSlugMap,
+		);
+		collected.bestiaryAiResponses = replaceImageSlugMapReferences(
+			collected.bestiaryAiResponses,
+			relocatedSlugMap,
+		);
+		collected.bestiaryAiChats = replaceImageSlugMapReferences(
+			collected.bestiaryAiChats,
+			relocatedSlugMap,
+		);
+		if (collected.settings) {
+			collected.settings = replaceImageSlugMapReferences(
+				collected.settings,
+				relocatedSlugMap,
+			);
+		}
+		for (const journal of collected.aiPlanJournals) {
+			journal.data = replaceImageSlugMapReferences(journal.data, relocatedSlugMap);
+		}
+		if (collected.applicationHistory) {
+			collected.applicationHistory = replaceImageSlugMapReferences(
+				collected.applicationHistory,
+				relocatedSlugMap,
+			);
+		}
+	}
+	return pendingImageMoves;
 }
 
 export async function migrateLegacyJsonToSqlite(
@@ -872,7 +932,7 @@ export async function migrateLegacyJsonToSqlite(
 	}
 
 	const collected = await collectLegacyData(dataDir, options);
-	await relocateReservedBestiaryCampaigns(dataDir, collected);
+	const pendingImageMoves = await relocateReservedBestiaryCampaigns(dataDir, collected);
 	const appliedAt = new Date().toISOString();
 
 	if (collected.presentEntries.length === 0) {
@@ -902,6 +962,7 @@ export async function migrateLegacyJsonToSqlite(
 		appliedAt,
 		backupDir,
 		pendingBackupEntries: [...collected.presentEntries],
+		...(pendingImageMoves.length > 0 ? { pendingImageMoves } : {}),
 		...(collected.skippedFiles.length ? { skippedFiles: collected.skippedFiles } : {}),
 		counts,
 	};

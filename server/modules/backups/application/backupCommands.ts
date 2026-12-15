@@ -113,8 +113,46 @@ export function createBackupCommands(
 ) {
 	const date = () => now().toISOString().slice(0, 10);
 
+	async function resolveBatchReplaceTargets(
+		entries: unknown[],
+	): Promise<Map<string, string | null>> {
+		const targets = new Map<string, string | null>();
+		const useSlugsLookup = typeof repository.findCampaignSlugsById === "function";
+		for (const entry of entries) {
+			const rec = entry as Record<string, unknown> | null | undefined;
+			const inner =
+				rec?.bundle && typeof rec.bundle === "object" && !Array.isArray(rec.bundle)
+					? (rec.bundle as Record<string, unknown>)
+					: rec;
+			const rawMetaId = (inner?.meta as { id?: unknown } | undefined)?.id;
+			const rawId =
+				rawMetaId !== undefined &&
+				rawMetaId !== null &&
+				String(rawMetaId).trim() !== ""
+					? String(rawMetaId)
+					: null;
+			if (rawId === null || targets.has(rawId)) continue;
+			if (useSlugsLookup) {
+				const matches = await repository.findCampaignSlugsById!(rawId);
+				if (matches.length > 1) {
+					const error: HttpError = new Error(
+						"Multiple campaigns share this ID; cannot safely replace by ID.",
+					);
+					error.status = 409;
+					throw error;
+				}
+				targets.set(rawId, matches[0] || null);
+			} else {
+				targets.set(rawId, await repository.findCampaignSlugById(rawId));
+			}
+		}
+		return targets;
+	}
+
 	async function importBundles(bundles: unknown[], strategy: ImportStrategy): Promise<void> {
 		prevalidateCampaignBundles(bundles);
+		const replaceTargets =
+			strategy === "replace_by_id" ? await resolveBatchReplaceTargets(bundles) : null;
 		if (
 			strategy === "wipe_and_replace" &&
 			typeof repository.replaceAllFromArchive === "function"
@@ -138,32 +176,14 @@ export function createBackupCommands(
 					: null;
 			const alreadySeen = rawId !== null && seenIds.has(rawId);
 			if (rawId !== null) seenIds.add(rawId);
-			if (strategy === "replace_by_id" && rawId !== null && !alreadySeen) {
-				if (typeof repository.findCampaignSlugsById === "function") {
-					const matches = await repository.findCampaignSlugsById(rawId);
-					if (matches.length > 1) {
-						const error: HttpError = new Error(
-							"Multiple campaigns share this ID; cannot safely replace by ID.",
-						);
-						error.status = 409;
-						throw error;
-					}
-					if (matches.length === 1) {
-						await repository.importCampaignBundle(bundle as Record<string, unknown>, {
-							forcedSlug: matches[0],
-							replaceExisting: true,
-						});
-						continue;
-					}
-				} else {
-					const existingSlug = await repository.findCampaignSlugById(rawId);
-					if (existingSlug) {
-						await repository.importCampaignBundle(bundle as Record<string, unknown>, {
-							forcedSlug: existingSlug,
-							replaceExisting: true,
-						});
-						continue;
-					}
+			if (replaceTargets && rawId !== null && !alreadySeen) {
+				const existingSlug = replaceTargets.get(rawId) || null;
+				if (existingSlug) {
+					await repository.importCampaignBundle(bundle as Record<string, unknown>, {
+						forcedSlug: existingSlug,
+						replaceExisting: true,
+					});
+					continue;
 				}
 			}
 			await repository.importCampaignBundle(bundle as Record<string, unknown>);
@@ -264,6 +284,9 @@ export function createBackupCommands(
 					preserveImages: true,
 				});
 				return { ok: true, imported: selected.length, strategy };
+			}
+			if (strategy === "replace_by_id") {
+				await resolveBatchReplaceTargets(selected);
 			}
 			if (strategy === "wipe_and_replace") await repository.clearAllCampaignData();
 			const seenIds = new Set<string>();

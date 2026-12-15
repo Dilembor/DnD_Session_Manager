@@ -81766,6 +81766,354 @@ await run(
 	},
 );
 
+await run(
+	"Two-phase image tx crash/EBUSY recovery, duplicate/missing archive IDs, Bestiary relocation/repair, partial AI session remapping, and atomic AI/settings guards hold",
+	async () => {
+		const { createBackupCommands } = require("../server/modules/backups/application/backupCommands.ts");
+		const { createSqliteBackupRepository } = require("../server/modules/backups/infrastructure/sqliteBackupRepository.ts");
+		const { createCampaignCommands } = require("../server/modules/campaign/application/campaignCommands.ts");
+		const { createSqliteCampaignRepository } = require("../server/modules/campaign/infrastructure/sqliteCampaignRepository.ts");
+		const { createHistoryService } = require("../server/modules/history/application/historyService.ts");
+		const { restoreAiResponseSnapshot } = require("../server/aiResponseHistoryService.ts");
+		const { beginImageDirSwap, recoverPendingImageTransactions } = require("../server/storage/archiveImageTx.ts");
+
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "prm-deep-audit-"));
+		try {
+			// 1. Crash recovery (uncommitted journal rolls back images) & post-COMMIT EBUSY cleanup preserves new state
+			const txDir = path.join(tempRoot, "crash-tx");
+			const txStore = createSqliteStorage({ dataDir: txDir });
+			await txStore.initializeStorage();
+			try {
+				await txStore.writeCampaign("old", { id: "old", slug: "old", name: "Old", description: "Old" });
+				await fs.mkdir(path.join(txStore.IMAGES_DIR, "old", "npc"), { recursive: true });
+				await fs.writeFile(path.join(txStore.IMAGES_DIR, "old", "npc", "x.png"), "Old");
+				const stageDir = path.join(txStore.DATA_DIR, ".images-stage-crash");
+				await fs.mkdir(path.join(stageDir, "new", "npc"), { recursive: true });
+				await fs.writeFile(path.join(stageDir, "new", "npc", "x.png"), "New");
+				await beginImageDirSwap({
+					dataDir: txStore.DATA_DIR,
+					token: "crash",
+					activeDir: txStore.IMAGES_DIR,
+					backupDir: path.join(txStore.DATA_DIR, ".images-backup-crash"),
+					stageDir,
+					hasReplacement: true,
+				});
+				await recoverPendingImageTransactions(txStore.DATA_DIR, txStore.getDb());
+				assert.equal(await txStore.exists(path.join(txStore.IMAGES_DIR, "old", "npc", "x.png")), true);
+				assert.equal(await txStore.exists(path.join(txStore.IMAGES_DIR, "new", "npc", "x.png")), false);
+
+				// Post-COMMIT EBUSY on backup removal keeps DB and new image synchronized
+				const srcStore = createSqliteStorage({ dataDir: path.join(tempRoot, "ebusy-src") });
+				await srcStore.initializeStorage();
+				try {
+					await srcStore.writeCampaign("old", { id: "old", slug: "old", name: "Old", description: "New" });
+					await fs.mkdir(path.join(srcStore.IMAGES_DIR, "old", "npc"), { recursive: true });
+					await fs.writeFile(path.join(srcStore.IMAGES_DIR, "old", "npc", "x.png"), "New");
+					const exp = await createBackupCommands(createSqliteBackupRepository(srcStore)).exportAllArchive();
+					const origRm = fs.rm;
+					fs.rm = async (p, ...args) => {
+						if (/^\.images-backup-/.test(path.basename(p))) {
+							throw Object.assign(new Error("synthetic EBUSY"), { code: "EBUSY" });
+						}
+						return origRm(p, ...args);
+					};
+					try {
+						await createBackupCommands(createSqliteBackupRepository(txStore)).importArchive({
+							buffer: exp.buffer,
+							strategy: "wipe_and_replace",
+						});
+					} finally {
+						fs.rm = origRm;
+					}
+					assert.equal((await txStore.readCampaign("old")).description, "New");
+					assert.equal(
+						await fs.readFile(path.join(txStore.IMAGES_DIR, "old", "npc", "x.png"), "utf8"),
+						"New",
+					);
+				} finally {
+					srcStore.close();
+				}
+			} finally {
+				txStore.close();
+			}
+
+			// 2. Full-archive duplicate IDs, missing IDs, Bestiary + bestiary-2 slug map, and batch replace_by_id 409 precheck
+			const fullStore = createSqliteStorage({ dataDir: path.join(tempRoot, "full-edge") });
+			await fullStore.initializeStorage();
+			try {
+				const bCmds = createBackupCommands(createSqliteBackupRepository(fullStore));
+				await bCmds.importArchive({
+					payload: {
+						campaigns: [
+							{
+								bundle: { meta: { id: "bestiary", slug: "bestiary", name: "Bestiary", imageUrl: "/api/images/bestiary/npc/pic.png" } },
+								images: [{ relativePath: "npc/pic.png", base64: Buffer.from("bestiary").toString("base64") }],
+							},
+							{
+								bundle: { meta: { id: "bestiary-2", slug: "bestiary-2", name: "Bestiary 2", imageUrl: "/api/images/bestiary-2/npc/pic.png" } },
+								images: [{ relativePath: "npc/pic.png", base64: Buffer.from("bestiary-2").toString("base64") }],
+							},
+							{ bundle: { meta: { id: "dup", slug: "d1", name: "D1" } } },
+							{ bundle: { meta: { id: "dup", slug: "d2", name: "D2" } } },
+							{ bundle: { meta: { slug: "noid", name: "NoID" } } },
+						],
+					},
+					strategy: "wipe_and_replace",
+				});
+				const bSlug = await fullStore.findCampaignSlugById("bestiary");
+				const bMeta = await fullStore.readCampaign(bSlug);
+				assert.equal(
+					await fs.readFile(path.join(fullStore.IMAGES_DIR, bMeta.imageUrl.slice("/api/images/".length)), "utf8"),
+					"bestiary",
+				);
+				assert.notEqual((await fullStore.readCampaign("d1")).id, (await fullStore.readCampaign("d2")).id);
+				const noIdRec = await fullStore.readCampaign("noid");
+				assert.ok(noIdRec.id);
+				assert.equal(noIdRec.id, fullStore.getDb().get("SELECT id FROM campaigns WHERE slug='noid'").id);
+
+				// Batch replace_by_id rejects before mutating first entry when second entry hits duplicate IDs in DB
+				await fullStore.writeCampaign("b1", { id: "same-b", slug: "b1", name: "B1", description: "local" });
+				await fullStore.writeCampaign("b2", { id: "same-b", slug: "b2", name: "B2", description: "local" });
+				await fullStore.writeCampaign("u1", { id: "uniq-1", slug: "u1", name: "U1", description: "local" });
+				await assert.rejects(
+					bCmds.importArchive({
+						payload: {
+							campaigns: [
+								{ bundle: { meta: { id: "uniq-1", slug: "u1", name: "U1", description: "imported" } } },
+								{ bundle: { meta: { id: "same-b", slug: "b1", name: "B1", description: "imported" } } },
+							],
+						},
+						strategy: "replace_by_id",
+					}),
+					(err) => err?.status === 409,
+				);
+				assert.equal((await fullStore.readCampaign("u1")).description, "local");
+			} finally {
+				fullStore.close();
+			}
+
+			// 3. Legacy Bestiary cross-campaign links + retry recovery, plus existing-DB bestiary repair
+			const legBestDir = path.join(tempRoot, "leg-bestiary");
+			await fs.mkdir(path.join(legBestDir, "campaigns", "bestiary"), { recursive: true });
+			await fs.mkdir(path.join(legBestDir, "campaigns", "moon"), { recursive: true });
+			await fs.mkdir(path.join(legBestDir, "images", "bestiary", "npc"), { recursive: true });
+			await fs.writeFile(path.join(legBestDir, "campaigns", "bestiary", "_campaign.json"), JSON.stringify({ id: "bestiary", slug: "bestiary", name: "bestiary" }));
+			await fs.writeFile(path.join(legBestDir, "campaigns", "moon", "_campaign.json"), JSON.stringify({ id: "moon", slug: "moon", name: "moon", imageUrl: "/api/images/bestiary/npc/fox.png" }));
+			await fs.writeFile(path.join(legBestDir, "images", "bestiary", "npc", "fox.png"), "fox");
+			const legBest = createSqliteStorage({ dataDir: legBestDir });
+			const dbBest = legBest.getDb();
+			dbBest.exec("CREATE TEMP TRIGGER fail_best BEFORE INSERT ON campaigns BEGIN SELECT RAISE(ABORT,'synthetic fail'); END;");
+			await assert.rejects(legBest.initializeStorage(), /synthetic fail/);
+			legBest.close();
+			const legBestRetry = createSqliteStorage({ dataDir: legBestDir });
+			await legBestRetry.initializeStorage();
+			try {
+				const movedSlug = await legBestRetry.findCampaignSlugById("bestiary");
+				assert.equal((await legBestRetry.readCampaign("moon")).imageUrl, `/api/images/${movedSlug}/npc/fox.png`);
+				assert.equal(await legBestRetry.exists(path.join(legBestRetry.IMAGES_DIR, movedSlug, "npc", "fox.png")), true);
+			} finally {
+				legBestRetry.close();
+			}
+
+			const repairDir = path.join(tempRoot, "repair-bestiary");
+			const repStore = createSqliteStorage({ dataDir: repairDir });
+			await repStore.initializeStorage();
+			await repStore.writeCampaign("bestiary", { id: "bestiary-old", slug: "bestiary", name: "Bestiary Old" });
+			await repStore.addAiResponse({ id: "g1", text: "Global", path: { campaign: "bestiary" } });
+			repStore.getDb().run(
+				`INSERT INTO ai_responses (id, scope, position, status, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+				"p1",
+				"campaign:bestiary",
+				0,
+				"completed",
+				"",
+				JSON.stringify({ id: "p1", text: "Private", path: { campaign: "bestiary" } }),
+			);
+			repStore.close();
+			const repRestart = createSqliteStorage({ dataDir: repairDir });
+			await repRestart.initializeStorage();
+			try {
+				const moved = await repRestart.findCampaignSlugById("bestiary-old");
+				assert.notEqual(moved, "bestiary");
+				assert.deepEqual((await repRestart.readAiResponses(moved)).map((r) => r.id), ["p1"]);
+				assert.deepEqual((await repRestart.readAiResponses("bestiary")).map((r) => r.id), ["g1"]);
+			} finally {
+				repRestart.close();
+			}
+
+			// 4. Partial import: image failure preserves prior session, AI draft session remap + session ID 409 guard + atomic AI restore
+			const partDir = path.join(tempRoot, "partial-ai");
+			const pStore = createSqliteStorage({ dataDir: partDir });
+			await pStore.initializeStorage();
+			try {
+				await pStore.writeCampaign("origin", { id: "origin", slug: "origin", name: "Origin" });
+				await pStore.writeCampaign("dest", { id: "dest", slug: "dest", name: "Dest" });
+				const origSess = { id: "incoming", name: "Start", data: { notes: [{ text: "Init" }] } };
+				const editedSess = { id: "incoming", name: "Start", data: { notes: [{ text: "AfterAI" }] } };
+				await pStore.writeSession("origin", "Start.json", origSess);
+				await pStore.writeSession("dest", "Start.json", { id: "local", name: "Start", data: { notes: [{ text: "Local" }] } });
+				await fs.mkdir(path.join(pStore.IMAGES_DIR, "origin", "npc"), { recursive: true });
+				await fs.writeFile(path.join(pStore.IMAGES_DIR, "origin", "npc", "pic.png"), "NewPic");
+				await pStore.addAiResponse({
+					id: "s-draft",
+					text: "Update Start",
+					applyState: "draft",
+					path: { campaign: "origin", session: "Start.json" },
+					changes: { resources: [{ kind: "session", campaign: "origin", id: "session:origin:Start.json", fileName: "Start.json", before: origSess, after: editedSess }] },
+				});
+				const partialBundle = await pStore.exportCampaignPartialArchiveBundle("origin", ["sessions", "images", "aiHistory"]);
+				const origWrite = fs.writeFile;
+				fs.writeFile = async (p, ...args) => {
+					if (String(p).endsWith("pic.png")) throw new Error("synthetic partial img fail");
+					return origWrite(p, ...args);
+				};
+				try {
+					await assert.rejects(pStore.importCampaignPartialArchiveBundle("dest", partialBundle), /synthetic partial img fail/);
+				} finally {
+					fs.writeFile = origWrite;
+				}
+				assert.equal((await pStore.listSessions("dest")).length, 1);
+
+				await pStore.importCampaignPartialArchiveBundle("dest", partialBundle);
+				const [destDraft] = await pStore.readAiResponses("dest");
+				assert.equal(destDraft.changes.resources[0].fileName, "Start-2.json");
+
+				// Mismatched session ID throws 409 without overwriting unrelated session
+				await withTestSlug("partial-mismatch-409", async (mSlug) => {
+					await storage.writeCampaign(mSlug, { id: "m-camp", slug: mSlug, name: "Mismatch" });
+					await storage.writeSession(mSlug, "Start.json", { id: "local", name: "Start", data: { notes: [{ text: "Local" }] } });
+					await assert.rejects(
+						() =>
+							restoreAiResponseSnapshot(
+								{
+									id: "mismatch-draft",
+									path: { campaign: mSlug, session: "Start.json" },
+									changes: {
+										resources: [
+											{
+												...destDraft.changes.resources[0],
+												campaign: mSlug,
+												fileName: "Start.json",
+												id: `session:${mSlug}:Start.json`,
+											},
+										],
+									},
+								},
+								"after",
+							),
+						(err) => err?.status === 409,
+					);
+				});
+			} finally {
+				pStore.close();
+			}
+
+			// 5. Duplicate-ID history delete undo (both a and b), app-settings partial undo after theme change, and updateSettings asyncTransaction isolation
+			const miscDir = path.join(tempRoot, "misc-guards");
+			const mStore = createSqliteStorage({ dataDir: miscDir });
+			await mStore.initializeStorage();
+			try {
+				await mStore.updateSettings({ language: "en", theme: "light" });
+				const dbM = mStore.getDb();
+				let sRes;
+				let rRes;
+				const startedP = new Promise((r) => { sRes = r; });
+				const releaseP = new Promise((r) => { rRes = r; });
+				const txTask = dbM.asyncTransaction(async () => {
+					await mStore.updateSettings({ language: "uk" });
+					sRes();
+					await releaseP;
+					throw new Error("rollback");
+				});
+				await startedP;
+				const extSet = mStore.updateSettings({ theme: "dark" });
+				await new Promise((r) => setTimeout(r, 15));
+				rRes();
+				await assert.rejects(txTask, /rollback/);
+				await extSet;
+				const stAfter = await mStore.readSettings();
+				assert.equal(stAfter.theme, "dark");
+				assert.equal(stAfter.language, "en");
+
+				const hSvc = createHistoryService(mStore);
+				const cCmds = createCampaignCommands(createSqliteCampaignRepository(mStore));
+				await mStore.updateSettings({ theme: "light", campaignAiBasePrompts: {} });
+				const ctxCreate = await hSvc.beginApplication("campaign.create", {});
+				await cCmds.create({ payload: { name: "Orange" } });
+				await hSvc.finishApplication(ctxCreate);
+				await mStore.updateSettings({ campaignAiBasePrompts: { orange: "Полум’я" } });
+				const ctxRen = await hSvc.beginApplication("campaign.rename", { campaignSlug: "orange" });
+				await cCmds.update({ slug: "orange", patch: { name: "Violet" } });
+				await hSvc.finishApplication(ctxRen);
+				await mStore.updateSettings({ theme: "dark" });
+				await hSvc.applyApplicationHistory("undo");
+				const afterRenUndo = await mStore.readSettings();
+				assert.equal(afterRenUndo.theme, "dark");
+				assert.equal(afterRenUndo.campaignAiBasePrompts.orange, "Полум’я");
+
+				// Deleting & undoing duplicate-ID campaigns restores exact deleted campaign without clobbering sibling
+				for (const target of ["da", "db"]) {
+					const dupSubDir = path.join(tempRoot, `dup-del-${target}`);
+					const dStore = createSqliteStorage({ dataDir: dupSubDir });
+					await dStore.initializeStorage();
+					try {
+						await createBackupCommands(createSqliteBackupRepository(dStore)).importArchive({
+							payload: {
+								campaigns: [
+									{ bundle: { meta: { id: "same-dup", slug: "da", name: "da" } } },
+									{ bundle: { meta: { id: "same-dup", slug: "db", name: "db" } } },
+								],
+							},
+							strategy: "wipe_and_replace",
+						});
+						const dh = createHistoryService(dStore);
+						const dc = await dh.beginApplication("campaign.delete", { campaignSlug: target });
+						await dStore.deleteCampaignData(target);
+						await dh.finishApplication(dc);
+						await dh.applyApplicationHistory("undo");
+						assert.deepEqual((await dStore.listCampaignSlugs()).sort(), ["da", "db"]);
+					} finally {
+						dStore.close();
+					}
+				}
+			} finally {
+				mStore.close();
+			}
+
+			// 6. Atomic AI restore rollback when ai_responses update fails inside db.asyncTransaction
+			await withTestSlug("ai-atomic-tx", async (slug) => {
+				await storage.writeCampaign(slug, { id: "id-atx", slug, name: "Atx", description: "Start", notes: [] });
+				await storage.addAiResponse({
+					id: "d-atx",
+					text: "upd",
+					applyState: "draft",
+					path: { campaign: slug },
+					changes: {
+						resources: [{
+							kind: "campaign",
+							campaign: slug,
+							id: `campaign:${slug}`,
+							before: { id: "id-atx", slug, name: "Atx", description: "Start", notes: [] },
+							after: { id: "id-atx", slug, name: "Atx", description: "End", notes: [] },
+						}],
+					},
+				});
+				const entry = await storage.getAiResponse(slug, "d-atx");
+				const sdb = storage.getDb();
+				sdb.exec(`CREATE TEMP TRIGGER test_fail_atx BEFORE UPDATE ON ai_responses WHEN NEW.scope='campaign:${slug}' BEGIN SELECT RAISE(ABORT,'synthetic ai update fail'); END;`);
+				try {
+					await assert.rejects(() => restoreAiResponseSnapshot(entry, "after", { expectedCampaignSlug: slug }), /synthetic ai update fail/);
+				} finally {
+					sdb.exec("DROP TRIGGER test_fail_atx");
+				}
+				assert.equal((await storage.readCampaign(slug)).description, "Start");
+			});
+		} finally {
+			await fs.rm(tempRoot, { recursive: true, force: true });
+		}
+	},
+);
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 
