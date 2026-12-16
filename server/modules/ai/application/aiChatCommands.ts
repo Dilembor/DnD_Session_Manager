@@ -570,15 +570,17 @@ export function createAiChatCommands({
 			payload.workspaceContext && typeof payload.workspaceContext === "object"
 				? (payload.workspaceContext as AnyRecord)
 				: {};
-		const resolvedSessionFileName =
-			asText(workspaceContext.sessionFileName) ||
-			(effectiveAnchor?.pinned ? asText(effectiveAnchor.sessionFileName) : "");
-		const resolvedEncounterId =
-			workspaceContext.encounterId ??
-			(effectiveAnchor?.pinned ? effectiveAnchor.encounterId : null);
-		const resolvedSceneId =
-			workspaceContext.sceneId ??
-			(effectiveAnchor?.pinned ? effectiveAnchor.sceneId : null);
+		const isPinnedAnchor = Boolean(effectiveAnchor?.pinned);
+		const resolvedSessionFileName = isPinnedAnchor
+			? asText(effectiveAnchor?.sessionFileName) ||
+				asText(workspaceContext.sessionFileName)
+			: asText(workspaceContext.sessionFileName);
+		const resolvedEncounterId = isPinnedAnchor
+			? effectiveAnchor?.encounterId ?? workspaceContext.encounterId ?? null
+			: workspaceContext.encounterId ?? null;
+		const resolvedSceneId = isPinnedAnchor
+			? effectiveAnchor?.sceneId ?? workspaceContext.sceneId ?? null
+			: workspaceContext.sceneId ?? null;
 
 		const [settingsRaw, availableModels] = await Promise.all([
 			storage.readSettings().catch(() => ({})),
@@ -740,13 +742,34 @@ export function createAiChatCommands({
 		if (chatId && chatId !== "new" && !chat) {
 			throw createHttpError("AI chat not found.", 404);
 		}
+		const isNewChat = !chat;
+		if (
+			isNewChat &&
+			campaignSlug !== "bestiary" &&
+			typeof storage.campaignExists === "function"
+		) {
+			const exists = await storage.campaignExists(campaignSlug);
+			if (!exists) {
+				throw createHttpError("Campaign not found.", 404);
+			}
+		}
 		if (!chat) {
-			chat = (await chatRepository.create(campaignSlug, {
-				model: payload.model,
-				autoApply: payload.autoApply,
-				contextSettings: payload.contextSettings,
-				anchor: payload.anchor,
-			})) as AnyRecord;
+			chat = {
+				id: "",
+				campaignSlug,
+				title: "",
+				isAutoTitled: false,
+				model: payload.model || "",
+				autoApply: Boolean(payload.autoApply),
+				contextSettings:
+					payload.contextSettings && typeof payload.contextSettings === "object"
+						? payload.contextSettings
+						: {},
+				anchor: payload.anchor ?? null,
+				summary: "",
+				summarizedMessageCount: 0,
+				messages: [],
+			};
 		}
 
 		let effectiveChat = chat;
@@ -820,15 +843,17 @@ export function createAiChatCommands({
 			payload.workspaceContext && typeof payload.workspaceContext === "object"
 				? (payload.workspaceContext as AnyRecord)
 				: {};
-		const resolvedSessionFileName =
-			asText(workspaceContext.sessionFileName) ||
-			(effectiveAnchor?.pinned ? asText(effectiveAnchor.sessionFileName) : "");
-		const resolvedEncounterId =
-			workspaceContext.encounterId ??
-			(effectiveAnchor?.pinned ? effectiveAnchor.encounterId : null);
-		const resolvedSceneId =
-			workspaceContext.sceneId ??
-			(effectiveAnchor?.pinned ? effectiveAnchor.sceneId : null);
+		const isPinnedAnchor = Boolean(effectiveAnchor?.pinned);
+		const resolvedSessionFileName = isPinnedAnchor
+			? asText(effectiveAnchor?.sessionFileName) ||
+				asText(workspaceContext.sessionFileName)
+			: asText(workspaceContext.sessionFileName);
+		const resolvedEncounterId = isPinnedAnchor
+			? effectiveAnchor?.encounterId ?? workspaceContext.encounterId ?? null
+			: workspaceContext.encounterId ?? null;
+		const resolvedSceneId = isPinnedAnchor
+			? effectiveAnchor?.sceneId ?? workspaceContext.sceneId ?? null
+			: workspaceContext.sceneId ?? null;
 
 		const {
 			campaign,
@@ -951,6 +976,75 @@ export function createAiChatCommands({
 				signal: signal ?? undefined,
 				onStreamEvent: onStreamEvent ?? undefined,
 				language: responseLanguage,
+				rulesEdition: String(effectiveContextSettings.rulesEdition || "5.5e"),
+				async suggestBestiaryMonsters(monsterName) {
+					const index = await loadBestiaryIndex();
+					if (!index) return { availableSources: [], suggestions: [] };
+					const rawNeedle = String(monsterName || "")
+						.trim()
+						.toLowerCase();
+					if (!rawNeedle) return { availableSources: [], suggestions: [] };
+					const cleanedNeedle = rawNeedle.replace(/\s+#?\d+$/, "").trim();
+					const availableSources: string[] = [];
+					const seenSources = new Set<string>();
+					const exactPrefix = `${rawNeedle}|`;
+					for (const [key, monster] of index.entries()) {
+						if (!key.startsWith(exactPrefix)) continue;
+						const src = String(
+							monster?.source || key.slice(exactPrefix.length),
+						).toUpperCase();
+						if (src && !seenSources.has(src)) {
+							seenSources.add(src);
+							availableSources.push(src);
+						}
+					}
+					const editionPref =
+						effectiveContextSettings.rulesEdition === "5e" ? "MM" : "XMM";
+					const tokens = cleanedNeedle
+						.split(/\s+/)
+						.filter((t) => t.length >= 2);
+					const scored: Array<{
+						score: number;
+						name: string;
+						source: string;
+					}> = [];
+					for (const monster of index.values()) {
+						const name = String(monster?.name || "").trim();
+						const source = String(monster?.source || "").trim().toUpperCase();
+						if (!name || !source) continue;
+						const lower = name.toLowerCase();
+						let score = 0;
+						if (lower === cleanedNeedle) score = 100;
+						else if (lower.startsWith(cleanedNeedle)) score = 80;
+						else if (lower.includes(cleanedNeedle)) score = 60;
+						else if (
+							tokens.length > 0 &&
+							tokens.every((token) => lower.includes(token))
+						) {
+							score = 40;
+						}
+						if (score === 0) continue;
+						if (source === "CUSTOM") score += 15;
+						else if (source === editionPref) score += 10;
+						scored.push({ score, name, source });
+					}
+					scored.sort(
+						(a, b) =>
+							b.score - a.score ||
+							a.name.localeCompare(b.name) ||
+							a.source.localeCompare(b.source),
+					);
+					const suggestions: Array<{ name: string; source: string }> = [];
+					const seenPair = new Set<string>();
+					for (const item of scored) {
+						const pairKey = `${item.name.toLowerCase()}|${item.source}`;
+						if (seenPair.has(pairKey)) continue;
+						seenPair.add(pairKey);
+						suggestions.push({ name: item.name, source: item.source });
+						if (suggestions.length >= 8) break;
+					}
+					return { availableSources, suggestions };
+				},
 				async readSelectedSession(fileName) {
 					if (effectiveContextSettings.includeCurrentScene === false) {
 						return undefined;
@@ -1276,8 +1370,12 @@ export function createAiChatCommands({
 			maxTokens,
 		};
 
-		const updatedChat =
-			typeof (chatRepository as { appendTurn?: unknown }).appendTurn === "function"
+		const updatedChat = isNewChat
+			? await chatRepository.create(campaignSlug, {
+					...turnPatch,
+					messages: [userMessage, assistantMessage],
+				})
+			: typeof (chatRepository as { appendTurn?: unknown }).appendTurn === "function"
 				? await (
 						chatRepository as {
 							appendTurn: (
@@ -1361,16 +1459,16 @@ export function createAiChatCommands({
 		if (chatId && chatId !== "new" && !chat) {
 			throw createHttpError("AI chat not found.", 404);
 		}
-		if (!chat) {
-			chat = (await chatRepository.create(campaignSlug, {
-				title: isUkrainianLanguage(responseLanguage)
-					? "Новий діалог"
-					: "New chat",
-				model: payload.chatModel || availableModels?.defaultModel || "",
-				autoApply: payload.autoApply,
-				contextSettings: payload.contextSettings,
-				anchor: payload.anchor,
-			})) as AnyRecord;
+		const isNewChat = !chat;
+		if (
+			isNewChat &&
+			campaignSlug !== "bestiary" &&
+			typeof storage.campaignExists === "function"
+		) {
+			const exists = await storage.campaignExists(campaignSlug);
+			if (!exists) {
+				throw createHttpError("Campaign not found.", 404);
+			}
 		}
 
 		const attachedImages = Array.isArray(payload.attachedImages)
@@ -1432,25 +1530,32 @@ export function createAiChatCommands({
 			status: "done",
 		};
 
-		const chatMessages = Array.isArray(chat.messages)
+		const chatMessages = Array.isArray(chat?.messages)
 			? (chat.messages as AnyRecord[])
 			: [];
 		const needsTitle =
-			(!chat.isAutoTitled || chatMessages.length === 0) &&
-			chatMessages.filter((msg) => msg.role === "user").length === 0;
+			isNewChat ||
+			((!chat?.isAutoTitled || chatMessages.length === 0) &&
+				chatMessages.filter((msg) => msg.role === "user").length === 0);
 		const nextTitle = needsTitle
 			? deriveFallbackTitle(promptText, responseLanguage)
-			: chat.title;
+			: chat!.title;
 
-		const updatedChat = await chatRepository.update(
-			campaignSlug,
-			String(chat.id),
-			{
-				title: nextTitle,
-				isAutoTitled: needsTitle ? true : chat.isAutoTitled,
-				messages: [...chatMessages, userMessage, assistantMessage],
-			},
-		);
+		const updatedChat = isNewChat
+			? await chatRepository.create(campaignSlug, {
+					title: nextTitle,
+					isAutoTitled: true,
+					model: payload.chatModel || availableModels?.defaultModel || "",
+					autoApply: payload.autoApply,
+					contextSettings: payload.contextSettings,
+					anchor: payload.anchor,
+					messages: [userMessage, assistantMessage],
+				})
+			: await chatRepository.update(campaignSlug, String(chat!.id), {
+					title: nextTitle,
+					isAutoTitled: needsTitle ? true : chat!.isAutoTitled,
+					messages: [...chatMessages, userMessage, assistantMessage],
+				});
 
 		return {
 			chat: updatedChat,

@@ -121,6 +121,10 @@ const participantSchema = object({
 	},
 	npcId: stringSchema,
 	npcClientId: stringSchema,
+	count: {
+		type: "NUMBER",
+		description: "Optional copy count (1-30) when adding multiple identical creatures without instanceId. Identical copies are automatically numbered #1, #2, ...",
+	},
 });
 
 const statBlock = defineChatStatBlock({
@@ -423,6 +427,176 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const STRING_ARRAY_STAT_KEYS = [
+	"alignment",
+	"senses",
+	"languages",
+	"resist",
+	"immune",
+	"vulnerable",
+	"conditionImmune",
+] as const;
+
+const OPTIONAL_EMPTY_ID_KEYS = new Set([
+	"clientId",
+	"sessionClientId",
+	"encounterClientId",
+	"sceneClientId",
+	"npcClientId",
+	"npcId",
+	"bestiaryId",
+	"instanceId",
+]);
+
+const NUMERIC_ID_PATH_PATTERN =
+	/\.(?:id|noteId|sceneId|encounterId|instanceId|npcId|bestiaryId|clientId|targetClientId|sessionClientId|sceneClientId|encounterClientId|npcClientId)$/;
+
+const SCENE_TEXT_FIELD_KEYS = ["summary", "goal", "stakes", "location"] as const;
+
+function hoistSceneFlatFields(
+	source: Record<string, unknown>,
+	isUpdate: boolean,
+): Record<string, unknown> {
+	const next: Record<string, unknown> = { ...source };
+	const existingTexts = isObject(next.texts) ? { ...next.texts } : {};
+	let textsModified = false;
+
+	for (const key of SCENE_TEXT_FIELD_KEYS) {
+		if (!Object.hasOwn(next, key)) continue;
+		const val = next[key];
+		if (typeof val === "string" && val.trim() && !String(existingTexts[key] ?? "").trim()) {
+			existingTexts[key] = val;
+			textsModified = true;
+		}
+		delete next[key];
+	}
+
+	if (isUpdate && Object.hasOwn(next, "name")) {
+		const sceneName = next.name;
+		if (
+			typeof sceneName === "string" &&
+			sceneName.trim() &&
+			!String(existingTexts.summary ?? "").trim()
+		) {
+			existingTexts.summary = sceneName;
+			textsModified = true;
+		}
+		delete next.name;
+	}
+
+	if (textsModified) {
+		next.texts = existingTexts;
+	}
+	return next;
+}
+
+function normalizeStatBlockShorthands(
+	rawStats: Record<string, unknown>,
+): Record<string, unknown> {
+	const stats: Record<string, unknown> = { ...rawStats };
+	if (typeof stats.cr === "number" && Number.isFinite(stats.cr) && stats.cr >= 0) {
+		stats.cr = String(stats.cr);
+	}
+	if (typeof stats.ac === "number" && Number.isFinite(stats.ac)) {
+		stats.ac = [{ ac: stats.ac }];
+	} else if (Array.isArray(stats.ac)) {
+		stats.ac = stats.ac.map((entry) =>
+			typeof entry === "number" && Number.isFinite(entry) ? { ac: entry } : entry,
+		);
+	}
+	if (typeof stats.size === "string" && stats.size.trim()) {
+		stats.size = [stats.size.trim()];
+	}
+	for (const key of STRING_ARRAY_STAT_KEYS) {
+		const val = stats[key];
+		if (typeof val === "string" && val.trim()) {
+			stats[key] = [val.trim()];
+		}
+	}
+	return stats;
+}
+
+function shouldOmitEmptyOptionalId(path: string, field: string, item: unknown): boolean {
+	if (typeof item !== "string" || item.trim() !== "") return false;
+	if (OPTIONAL_EMPTY_ID_KEYS.has(field)) return true;
+	if (field === "sceneId" && path === "create_encounter.data") return true;
+	if (field === "encounterId" && path === "create_scene.data") return true;
+	return false;
+}
+
+function normalizeValueBySchema(
+	schema: ChatToolSchema,
+	value: unknown,
+	path: string,
+	contractName: string,
+): unknown {
+	if (schema.type === "OBJECT") {
+		if (!isObject(value)) return value;
+		let working: Record<string, unknown> = { ...value };
+		if (path === "create_scene.data" || path === "update_scene.patch") {
+			working = hoistSceneFlatFields(working, path === "update_scene.patch");
+		} else if (path === `${contractName}.stats`) {
+			working = normalizeStatBlockShorthands(working);
+		}
+		if (
+			(path === "create_npc.data" ||
+				path === "update_npc.patch" ||
+				path === "create_character.data" ||
+				path === "update_character.patch") &&
+			Object.hasOwn(working, "level") &&
+			(working.level === null ||
+				working.level === undefined ||
+				(typeof working.level === "string" && working.level.trim() === ""))
+		) {
+			delete working.level;
+		}
+
+		const required = new Set(schema.required || []);
+		const out: Record<string, unknown> = {};
+		for (const [field, item] of Object.entries(working)) {
+			if ((item === null || item === undefined) && !required.has(field)) {
+				continue;
+			}
+			if (!required.has(field) && shouldOmitEmptyOptionalId(path, field, item)) {
+				continue;
+			}
+			const childSchema = Object.hasOwn(schema.properties, field)
+				? schema.properties[field]
+				: undefined;
+			out[field] = childSchema
+				? normalizeValueBySchema(childSchema, item, `${path}.${field}`, contractName)
+				: item;
+		}
+		return out;
+	}
+	if (schema.type === "ARRAY") {
+		if (!Array.isArray(value)) return value;
+		return value.map((item, index) =>
+			normalizeValueBySchema(schema.items, item, `${path}[${index}]`, contractName),
+		);
+	}
+	if (schema.type === "STRING") {
+		if (
+			typeof value === "number" &&
+			Number.isFinite(value) &&
+			NUMERIC_ID_PATH_PATTERN.test(path)
+		) {
+			return String(value);
+		}
+		return value;
+	}
+	if (schema.type === "NUMBER") {
+		if (typeof value === "string") {
+			const trimmed = value.trim();
+			if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+				return Number(trimmed);
+			}
+		}
+		return value;
+	}
+	return value;
+}
+
 function validate(schema: ChatToolSchema, value: unknown, path: string): void {
 	if (schema.type === "OBJECT") {
 		if (!isObject(value)) throw new Error(`${path} must be an object.`);
@@ -448,7 +622,8 @@ function validate(schema: ChatToolSchema, value: unknown, path: string): void {
 		throw new Error(`${path} has an invalid value.`);
 	}
 	if (
-		/\.(?:id|noteId|clientId|targetClientId|sessionClientId|sceneId|sceneClientId|encounterId|encounterClientId|instanceId|npcId|npcClientId|bestiaryId)$/.test(path) &&
+		NUMERIC_ID_PATH_PATTERN.test(path) &&
+		path !== "update_scene.patch.encounterId" &&
 		typeof value === "string" &&
 		!value.trim()
 	) {
@@ -470,7 +645,7 @@ export function resolveChatToolCall(
 	if (!contract || (bestiaryOnly && name !== "read_workspace" && !name.endsWith("_monster"))) {
 		throw new Error("The tool is unavailable in this workspace.");
 	}
-	let normalizedArgs = args;
+	let normalizedArgs = normalizeValueBySchema(contract.parameters, args, name, name);
 	if (/^(create|update)_(npc|character)$/.test(name) && isObject(normalizedArgs)) {
 		const field = name.startsWith("create") ? "data" : "patch";
 		const container = normalizedArgs[field];
@@ -485,12 +660,13 @@ export function resolveChatToolCall(
 		}
 	}
 	validate(contract.parameters, normalizedArgs, name);
-	const typedArgs = normalizedArgs as Record<string, unknown>;
+	let typedArgs = normalizedArgs as Record<string, unknown>;
 	if (name === "create_encounter" || name === "update_encounter") {
 		const field = name === "create_encounter" ? "data" : "patch";
 		const container = typedArgs[field] as Record<string, unknown> | undefined;
 		const monsters = container?.monsters;
 		if (Array.isArray(monsters)) {
+			const expandedMonsters: Record<string, unknown>[] = [];
 			monsters.forEach((rawEntry, index) => {
 				const entry = rawEntry as Record<string, unknown>;
 				const monsterName = typeof entry.monsterName === "string" ? entry.monsterName : undefined;
@@ -502,7 +678,26 @@ export function resolveChatToolCall(
 				if (entry.bestiaryId !== undefined && source && source.trim().toUpperCase() !== "CUSTOM") {
 					throw new Error(`${name}.${field}.monsters[${index}].bestiaryId can only be used with source CUSTOM.`);
 				}
+				const count = entry.count;
+				if (count !== undefined) {
+					if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 30) {
+						throw new Error(`${name}.${field}.monsters[${index}].count must be an integer from 1 to 30.`);
+					}
+					if (count > 1 && (entry.instanceId !== undefined || entry.npcId !== undefined || entry.npcClientId !== undefined)) {
+						throw new Error(`${name}.${field}.monsters[${index}].count > 1 cannot be used with instanceId, npcId, or npcClientId.`);
+					}
+				}
+				const cleanEntry = { ...entry };
+				delete cleanEntry.count;
+				const repeat = typeof count === "number" ? count : 1;
+				for (let copy = 0; copy < repeat; copy += 1) {
+					expandedMonsters.push({ ...cleanEntry });
+				}
 			});
+			typedArgs = {
+				...typedArgs,
+				[field]: { ...container, monsters: expandedMonsters },
+			};
 		}
 	}
 	if (typedArgs.stats) {

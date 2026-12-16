@@ -3,10 +3,13 @@ import {
 	getChatToolDeclarations,
 	resolveChatToolCall,
 } from "../domain/chatToolContracts.ts";
-import { stripMonsterOnlyTags } from "../domain/creatureTextTags.ts";
+import {
+	stripMonsterOnlyTags,
+} from "../domain/creatureTextTags.ts";
 
-const MAX_TOOL_ROUNDS = 8;
-const MAX_PLAN_STEPS = 64;
+const MAX_TOOL_ROUNDS = 12;
+const MAX_TOOL_RETRIES = 4;
+const MAX_PLAN_STEPS = 100;
 
 type AnyRecord = Record<string, unknown>;
 
@@ -120,18 +123,19 @@ function targetsExistingSession(operation: AnyRecord): boolean {
 function validateReferences(
 	operation: AnyRecord,
 	created: Map<string, { entity: unknown; scope: unknown }>,
+	lookup: Map<string, { entity: unknown; scope: unknown }> = created,
 ): void {
 	const { clientId, targetClientId, sessionClientId, entity, scope } =
 		operation;
 	if (
 		sessionClientId &&
 		(scope === "campaign" ||
-			created.get(String(sessionClientId))?.entity !== "session")
+			lookup.get(String(sessionClientId))?.entity !== "session")
 	) {
 		throw new Error(`Invalid session reference to ${String(sessionClientId)}.`);
 	}
 	if (targetClientId) {
-		const target = created.get(String(targetClientId));
+		const target = lookup.get(String(targetClientId));
 		if (!target || target.entity !== entity || (scope && scope !== target.scope)) {
 			throw new Error(`Invalid reference to ${String(targetClientId)}.`);
 		}
@@ -146,7 +150,7 @@ function validateReferences(
 	}
 	if (
 		encounterClientId &&
-		created.get(String(encounterClientId))?.entity !== "encounter"
+		lookup.get(String(encounterClientId))?.entity !== "encounter"
 	) {
 		throw new Error(
 			`Invalid encounter reference to ${String(encounterClientId)}.`,
@@ -161,7 +165,7 @@ function validateReferences(
 		}
 		if (
 			sceneClientId &&
-			created.get(String(sceneClientId))?.entity !== "scene"
+			lookup.get(String(sceneClientId))?.entity !== "scene"
 		) {
 			throw new Error(`Invalid scene reference to ${String(sceneClientId)}.`);
 		}
@@ -171,8 +175,10 @@ function validateReferences(
 	for (const participant of Array.isArray(monsters)
 		? (monsters as AnyRecord[])
 		: []) {
-		const { npcId, npcClientId, monsterName, bestiaryId } = participant;
+		const { instanceId, npcId, npcClientId, monsterName, bestiaryId } =
+			participant;
 		if (
+			instanceId === undefined &&
 			(npcId || npcClientId) &&
 			((!String(monsterName || "").trim() &&
 				!String(bestiaryId || "").trim()) ||
@@ -182,9 +188,14 @@ function validateReferences(
 				"An NPC participant needs one NPC reference and a Bestiary stat block.",
 			);
 		}
+		if (instanceId !== undefined && npcId && npcClientId) {
+			throw new Error(
+				"An NPC participant cannot combine npcId and npcClientId.",
+			);
+		}
 		if (npcClientId) {
-			const npc = created.get(String(npcClientId));
-			if (npc?.entity !== "npc" || npc.scope !== "session") {
+			const npc = lookup.get(String(npcClientId));
+			if (!npc || npc.entity !== "npc") {
 				throw new Error(`Invalid NPC reference to ${String(npcClientId)}.`);
 			}
 		}
@@ -228,13 +239,31 @@ type ResolveBestiaryMonsterFn = (
 	bestiaryId?: string,
 ) => Promise<unknown>;
 
+type SuggestBestiaryMonstersFn = (
+	name: string,
+	source?: string,
+) => Promise<{
+	availableSources: string[];
+	suggestions: Array<{ name: string; source: string }>;
+}>;
+
 async function validateBatchBestiaryMonsters(
 	resolved: ResolvedToolCall[],
 	createdMonsters: Map<string, string>,
 	resolveBestiaryMonster?: ResolveBestiaryMonsterFn,
 	listCustomBestiaryNames?: () => Promise<string[]>,
+	{
+		rulesEdition,
+		suggestBestiaryMonsters,
+	}: {
+		rulesEdition?: string;
+		suggestBestiaryMonsters?: SuggestBestiaryMonstersFn;
+	} = {},
 ): Promise<Map<string, string>> {
 	const batchMonsters = new Map(createdMonsters);
+	const editionHint = rulesEdition
+		? ` Prefer ${rulesEdition === "5e" ? "MM" : "XMM"} for D&D ${rulesEdition} when available.`
+		: "";
 	for (const { operation } of resolved) {
 		if (!operation) continue;
 		if (operation.entity === "monster" && operation.op === "create") {
@@ -294,13 +323,13 @@ async function validateBatchBestiaryMonsters(
 					: resolution.sources;
 				if (!source && allSources.length > 1) {
 					throw new Error(
-						`Ambiguous Bestiary monster "${lookupName}": multiple sources exist (${allSources.join(", ")}). Specify source (or bestiaryId for a CUSTOM monster).`,
+						`Ambiguous Bestiary monster "${lookupName}": multiple sources exist (${allSources.join(", ")}). Specify source (or bestiaryId for a CUSTOM monster).${editionHint}`,
 					);
 				}
 				if (inBatch) continue;
 				if (resolution.status === "ambiguous") {
 					throw new Error(
-						`Ambiguous Bestiary monster "${lookupName}": multiple sources exist (${resolution.sources.join(", ")}). Specify source (or bestiaryId for a CUSTOM monster).`,
+						`Ambiguous Bestiary monster "${lookupName}": multiple sources exist (${resolution.sources.join(", ")}). Specify source (or bestiaryId for a CUSTOM monster).${editionHint}`,
 					);
 				}
 				if (resolution.status !== "ok") {
@@ -321,8 +350,23 @@ async function validateBatchBestiaryMonsters(
 					const hint = customNames.length
 						? ` Available custom monsters: ${customNames.join(", ")}.`
 						: "";
+					let extraHint = "";
+					if (typeof suggestBestiaryMonsters === "function") {
+						const suggestionResult = await suggestBestiaryMonsters(
+							lookupName,
+							source,
+						).catch(() => ({ availableSources: [], suggestions: [] }));
+						if (source && suggestionResult.availableSources.length > 0) {
+							extraHint += ` Available sources for "${lookupName}": ${suggestionResult.availableSources.join(", ")}.`;
+						}
+						if (suggestionResult.suggestions.length > 0) {
+							extraHint += ` Closest Bestiary matches: ${suggestionResult.suggestions
+								.map((m) => `${m.name} (${m.source})`)
+								.join(", ")}.`;
+						}
+					}
 					throw new Error(
-						`Bestiary stat block not found for ${lookupName}. Set monsterName to an exact official English Bestiary name or exact custom monster name, and put any numbered/localized label in name.${hint}`,
+						`Bestiary stat block not found for ${lookupName}. Set monsterName to an exact official English Bestiary name or exact custom monster name, and put any numbered/localized label in name.${hint}${extraHint}`,
 					);
 				}
 			}
@@ -331,20 +375,99 @@ async function validateBatchBestiaryMonsters(
 	return batchMonsters;
 }
 
+function resolveAvailableSessionMatch(
+	requestedFileName: string,
+	availableSessions: Array<{ fileName?: unknown; name?: unknown; id?: unknown }>,
+): string {
+	const raw = requestedFileName.trim();
+	if (!raw) return "";
+	const exact = availableSessions.find(({ fileName }) => fileName === raw);
+	if (exact?.fileName) return String(exact.fileName);
+
+	const withJson = raw.toLowerCase().endsWith(".json") ? raw : `${raw}.json`;
+	const jsonMatch = availableSessions.find(
+		({ fileName }) => String(fileName || "").toLowerCase() === withJson.toLowerCase(),
+	);
+	if (jsonMatch?.fileName) return String(jsonMatch.fileName);
+
+	const needle = raw.toLowerCase();
+	const byIdOrName = availableSessions.filter(
+		({ id, name }) =>
+			(id != null && String(id).trim().toLowerCase() === needle) ||
+			String(name || "").trim().toLowerCase() === needle,
+	);
+	if (byIdOrName.length === 1 && byIdOrName[0]?.fileName) {
+		return String(byIdOrName[0].fileName);
+	}
+	return "";
+}
+
+function prepareBatchOperationReferences(
+	resolved: ResolvedToolCall[],
+	roundCreated: Map<string, { entity: unknown; scope: unknown }>,
+): Map<string, { entity: unknown; scope: unknown }> {
+	const lookup = new Map(roundCreated);
+	const batchIds = new Set<string>(roundCreated.keys());
+	let autoIdx = 1;
+	const allocateEncounterClientId = () => {
+		while (batchIds.has(`enc-auto-${autoIdx}`)) {
+			autoIdx += 1;
+		}
+		const id = `enc-auto-${autoIdx}`;
+		batchIds.add(id);
+		return id;
+	};
+	for (const item of resolved) {
+		const op = item.operation;
+		if (!op) continue;
+		if (
+			op.op === "create" &&
+			op.entity === "encounter" &&
+			!String(op.clientId ?? "").trim()
+		) {
+			op.clientId = allocateEncounterClientId();
+		}
+		const clientId = op.clientId ? String(op.clientId) : "";
+		if (clientId) {
+			if (batchIds.has(clientId) && lookup.has(clientId)) {
+				throw new Error(`Duplicate result reference ${clientId}.`);
+			}
+			batchIds.add(clientId);
+			lookup.set(clientId, { entity: op.entity, scope: op.scope });
+		}
+	}
+	return lookup;
+}
+
+function sanitizeNonMonsterTagArgs(call: FunctionCall, language: string): FunctionCall {
+	const nonMonster =
+		typeof call.name === "string" &&
+		call.name !== "create_monster" &&
+		call.name !== "update_monster" &&
+		call.name !== "update_encounter_creature";
+	if (!nonMonster) return call;
+	return {
+		...call,
+		args: stripMonsterOnlyTags(call.args, language) as Record<string, unknown>,
+	};
+}
+
 export async function runChatToolTurn({
 	gateway,
 	modelName,
 	systemInstruction,
 	userPrompt,
 	attachmentParts,
-	workspace,
+	workspace = {},
 	bestiaryOnly,
 	signal,
 	onStreamEvent,
 	language,
+	rulesEdition,
 	readSelectedSession,
 	resolveBestiaryMonster,
 	listCustomBestiaryNames,
+	suggestBestiaryMonsters,
 }: {
 	gateway: ToolGateway;
 	modelName: string;
@@ -356,9 +479,11 @@ export async function runChatToolTurn({
 	signal?: AbortSignal;
 	onStreamEvent?: (event: { type: string; [key: string]: unknown }) => void;
 	language?: unknown;
+	rulesEdition?: string;
 	readSelectedSession?: (fileName: string) => Promise<unknown>;
 	resolveBestiaryMonster?: ResolveBestiaryMonsterFn;
 	listCustomBestiaryNames?: () => Promise<string[]>;
+	suggestBestiaryMonsters?: SuggestBestiaryMonstersFn;
 }) {
 	const declarations = getChatToolDeclarations(
 		Boolean(bestiaryOnly),
@@ -369,11 +494,14 @@ export async function runChatToolTurn({
 	const operations: AnyRecord[] = [];
 	const created = new Map<string, { entity: unknown; scope: unknown }>();
 	const createdMonsters = new Map<string, string>();
-	let correction: { names: string[]; message: string } | undefined;
+	let correction: { message: string } | undefined;
 	let retries = 0;
 	let targetSessionFileName = "";
 	let selectedWorkspace = workspace;
+	let lastNonThoughtText = "";
 	const isUk = String(language).toLowerCase().startsWith("uk");
+	const cleanLang = String(language || "uk");
+
 	for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
 		signal?.throwIfAborted();
 		const content = await gateway.generateChatToolTurn({
@@ -385,14 +513,16 @@ export async function runChatToolTurn({
 			stream: typeof onStreamEvent === "function",
 		});
 		const parts = content.parts || [];
+		const roundText = parts
+			.filter((part) => !(part as { thought?: boolean }).thought)
+			.map((part) => part.text || "")
+			.join("")
+			.trim();
+		if (roundText) lastNonThoughtText = roundText;
 		const calls: FunctionCall[] = parts.flatMap((part) =>
 			part.functionCall ? [part.functionCall] : [],
 		);
-		if (
-			correction &&
-			(calls.length !== correction.names.length ||
-				calls.some((call, i) => call.name !== correction!.names[i]))
-		) {
+		if (correction && calls.length === 0) {
 			onStreamEvent?.({
 				type: "delta",
 				text: correction.message,
@@ -401,12 +531,10 @@ export async function runChatToolTurn({
 			return { chatTitle: "", reply: correction.message, actions: [] };
 		}
 		if (calls.length === 0) {
-			const rawReply = parts
-				.filter((part) => !(part as { thought?: boolean }).thought)
-				.map((part) => part.text || "")
-				.join("")
-				.trim();
-			const reply = stripMonsterOnlyTags(rawReply, String(language || "uk"));
+			const reply = stripMonsterOnlyTags(
+				roundText || lastNonThoughtText,
+				cleanLang,
+			);
 			if (reply && operations.length === 0) {
 				onStreamEvent?.({ type: "delta", text: reply, replyComplete: true });
 			}
@@ -433,27 +561,212 @@ export async function runChatToolTurn({
 		}
 		try {
 			if (round === MAX_TOOL_ROUNDS) throw new Error("Too many tool rounds.");
-			let resolved: ResolvedToolCall[];
-			let batchMonsters: Map<string, string>;
+			let roundCreated = new Map(created);
+			let roundOperations = [...operations];
+			let roundTargetSessionFileName = targetSessionFileName;
+			let roundSelectedWorkspace = selectedWorkspace;
+			let batchMonsters = new Map(createdMonsters);
+			const responses: AnyRecord[] = [];
+
 			try {
-				resolved = calls.map(
-					(call) =>
-						resolveChatToolCall(
-							call as unknown as Parameters<typeof resolveChatToolCall>[0],
-							Boolean(bestiaryOnly),
-						) as ResolvedToolCall,
-				);
+				let resolved: ResolvedToolCall[];
+				try {
+					resolved = calls.map(
+						(call) =>
+							resolveChatToolCall(
+								call as unknown as Parameters<typeof resolveChatToolCall>[0],
+								Boolean(bestiaryOnly),
+							) as ResolvedToolCall,
+					);
+				} catch (firstResolveError) {
+					const errMsg = (firstResolveError as Error).message;
+					const exhausted = retries >= MAX_TOOL_RETRIES || round >= MAX_TOOL_ROUNDS - 1;
+					if (exhausted && /monster-only tag/i.test(errMsg)) {
+						resolved = calls.map(
+							(call) =>
+								resolveChatToolCall(
+									sanitizeNonMonsterTagArgs(call, cleanLang) as unknown as Parameters<
+										typeof resolveChatToolCall
+									>[0],
+									Boolean(bestiaryOnly),
+								) as ResolvedToolCall,
+						);
+					} else {
+						throw firstResolveError;
+					}
+				}
 				batchMonsters = await validateBatchBestiaryMonsters(
 					resolved,
 					createdMonsters,
 					resolveBestiaryMonster,
 					listCustomBestiaryNames,
+					{ rulesEdition, suggestBestiaryMonsters },
 				);
+
+				const batchLookup = prepareBatchOperationReferences(
+					resolved,
+					roundCreated,
+				);
+				const metaWorkspace = workspace?.workspace as AnyRecord | undefined;
+				const availableSessions = Array.isArray(metaWorkspace?.availableSessions)
+					? (metaWorkspace.availableSessions as Array<{
+							fileName?: unknown;
+							name?: unknown;
+							id?: unknown;
+						}>)
+					: [];
+				const batchCreatesSession = resolved.some(
+					({ operation }) =>
+						operation?.entity === "session" && operation?.op === "create",
+				);
+
+				for (const {
+					operation,
+					section,
+					searchNotes,
+					sessionFileName,
+				} of resolved) {
+					if (searchNotes) {
+						responses.push({
+							notes: searchVisibleNotes(roundSelectedWorkspace, searchNotes),
+						});
+						continue;
+					}
+					if (sessionFileName !== undefined) {
+						if (roundOperations.length || roundTargetSessionFileName) {
+							throw new Error("Select a session once, before proposing changes.");
+						}
+						const matchedFile =
+							metaWorkspace?.sessionFileName === sessionFileName
+								? sessionFileName
+								: resolveAvailableSessionMatch(
+										sessionFileName,
+										availableSessions,
+									);
+						if (!matchedFile) {
+							const listHint =
+								availableSessions.length > 0
+									? ` Available sessions: ${availableSessions
+											.map((s) => String(s.fileName || ""))
+											.filter(Boolean)
+											.join(", ")}.`
+									: "";
+							throw new Error(
+								`This session is outside the available workspace.${listHint}`,
+							);
+						}
+						roundTargetSessionFileName = matchedFile;
+						const currentWorkspaceSession =
+							workspace?.currentSession as AnyRecord | undefined;
+						if (currentWorkspaceSession?.fileName !== matchedFile) {
+							const currentSession = await readSelectedSession?.(matchedFile);
+							roundSelectedWorkspace = {
+								...(workspace || {}),
+								currentSession,
+								currentScene: undefined,
+								currentEncounter: undefined,
+							};
+						}
+						responses.push({ sessionFileName: matchedFile });
+						continue;
+					}
+					if (!operation) {
+						responses.push({
+							section,
+							data: section
+								? (readWorkspaceSection(roundSelectedWorkspace, section) ?? null)
+								: null,
+						});
+						continue;
+					}
+					if (roundOperations.length >= MAX_PLAN_STEPS) {
+						throw new Error("Too many plan steps.");
+					}
+					if (
+						operation.entity === "session" &&
+						operation.op === "create" &&
+						(roundTargetSessionFileName ||
+							(!roundOperations.some(
+								(step) => step.entity === "session" && step.op === "create",
+							) &&
+								roundOperations.some(targetsExistingSession)))
+					) {
+						throw new Error(
+							"Create a new session before proposing its changes, and do not mix it with an existing session.",
+						);
+					}
+					if (
+						targetsExistingSession(operation) &&
+						!batchCreatesSession &&
+						!roundOperations.some(
+							(step) => step.entity === "session" && step.op === "create",
+						) &&
+						!metaWorkspace?.sessionFileName &&
+						!roundTargetSessionFileName &&
+						(metaWorkspace?.viewType === "campaign" ||
+							availableSessions.length > 0)
+					) {
+						if (availableSessions.length === 1 && availableSessions[0]?.fileName) {
+							const autoFile = String(availableSessions[0].fileName);
+							roundTargetSessionFileName = autoFile;
+							const currentSession = await readSelectedSession?.(autoFile);
+							roundSelectedWorkspace = {
+								...(workspace || {}),
+								currentSession,
+								currentScene: undefined,
+								currentEncounter: undefined,
+							};
+						} else if (availableSessions.length > 1) {
+							throw new Error(
+								`Multiple sessions exist in this campaign. Call select_plan_session first with one exact fileName (${availableSessions
+									.map((s) => String(s.fileName || ""))
+									.filter(Boolean)
+									.join(", ")}), then propose your session changes.`,
+							);
+						} else if (metaWorkspace?.viewType === "campaign") {
+							throw new Error(
+								"This campaign has no sessions yet. Call create_session first (with a clientId) before creating scenes, encounters, or session entities.",
+							);
+						}
+					}
+					if (
+						operation.op === "create" &&
+						operation.entity === "encounter" &&
+						(operation.data as AnyRecord | undefined)?.sceneId
+					) {
+						const reqSceneId = String(
+							(operation.data as AnyRecord).sceneId,
+						).trim();
+						const scenesList = (
+							(roundSelectedWorkspace.currentSession as AnyRecord | undefined)
+								?.data as AnyRecord | undefined
+						)?.scenes;
+						if (Array.isArray(scenesList)) {
+							const matchedScene = (scenesList as AnyRecord[]).find(
+								(sc) => String(sc?.id ?? "") === reqSceneId,
+							);
+							if (
+								matchedScene &&
+								matchedScene.encounterId !== undefined &&
+								matchedScene.encounterId !== null &&
+								String(matchedScene.encounterId).trim() !== ""
+							) {
+								throw new Error(
+									`Scene ${reqSceneId} already has linked encounter ${String(matchedScene.encounterId)}. Update that encounter with update_encounter, or create a new scene for a separate encounter.`,
+								);
+							}
+						}
+					}
+					validateReferences(operation, roundCreated, batchLookup);
+					roundOperations.push(operation);
+					responses.push({ status: "proposed" });
+				}
 			} catch (error) {
 				const errMsg = (error as Error).message;
-				if (++retries > 2 || round >= MAX_TOOL_ROUNDS - 1) throw error;
+				if (++retries > MAX_TOOL_RETRIES || round >= MAX_TOOL_ROUNDS - 1) {
+					throw error;
+				}
 				correction = {
-					names: calls.map(({ name }) => name),
 					message:
 						(isUk
 							? "Не вдалося виправити аргументи. "
@@ -467,7 +780,7 @@ export async function runChatToolTurn({
 							response: {
 								error: errMsg,
 								instruction:
-									"This entire batch was rejected. Repeat exactly these calls in order with corrected arguments. Earlier batches are retained.",
+									"This batch was not staged because of the error above. Fix the arguments or call read_workspace/select_plan_session/create_monster as needed and retry. Earlier accepted batches are retained.",
 							},
 						},
 					})),
@@ -475,81 +788,14 @@ export async function runChatToolTurn({
 				continue;
 			}
 			correction = undefined;
-			const responses: AnyRecord[] = [];
-			for (const {
-				operation,
-				section,
-				searchNotes,
-				sessionFileName,
-			} of resolved) {
-				if (searchNotes) {
-					responses.push({
-						notes: searchVisibleNotes(selectedWorkspace, searchNotes),
-					});
-					continue;
-				}
-				if (sessionFileName !== undefined) {
-					if (operations.length || targetSessionFileName) {
-						throw new Error("Select a session once, before proposing changes.");
-					}
-					const metaWorkspace = workspace.workspace as AnyRecord | undefined;
-					const availableSessions = Array.isArray(metaWorkspace?.availableSessions)
-						? (metaWorkspace.availableSessions as Array<{ fileName?: unknown }>)
-						: [];
-					const knownSession =
-						metaWorkspace?.sessionFileName === sessionFileName ||
-						availableSessions.some(
-							({ fileName }) => fileName === sessionFileName,
-						);
-					if (!sessionFileName || !knownSession) {
-						throw new Error(
-							"This session is outside the available workspace.",
-						);
-					}
-					targetSessionFileName = sessionFileName;
-					const currentWorkspaceSession =
-						workspace.currentSession as AnyRecord | undefined;
-					if (currentWorkspaceSession?.fileName !== sessionFileName) {
-						const currentSession = await readSelectedSession?.(sessionFileName);
-						selectedWorkspace = {
-							...workspace,
-							currentSession,
-							currentScene: undefined,
-							currentEncounter: undefined,
-						};
-					}
-					responses.push({ sessionFileName });
-					continue;
-				}
-				if (!operation) {
-					responses.push({
-						section,
-						data: section
-							? (readWorkspaceSection(selectedWorkspace, section) ?? null)
-							: null,
-					});
-					continue;
-				}
-				if (operations.length >= MAX_PLAN_STEPS) {
-					throw new Error("Too many plan steps.");
-				}
-				if (
-					operation.entity === "session" &&
-					operation.op === "create" &&
-					(targetSessionFileName ||
-						(!operations.some(
-							(step) => step.entity === "session" && step.op === "create",
-						) &&
-							operations.some(targetsExistingSession)))
-				) {
-					throw new Error(
-						"Create a new session before proposing its changes, and do not mix it with an existing session.",
-					);
-				}
-				validateReferences(operation, created);
-				operations.push(operation);
-				responses.push({ status: "proposed" });
+			created.clear();
+			for (const [k, v] of roundCreated) {
+				created.set(k, v);
 			}
+			operations.length = 0;
+			operations.push(...roundOperations);
+			targetSessionFileName = roundTargetSessionFileName;
+			selectedWorkspace = roundSelectedWorkspace;
 			createdMonsters.clear();
 			for (const [key, value] of batchMonsters) {
 				createdMonsters.set(key, value);

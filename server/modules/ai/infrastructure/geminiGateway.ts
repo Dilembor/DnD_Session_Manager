@@ -195,17 +195,41 @@ export function createGeminiGateway({
 		const parts: Part[] = [];
 		let response;
 		if (stream) {
-			const streamResult = await model.generateContentStream(
-				{ contents },
-				{ signal },
-			);
-			void streamResult.response.catch(() => {});
-			for await (const chunk of streamResult.stream) {
-				signal?.throwIfAborted();
-				// Retain provider metadata, including signatures on function calls.
-				parts.push(...(chunk.candidates?.[0]?.content?.parts || []));
+			try {
+				const streamResult = await model.generateContentStream(
+					{ contents },
+					{ signal },
+				);
+				if (typeof streamResult?.response?.catch === "function") {
+					void streamResult.response.catch(() => {});
+				}
+				for await (const chunk of streamResult.stream) {
+					signal?.throwIfAborted();
+					// Retain provider metadata, including signatures on function calls.
+					parts.push(...(chunk.candidates?.[0]?.content?.parts || []));
+				}
+				response = await streamResult.response;
+			} catch (streamError) {
+				if (
+					(streamError as Error)?.name === "AbortError" ||
+					signal?.aborted
+				) {
+					throw streamError;
+				}
+				if (
+					!/Failed to parse stream|Error parsing JSON response/i.test(
+						String((streamError as Error)?.message || ""),
+					)
+				) {
+					throw streamError;
+				}
+				parts.length = 0;
+				const fallbackResult = await model.generateContent(
+					{ contents },
+					{ signal },
+				);
+				response = fallbackResult.response;
 			}
-			response = await streamResult.response;
 		} else {
 			const singleResult = await model.generateContent(
 				{ contents },
@@ -214,7 +238,19 @@ export function createGeminiGateway({
 			response = singleResult.response;
 		}
 		signal?.throwIfAborted();
-		const candidate = response.candidates?.[0];
+		let candidate = response.candidates?.[0];
+		if (
+			String(candidate?.finishReason || "") === "MALFORMED_FUNCTION_CALL" &&
+			!signal?.aborted
+		) {
+			parts.length = 0;
+			const retryResult = await model.generateContent(
+				{ contents },
+				{ signal },
+			);
+			signal?.throwIfAborted();
+			candidate = retryResult.response.candidates?.[0];
+		}
 		if (
 			!candidate?.content ||
 			(candidate.finishReason && candidate.finishReason !== "STOP")

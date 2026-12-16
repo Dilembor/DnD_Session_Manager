@@ -82738,6 +82738,670 @@ await run(
 	},
 );
 
+await run("AI encounters auto-number duplicate identical creatures across create, count expansion, and updates", async () => {
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
+	await withTestSlug("ai-encounter-autonumber", async (slug) => {
+		await storage.writeCampaign(slug, { id: "c1", slug, name: "Зграя" });
+		await storage.writeSession(slug, "s1.json", {
+			id: "sess-1",
+			name: "Сесія 1",
+			data: {
+				notes: [],
+				npcs: [],
+				locations: [],
+				scenes: [
+					{ id: "sc-1", texts: { summary: "Ліс" }, encounterId: "" },
+					{ id: "sc-2", texts: { summary: "Склеп" }, encounterId: "" },
+				],
+				encounters: [],
+			},
+		});
+
+		await storage.withCampaignPreview(slug, async () => {
+			await storage.writeCustomBestiaryMonsters([
+				{ id: "cg-1", name: "Болотний Гоблін", source: "CUSTOM", hp: { average: 9 } },
+			]);
+
+			// 1. Two Wolves + Dire Wolf -> Wolf #1, Wolf #2, Dire Wolf (with compact bestiaryRef + nameOverride)
+			const wolfCreate = await aiPatchService.applyAiOperations({
+				payload: {
+					version: 2,
+					chatPlanVersion: 1,
+					operations: [
+						resolveChatToolCall({
+							name: "create_encounter",
+							args: {
+								clientId: "enc-wolves",
+								data: {
+									name: "Засідка вовків",
+									monsters: [
+										{ monsterName: "Wolf", source: "MM" },
+										{ monsterName: "Wolf", source: "MM" },
+										{ monsterName: "Dire Wolf", source: "MM" },
+									],
+								},
+							},
+						}).operation,
+						resolveChatToolCall({
+							name: "update_scene",
+							args: { id: "sc-1", patch: { encounterClientId: "enc-wolves" } },
+						}).operation,
+					],
+				},
+				campaignSlug: slug,
+				sessionFile: "s1.json",
+				typedPlan: true,
+			});
+			const encWolves = wolfCreate.updated.data.encounters.find((e) => e.name === "Засідка вовків");
+			assert.deepEqual(
+				encWolves.monsters.map((m) => m.name),
+				["Wolf #1", "Wolf #2", "Dire Wolf"],
+			);
+			assert.equal(encWolves.monsters[0].nameOverride, "Wolf #1");
+			assert.equal(encWolves.monsters[1].nameOverride, "Wolf #2");
+			assert.equal(encWolves.monsters[2].nameOverride, undefined);
+			assert.equal(encWolves.monsters[0].bestiaryRef?.name, "Wolf");
+
+			// 2. count: 3 expands & numbers #1, #2, #3 cleanly
+			const skelCreate = await aiPatchService.applyAiOperations({
+				payload: {
+					version: 2,
+					chatPlanVersion: 1,
+					operations: [
+						resolveChatToolCall({
+							name: "create_encounter",
+							args: {
+								clientId: "enc-skel",
+								data: {
+									name: "Варта склепу",
+									monsters: [{ bestiaryId: "cg-1", source: "CUSTOM", count: 3 }],
+								},
+							},
+						}).operation,
+						resolveChatToolCall({
+							name: "update_scene",
+							args: { id: "sc-2", patch: { encounterClientId: "enc-skel" } },
+						}).operation,
+					],
+				},
+				campaignSlug: slug,
+				sessionFile: "s1.json",
+				typedPlan: true,
+			});
+			const encSkel = skelCreate.updated.data.encounters.find((e) => e.name === "Варта склепу");
+			assert.deepEqual(
+				encSkel.monsters.map((m) => m.name),
+				["Болотний Гоблін #1", "Болотний Гоблін #2", "Болотний Гоблін #3"],
+			);
+
+			// 3. Adding a new #3 copy preserves existing #1/#2, custom aliases, and player characters
+			const seededSession = await storage.readSession(slug, "s1.json");
+			seededSession.data.encounters[0].monsters.push({
+				id: "pc-1",
+				instanceId: "inst-pc",
+				name: "Герой",
+				participantType: "character",
+			});
+			seededSession.data.encounters[0].monsters.push({
+				bestiaryRef: { source: "MM", name: "Wolf" },
+				instanceId: "inst-alpha",
+				name: "Альфа",
+				nameOverride: "Альфа",
+				currentHp: 11,
+			});
+			await storage.writeSession(slug, "s1.json", seededSession);
+
+			const updatedEncRes = await aiPatchService.applyAiOperations({
+				payload: {
+					version: 2,
+					chatPlanVersion: 1,
+					operations: [
+						resolveChatToolCall({
+							name: "update_encounter",
+							args: {
+								id: encWolves.id,
+								patch: {
+									monsters: [
+										...seededSession.data.encounters[0].monsters.map((m) => ({
+											instanceId: m.instanceId,
+										})),
+										{ monsterName: "Wolf", source: "MM" },
+									],
+								},
+							},
+						}).operation,
+					],
+				},
+				campaignSlug: slug,
+				sessionFile: "s1.json",
+				typedPlan: true,
+			});
+			const nextMonsters = updatedEncRes.updated.data.encounters[0].monsters;
+			assert.deepEqual(
+				nextMonsters.map((m) => m.name),
+				["Wolf #1", "Wolf #2", "Dire Wolf", "Герой", "Альфа", "Wolf #3"],
+			);
+			assert.equal(nextMonsters[4].nameOverride, "Альфа");
+		});
+	});
+});
+
+await run("AI chat tool contracts coerce benign LLM argument shapes while preserving strict guards", () => {
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
+
+	// Null/undefined optionals stripped, numeric IDs coerced to strings
+	const npcCreate = resolveChatToolCall({
+		name: "create_npc",
+		args: {
+			scope: "campaign",
+			clientId: "",
+			data: {
+				firstName: "Торін",
+				level: "",
+				motivation: null,
+				notes: null,
+			},
+		},
+	});
+	assert.equal(npcCreate.operation.entity, "npc");
+	assert.equal(npcCreate.operation.data.firstName, "Торін");
+	assert.equal(npcCreate.operation.data.level, undefined);
+
+	const noteUpdate = resolveChatToolCall({
+		name: "updateNote_scene",
+		args: { id: 0, noteId: 12, patch: { title: "Заголовок", text: null } },
+	});
+	assert.equal(noteUpdate.operation.id, "0");
+	assert.equal(noteUpdate.operation.noteId, "12");
+	assert.equal(noteUpdate.operation.patch.title, "Заголовок");
+
+	// update_scene accepts flat texts, name fallback, and empty encounterId unlink
+	const sceneUpdate = resolveChatToolCall({
+		name: "update_scene",
+		args: {
+			id: 7,
+			patch: {
+				name: "Нова сцена",
+				goal: "Вийти живими",
+				encounterId: "",
+			},
+		},
+	});
+	assert.equal(sceneUpdate.operation.id, "7");
+	assert.deepEqual(sceneUpdate.operation.patch.texts, {
+		summary: "Нова сцена",
+		goal: "Вийти живими",
+	});
+	assert.equal(sceneUpdate.operation.patch.encounterId, "");
+
+	// Stat-block shorthands: numeric cr/ac/save string/+modifiers, single-string arrays
+	const statCreate = resolveChatToolCall({
+		name: "create_monster",
+		args: {
+			stats: {
+				name: "Залізний Голем",
+				size: "L",
+				alignment: "unaligned",
+				ac: 18,
+				hp: { average: "120" },
+				cr: 7,
+				senses: "darkvision 60 ft.",
+				save: { wis: "+5", con: "10" },
+			},
+		},
+	});
+	assert.deepEqual(statCreate.operation.data.size, ["L"]);
+	assert.deepEqual(statCreate.operation.data.alignment, ["unaligned"]);
+	assert.deepEqual(statCreate.operation.data.ac, [{ ac: 18 }]);
+	assert.equal(statCreate.operation.data.hp.average, 120);
+	assert.equal(statCreate.operation.data.cr, "7");
+	assert.deepEqual(statCreate.operation.data.senses, ["darkvision 60 ft."]);
+	assert.deepEqual(statCreate.operation.data.save, { wis: 5, con: 10 });
+
+	// Encounter count validation & expansion
+	const expanded = resolveChatToolCall({
+		name: "create_encounter",
+		args: {
+			data: {
+				name: "Патруль",
+				monsters: [{ monsterName: "Guard", source: "XMM", count: 3 }],
+			},
+		},
+	});
+	assert.equal(expanded.operation.data.monsters.length, 3);
+	assert.equal(expanded.operation.data.monsters[0].count, undefined);
+
+	assert.throws(
+		() =>
+			resolveChatToolCall({
+				name: "update_encounter",
+				args: {
+					id: "enc-1",
+					patch: { monsters: [{ instanceId: "inst-1", count: 2 }] },
+				},
+			}),
+		/cannot be used with instanceId/,
+	);
+	assert.throws(
+		() =>
+			resolveChatToolCall({
+				name: "create_encounter",
+				args: { data: { name: "Too Many", monsters: [{ monsterName: "Wolf", count: 99 }] } },
+			}),
+		/integer from 1 to 30/,
+	);
+});
+
+await run("AI chat tool turn recovers across changed retry plans, forward references, session resolution, and Bestiary suggestions", async () => {
+	const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn.ts");
+	const call = (name, args) => ({ functionCall: { name, args } });
+
+	// 1. Model changes tool list during retry (e.g. adds create_monster + forward-ref scene/encounter without clientId)
+	const changedRetryRounds = [
+		[call("create_encounter", { data: { name: "Арена", monsters: [{ monsterName: "Невідомий Звір" }] } })],
+		[
+			call("read_workspace", { section: "campaign" }),
+			call("create_monster", { stats: { name: "Піщаний Дрейк", hp: { average: 35 } } }),
+			call("create_scene", { clientId: "sc-arena", data: { summary: "Арена", encounterClientId: "enc-arena" } }),
+			call("create_encounter", {
+				clientId: "enc-arena",
+				data: {
+					name: "Бій на арені",
+					monsters: [{ monsterName: "Піщаний Дрейк", source: "CUSTOM", count: 2 }],
+				},
+			}),
+		],
+		[{ text: "Підготував арену з двома дрейками." }],
+	];
+	let seenRetryErr = "";
+	const changedRetry = await runChatToolTurn({
+		modelName: "test",
+		userPrompt: "Створи арену",
+		attachmentParts: [],
+		workspace: { campaign: { name: "Тест" } },
+		language: "uk",
+		rulesEdition: "5.5e",
+		resolveBestiaryMonster: async (name) =>
+			name === "Guard" ? { status: "ambiguous", sources: ["MM", "XMM"] } : { status: "not_found", sources: [] },
+		suggestBestiaryMonsters: async () => ({
+			availableSources: [],
+			suggestions: [{ name: "Guard Drake", source: "VGM" }],
+		}),
+		gateway: {
+			async generateChatToolTurn({ contents }) {
+				if (changedRetryRounds.length === 2) {
+					seenRetryErr = contents.at(-1).parts[0].functionResponse.response.error;
+				}
+				return { role: "model", parts: changedRetryRounds.shift() };
+			},
+		},
+	});
+	assert.match(seenRetryErr, /Closest Bestiary matches: Guard Drake \(VGM\)/);
+	assert.equal(changedRetry.actions.length, 1);
+	assert.equal(changedRetry.actions[0].operations.length, 3);
+
+	// 2. Campaign view single-session auto-selection & select_plan_session by display name
+	const campaignRounds = [
+		[call("create_scene", { data: { summary: "Таверна" } })],
+		[{ text: "Сцена додана до єдиної сесії." }],
+	];
+	const autoSelected = await runChatToolTurn({
+		modelName: "test",
+		userPrompt: "Додай сцену",
+		attachmentParts: [],
+		workspace: {
+			workspace: {
+				viewType: "campaign",
+				availableSessions: [{ fileName: "Сесія 1.json", name: "Перша сесія" }],
+			},
+		},
+		readSelectedSession: async (fileName) => ({ fileName, data: { scenes: [] } }),
+		gateway: { generateChatToolTurn: async () => ({ role: "model", parts: campaignRounds.shift() }) },
+	});
+	assert.equal(autoSelected.actions[0].targetSessionFileName, "Сесія 1.json");
+
+	const nameSelectRounds = [
+		[call("select_plan_session", { fileName: "Перша сесія" })],
+		[call("appendNote_session", { note: { title: "План", text: "Текст" } })],
+		[{ text: "Готово." }],
+	];
+	const byNameSelected = await runChatToolTurn({
+		modelName: "test",
+		userPrompt: "Додай нотатку",
+		attachmentParts: [],
+		workspace: {
+			workspace: {
+				viewType: "campaign",
+				availableSessions: [
+					{ fileName: "Сесія 1.json", name: "Перша сесія" },
+					{ fileName: "Сесія 2.json", name: "Друга сесія" },
+				],
+			},
+		},
+		readSelectedSession: async (fileName) => ({ fileName, data: { notes: [] } }),
+		gateway: { generateChatToolTurn: async () => ({ role: "model", parts: nameSelectRounds.shift() }) },
+	});
+	assert.equal(byNameSelected.actions[0].targetSessionFileName, "Сесія 1.json");
+
+	// 3. Linked sceneId pre-check & retryable empty campaign error
+	const linkedSceneRounds = [
+		[call("create_encounter", { data: { name: "Дублікат", sceneId: "sc-busy", monsters: [{ monsterName: "Guard", source: "XMM" }] } })],
+		[call("create_encounter", { data: { name: "Вільна", sceneId: "sc-free", monsters: [{ monsterName: "Guard", source: "XMM" }] } })],
+		[{ text: "Створив у вільній сцені." }],
+	];
+	let seenLinkedErr = "";
+	const linkedTurn = await runChatToolTurn({
+		modelName: "test",
+		userPrompt: "Додай бій",
+		attachmentParts: [],
+		workspace: {
+			currentSession: {
+				fileName: "s1.json",
+				data: {
+					scenes: [
+						{ id: "sc-busy", encounterId: "enc-1" },
+						{ id: "sc-free", encounterId: "" },
+					],
+				},
+			},
+		},
+		gateway: {
+			async generateChatToolTurn({ contents }) {
+				if (linkedSceneRounds.length === 2) {
+					seenLinkedErr = contents.at(-1).parts[0].functionResponse.response.error;
+				}
+				return { role: "model", parts: linkedSceneRounds.shift() };
+			},
+		},
+	});
+	assert.match(seenLinkedErr, /already has linked encounter enc-1/);
+	assert.equal(linkedTurn.actions[0].operations[0].data.sceneId, "sc-free");
+
+	// 4. Exhausted monster-only tag retries self-heal via stripMonsterOnlyTags fallback
+	let monsterTagCount = 0;
+	const strippedFallback = await runChatToolTurn({
+		modelName: "test",
+		userPrompt: "Додай нотатку",
+		attachmentParts: [],
+		workspace: {},
+		language: "uk",
+		gateway: {
+			async generateChatToolTurn() {
+				monsterTagCount += 1;
+				if (monsterTagCount <= 5) {
+					return {
+						role: "model",
+						parts: [call("appendNote_campaign", { note: { title: "Зачіпка", text: "{@actSave wis} {@dc 14}" } })],
+					};
+				}
+				return { role: "model", parts: [{ text: "Нотатку додано." }] };
+			},
+		},
+	});
+	assert.equal(strippedFallback.actions.length, 1);
+	assert.equal(
+		strippedFallback.actions[0].operations[0].note.text,
+		"Рятівний кидок Мудрості КС 14",
+	);
+});
+
+await run("AI patch service and action executor handle cross-scope fallback, session creature updates, and explicit scene links", async () => {
+	const { resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
+	const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.ts");
+	await withTestSlug("ai-patch-fallbacks", async (slug) => {
+		await storage.writeCampaign(slug, { id: "c1", slug, name: "Fallback Test" });
+		await storage.writeEntity(slug, "npc", "old-bartender", {
+			id: "npc-camp",
+			slug: "old-bartender",
+			firstName: "Боб",
+			role: "Трактирник",
+			notes: [{ id: "n-camp", title: "Секрет", text: "Старий текст" }],
+		});
+		await storage.writeSession(slug, "s1.json", {
+			id: "sess-1",
+			name: "Сесія 1",
+			data: {
+				notes: [],
+				npcs: [{ id: "npc-sess", firstName: "Гончар", notes: [] }],
+				locations: [],
+				scenes: [{ id: "sc-1", texts: { summary: "Вхід" }, encounterId: "" }],
+				encounters: [{
+					id: "enc-1",
+					name: "Сутичка",
+					monsters: [{
+						bestiaryRef: { source: "MM", name: "Wolf" },
+						instanceId: "inst-wolf-solo",
+						name: "Злий Вовк",
+						currentHp: 11,
+					}],
+				}],
+			},
+		});
+
+		const deps = {
+			storage,
+			historyWriter: new AiHistoryWriter(),
+			applyAiOperations: aiPatchService.applyAiOperations,
+			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
+			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			fillCurrentTargetIds,
+			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
+			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
+		};
+
+		await storage.withCampaignPreview(slug, async () => {
+			// Cross-scope fallback (says scope: "session" for campaign NPC, scope: "campaign" for session NPC, omit encounterId for encounter-creature, add campaign NPC to encounter, and omit clientId on create_encounter with sceneId)
+			const fallbackPlan = await prepareChatActionCards(deps, {
+				campaignSlug: slug,
+				sessionFileName: "s1.json",
+				autoApply: true,
+				rawActions: [{
+					kind: "diff",
+					typedPlan: true,
+					operations: [
+						resolveChatToolCall({ name: "update_npc", scope: undefined, args: { scope: "session", id: "npc-camp", patch: { trait: "Мовчазний" } } }).operation,
+						resolveChatToolCall({ name: "appendNote_npc", args: { scope: "campaign", id: "npc-sess", note: { title: "Борг", text: "Винен 10 зм" } } }).operation,
+						resolveChatToolCall({ name: "update_encounter_creature", args: { id: "inst-wolf-solo", stats: { name: "Вожак Зграї" } } }).operation,
+						resolveChatToolCall({
+							name: "update_encounter",
+							args: {
+								id: "enc-1",
+								patch: {
+									monsters: [
+										{ instanceId: "inst-wolf-solo" },
+										{ npcId: "npc-camp", monsterName: "Guard", source: "MM" },
+									],
+								},
+							},
+						}).operation,
+					],
+				}],
+			});
+			assert.equal(fallbackPlan.actionCards.length, 1, fallbackPlan.warnings.join(" "));
+			assert.equal(fallbackPlan.actionCards[0].status, "applied");
+			const campNpc = await storage.readEntity(slug, "npc", "old-bartender");
+			assert.equal(campNpc.trait, "Мовчазний");
+			const sessAfter = await storage.readSession(slug, "s1.json");
+			assert.equal(sessAfter.data.npcs[0].notes.some((n) => n.title === "Борг"), true);
+			assert.equal(sessAfter.data.encounters[0].monsters[0].name, "Вожак Зграї");
+			assert.equal(sessAfter.data.encounters[0].monsters[1].npcId, "npc-camp");
+
+			// Multi-session plan referencing campaign npcClientId + encounter without clientId linked to existing scene
+			const multiSession = await prepareChatActionCards(deps, {
+				campaignSlug: slug,
+				autoApply: true,
+				rawActions: [{
+					kind: "diff",
+					typedPlan: true,
+					operations: [
+						resolveChatToolCall({ name: "create_npc", scope: undefined, args: { scope: "campaign", clientId: "camp-npc-new", data: { firstName: "Лицар" } } }).operation,
+						resolveChatToolCall({ name: "create_session", args: { clientId: "s-new-1", data: { name: "Похід 1" } } }).operation,
+						resolveChatToolCall({ name: "create_scene", args: { sessionClientId: "s-new-1", clientId: "sc-new-1", data: { summary: "Застава" } } }).operation,
+						resolveChatToolCall({
+							name: "create_encounter",
+							args: {
+								sessionClientId: "s-new-1",
+								data: {
+									sceneClientId: "sc-new-1",
+									name: "Турнір",
+									monsters: [{ npcClientId: "camp-npc-new", monsterName: "Guard", source: "MM" }],
+								},
+							},
+						}).operation,
+						resolveChatToolCall({ name: "create_session", args: { clientId: "s-new-2", data: { name: "Похід 2" } } }).operation,
+						resolveChatToolCall({ name: "appendNote_session", args: { sessionClientId: "s-new-2", note: { title: "Фінал", text: "Текст" } } }).operation,
+					],
+				}],
+			});
+			assert.equal(multiSession.actionCards.length, 1, multiSession.warnings.join(" "));
+			const createdS1 = await storage.readSession(slug, storage.sessionFileName("Похід 1"));
+			assert.ok(createdS1.data.scenes[0].encounterId);
+			assert.equal(createdS1.data.encounters[0].monsters[0].name, "Лицар");
+		});
+	});
+});
+
+await run("Gemini gateway tool turn, pinned anchors, and new-chat failure cleanup stay reliable", async () => {
+	// 1. generateChatToolTurn stream-parse fallback & MALFORMED_FUNCTION_CALL retry without unhandledRejections
+	let unhandled = null;
+	const onUnhandled = (reason) => { unhandled = reason; };
+	process.on("unhandledRejection", onUnhandled);
+	try {
+		const recoveredCall = { functionCall: { name: "read_workspace", args: { section: "campaign" } } };
+		let generateCalls = 0;
+		const gw = createGeminiGateway({
+			getApiKey: () => "test-key",
+			createClient: () => ({
+				getGenerativeModel: () => ({
+					generateContentStream: async () => ({
+						stream: (async function* () {
+							throw new Error("[GoogleGenerativeAI Error]: Failed to parse stream");
+						})(),
+						response: Promise.reject(new Error("Stream boom")),
+					}),
+					generateContent: async () => {
+						generateCalls += 1;
+						if (generateCalls === 1) {
+							return {
+								response: {
+									candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL", content: { role: "model", parts: [] } }],
+								},
+							};
+						}
+						return {
+							response: {
+								candidates: [{ finishReason: "STOP", content: { role: "model", parts: [recoveredCall] } }],
+							},
+						};
+					},
+				}),
+			}),
+		});
+		const turnRes = await gw.generateChatToolTurn({
+			modelName: "test",
+			declarations: [{ name: "read_workspace" }],
+			contents: [],
+			stream: true,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(unhandled, null);
+		assert.equal(generateCalls, 2);
+		assert.deepEqual(turnRes.parts, [recoveredCall]);
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+	}
+
+	// 2. Pinned anchor takes priority over workspaceContext & failed chatId="new" creates zero orphan chats
+	await withTestSlug("ai-pinned-orphan", async (slug) => {
+		await storage.writeCampaign(slug, { id: "c1", slug, name: "Anchor Camp" });
+		await storage.writeSession(slug, "pinned.json", {
+			id: "sess-pin",
+			name: "Закріплена",
+			data: { scenes: [], notes: [{ id: "pin-note", title: "Pin Marker" }], npcs: [], locations: [], encounters: [] },
+		});
+		await storage.writeSession(slug, "live.json", {
+			id: "sess-live",
+			name: "Поточна",
+			data: { scenes: [], notes: [{ id: "live-note", title: "Live Marker" }], npcs: [], locations: [], encounters: [] },
+		});
+		const chatRepo = createSqliteAiChatRepository({ storage });
+		let failModel = true;
+		let capturedPrompt = "";
+		const commands = createAiChatCommands({
+			chatRepository: chatRepo,
+			storage,
+			aiService: {
+				listAvailableModels: async () => ({
+					models: [{ name: "gemini-2.5-flash", inputTokenLimit: 1000000 }],
+					imageModels: [{ name: "imagen-3" }],
+					defaultModel: "gemini-2.5-flash",
+				}),
+			},
+			geminiGateway: {
+				generateChatToolTurn: async ({ contents }) => {
+					capturedPrompt = String(contents?.[0]?.parts?.[0]?.text || "");
+					if (failModel) throw new Error("Transient model error");
+					return { role: "model", parts: [{ text: "Відповідь по закріпленій сесії." }] };
+				},
+				generateImage: async () => {
+					throw new Error("Image model failure");
+				},
+			},
+			historyWriter: new AiHistoryWriter(),
+			applyAiOperations: aiPatchService.applyAiOperations,
+			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
+			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			filterSessionDataForAiContext,
+			fillCurrentTargetIds,
+			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
+			processGeneratedTextMentions: mentionProcessing.processGeneratedTextMentions,
+			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
+			extractFirstJsonObject,
+			normalizeEscapedNewLines,
+			buildImageParts,
+			buildFileParts,
+			isApiKeyConfigured: () => true,
+		});
+
+		await assert.rejects(
+			() =>
+				commands.sendMessage({
+					campaignSlug: slug,
+					chatId: "new",
+					payload: { content: "Перший збійний запит" },
+				}),
+			/Transient model error/,
+		);
+		assert.deepEqual(await chatRepo.list(slug), []);
+
+		await assert.rejects(
+			() =>
+				commands.generateImage({
+					campaignSlug: slug,
+					chatId: "new",
+					payload: { prompt: "Намалюй замок", modelName: "imagen-3" },
+				}),
+			/Image model failure/,
+		);
+		assert.deepEqual(await chatRepo.list(slug), []);
+
+		failModel = false;
+		const createdTurn = await commands.sendMessage({
+			campaignSlug: slug,
+			chatId: "new",
+			payload: {
+				content: "Що в закріпленій сесії?",
+				anchor: { type: "session", title: "Закріплена", sessionFileName: "pinned.json", pinned: true },
+				workspaceContext: { viewType: "session", campaignSlug: slug, sessionFileName: "live.json" },
+			},
+		});
+		assert.ok(createdTurn.chat.id);
+		assert.equal((await chatRepo.list(slug)).length, 1);
+		assert.match(capturedPrompt, /Pin Marker/);
+		assert.doesNotMatch(capturedPrompt, /Live Marker/);
+	});
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

@@ -901,8 +901,7 @@ export function useAiChatState({
 					: "";
 			const isDifferentSessionMutation = Boolean(
 				updatedSessionFileName &&
-					activeSessionFileName &&
-					updatedSessionFileName !== activeSessionFileName,
+					(!activeSessionFileName || updatedSessionFileName !== activeSessionFileName),
 			);
 
 			if (isDifferentSessionMutation) {
@@ -1027,18 +1026,10 @@ export function useAiChatState({
 			sendAbortRef.current = controller;
 
 			try {
-				let targetChatId = activeSessionRecord?.id;
-				if (!targetChatId || targetChatId === "draft-new") {
-					const created = await aiApi.createAiChat(campaignSlug, {
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: draftAnchor || liveWorkspaceAnchor,
-						language: currentLanguage,
-					});
-					if (!created?.id) throw new Error(lang.t("Failed to create a new chat."));
-					targetChatId = created.id;
-				}
+				const targetChatId =
+					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
+						? activeSessionRecord.id
+						: "new";
 
 				const attachedImages = pendingAttachments.filter((a) => a.kind === "image");
 				const attachedFiles = pendingAttachments.filter((a) => a.kind !== "image");
@@ -1445,18 +1436,10 @@ export function useAiChatState({
 			}));
 
 			try {
-				let targetChatId = activeSessionRecord?.id;
-				if (!targetChatId || targetChatId === "draft-new") {
-					const created = await aiApi.createAiChat(campaignSlug, {
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: draftAnchor || liveWorkspaceAnchor,
-						language: currentLanguage,
-					});
-					if (!created?.id) throw new Error(lang.t("Failed to create a new chat."));
-					targetChatId = created.id;
-				}
+				const targetChatId =
+					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
+						? activeSessionRecord.id
+						: "new";
 
 				const result = await aiApi.generateAiChatImage(campaignSlug, targetChatId, {
 					prompt: trimmed,

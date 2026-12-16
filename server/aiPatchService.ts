@@ -54,6 +54,7 @@ function invalidAiPlan(message: string): Error & { status: number; code: string 
 }
 
 const TYPED_BESTIARY_SOURCE = Symbol("typed Bestiary source");
+const RESOLVED_NOTE_SCOPE = Symbol("resolved note scope");
 const typedSessionRepository = createSqliteSessionRepository(storage);
 const typedSessionCommands = createSessionCommands(typedSessionRepository);
 
@@ -925,6 +926,75 @@ function buildMonsterInstance(
 	return compactBestiaryParticipant(linked);
 }
 
+function parseIndexedMonsterName(rawName: unknown): {
+	baseName: string;
+	baseKey: string;
+	existingNum: number | null;
+} | null {
+	const name = asText(rawName);
+	if (!name) return null;
+	const match = /\s+#(\d+)$/.exec(name);
+	const baseName = match ? name.slice(0, match.index).trim() : name;
+	if (!baseName) return null;
+	return {
+		baseName,
+		baseKey: baseName.toLowerCase(),
+		existingNum: match ? Number(match[1]) : null,
+	};
+}
+
+function autoNumberDuplicateEncounterMonsters(monsters: AnyRecord[]): AnyRecord[] {
+	if (!Array.isArray(monsters) || monsters.length < 2) return monsters;
+	const countsByBaseKey = new Map<string, number>();
+	const usedNumbersByBaseKey = new Map<string, Set<number>>();
+	const parsedEntries = monsters.map((monster) => {
+		if (!monster || typeof monster !== "object" || monster.participantType === "character") {
+			return null;
+		}
+		const parsed = parseIndexedMonsterName(monster.name);
+		if (!parsed) return null;
+		countsByBaseKey.set(parsed.baseKey, (countsByBaseKey.get(parsed.baseKey) || 0) + 1);
+		if (parsed.existingNum !== null) {
+			let used = usedNumbersByBaseKey.get(parsed.baseKey);
+			if (!used) {
+				used = new Set<number>();
+				usedNumbersByBaseKey.set(parsed.baseKey, used);
+			}
+			used.add(parsed.existingNum);
+		}
+		return parsed;
+	});
+
+	const claimedNumbersByBaseKey = new Map<string, Set<number>>();
+	return monsters.map((monster, index) => {
+		const parsed = parsedEntries[index];
+		if (!parsed || (countsByBaseKey.get(parsed.baseKey) || 0) < 2) {
+			return monster;
+		}
+		let claimed = claimedNumbersByBaseKey.get(parsed.baseKey);
+		if (!claimed) {
+			claimed = new Set<number>();
+			claimedNumbersByBaseKey.set(parsed.baseKey, claimed);
+		}
+		if (parsed.existingNum !== null && !claimed.has(parsed.existingNum)) {
+			claimed.add(parsed.existingNum);
+			return monster;
+		}
+		const used = usedNumbersByBaseKey.get(parsed.baseKey) || new Set<number>();
+		let nextNum = 1;
+		while (used.has(nextNum) || claimed.has(nextNum)) {
+			nextNum += 1;
+		}
+		used.add(nextNum);
+		usedNumbersByBaseKey.set(parsed.baseKey, used);
+		claimed.add(nextNum);
+		const nextName = `${parsed.baseName} #${nextNum}`;
+		return monster.bestiaryRef
+			? compactBestiaryParticipant(setLinkedParticipantName(monster, nextName))
+			: { ...monster, name: nextName };
+	});
+}
+
 function normalizeEncounterFromAi(
 	rawEncounter: AnyRecord,
 	bestiaryIndex: Map<string, AnyRecord>,
@@ -940,7 +1010,7 @@ function normalizeEncounterFromAi(
 
 	return {
 		name: asText(rawEncounter?.name) || fallbackName,
-		monsters,
+		monsters: autoNumberDuplicateEncounterMonsters(monsters),
 	};
 }
 
@@ -1049,14 +1119,30 @@ function findByIdentity(
 ): AnyRecord | null {
 	const list = Array.isArray(items) ? items : [];
 	const normalized = normalizeEntityIdentity(identity, type);
-	return (
+	const exact =
 		findIdentityValue(list, normalized.id, (item) => asText(item?.id)) ||
 		findIdentityValue(list, normalized.slug, (item) => asText(item?.slug)) ||
 		findIdentityValue(list, normalized.nameKey, (item) =>
 			getEntityNameKey(type, item),
-		) ||
-		null
+		);
+	if (exact) return exact;
+	if (!normalized.id) return null;
+	const loweredId = normalized.id.toLowerCase();
+	const ciSlugMatch = findIdentityValue(
+		list,
+		loweredId,
+		(item) => asText(item?.slug).toLowerCase(),
 	);
+	if (ciSlugMatch) return ciSlugMatch;
+	const idAsNameKey = getEntityNameKey(type, {
+		name: normalized.id,
+		fullName: normalized.id,
+	});
+	if (!idAsNameKey) return null;
+	const uniqueNameMatches = list.filter(
+		(item) => getEntityNameKey(type, item) === idAsNameKey,
+	);
+	return uniqueNameMatches.length === 1 ? uniqueNameMatches[0] : null;
 }
 
 function getOperationTargetIdentity(
@@ -1356,7 +1442,18 @@ function updateNote(
 	options: AnyRecord = {},
 ): AnyRecord | null {
 	const notes = getNoteList(target);
-	const index = notes.findIndex((note) => asText(note?.id) === asText(noteId));
+	const targetKey = asText(noteId);
+	let index = notes.findIndex((note) => asText(note?.id) === targetKey);
+	if (index < 0 && targetKey) {
+		const needle = targetKey.toLowerCase();
+		const titleMatches: number[] = [];
+		notes.forEach((note, idx) => {
+			if (!note?._aiIgnored && asText(note?.title).toLowerCase() === needle) {
+				titleMatches.push(idx);
+			}
+		});
+		if (titleMatches.length === 1) index = titleMatches[0];
+	}
 	if (index < 0) return null;
 	if (options?.typedPlan) {
 		notes[index] = {
@@ -1377,7 +1474,18 @@ function updateNote(
 
 function deleteNote(target: AnyRecord, noteId: unknown): AnyRecord | null {
 	const notes = getNoteList(target);
-	const index = notes.findIndex((note) => asText(note?.id) === asText(noteId));
+	const targetKey = asText(noteId);
+	let index = notes.findIndex((note) => asText(note?.id) === targetKey);
+	if (index < 0 && targetKey) {
+		const needle = targetKey.toLowerCase();
+		const titleMatches: number[] = [];
+		notes.forEach((note, idx) => {
+			if (!note?._aiIgnored && asText(note?.title).toLowerCase() === needle) {
+				titleMatches.push(idx);
+			}
+		});
+		if (titleMatches.length === 1) index = titleMatches[0];
+	}
 	if (index < 0) return null;
 	const [deleted] = notes.splice(index, 1);
 	return deleted;
@@ -2588,14 +2696,38 @@ function createEntityOperationRoute(
 	return handler ? { type, handler } : null;
 }
 
-function applyEntityOperation(
+async function applyEntityOperation(
 	state: AnyRecord,
 	operation: AnyRecord,
 	options: AnyRecord,
-): Promise<AnyRecord | null> | null {
+): Promise<AnyRecord | null> {
 	const route = createEntityOperationRoute(state, operation);
-	return route
-		? route.handler(state, operation, route.type, options)
+	if (!route) return null;
+	const primaryResult = await route.handler(state, operation, route.type, options);
+	if (primaryResult) return primaryResult;
+	if (isMoveScopeOperation(operation) || route.type === "characters") {
+		return null;
+	}
+	const opName = asText(operation?.op).toLowerCase();
+	if (opName !== "update" && opName !== "delete") {
+		return null;
+	}
+	const defaultScope = getDefaultEntityOperationScope(state, route.type);
+	const primaryScope = operationScope(
+		operation,
+		defaultScope,
+		state.clientIdMap as Map<string, AnyRecord>,
+	);
+	const alternateScope =
+		primaryScope === "session" && state.campaignSlug && state.campaignSlug !== "bestiary"
+			? "campaign"
+			: primaryScope === "campaign" && state.sessionData
+				? "session"
+				: "";
+	if (!alternateScope) return null;
+	const alternateHandler = getScopedEntityOperationHandler(route.type, alternateScope);
+	return alternateHandler
+		? alternateHandler(state, operation, route.type, options)
 		: null;
 }
 
@@ -2607,7 +2739,16 @@ function findScene(
 	const scenes = getSessionScenes(sessionData);
 	const identity = getOperationTargetIdentity(operation, clientIdMap);
 	const id = asText(identity.id);
-	return scenes.find((scene) => asText(scene.id) === id) || null;
+	const exact = scenes.find((scene) => asText(scene.id) === id);
+	if (exact) return exact;
+	const nameNeedle = asText(identity.name || id).toLowerCase();
+	if (!nameNeedle) return null;
+	const titleMatches = scenes.filter(
+		(scene) =>
+			asText(scene?.name).toLowerCase() === nameNeedle ||
+			asText(scene?.texts?.summary).toLowerCase() === nameNeedle,
+	);
+	return titleMatches.length === 1 ? titleMatches[0] : null;
 }
 
 function getSceneOperationContext(
@@ -2875,9 +3016,13 @@ function findEncounterById(
 	id: string,
 ): AnyRecord | null {
 	if (!id) return null;
-	return (
-		encounters.find((encounter) => asText(encounter.id) === id) || null
+	const exact = encounters.find((encounter) => asText(encounter.id) === id);
+	if (exact) return exact;
+	const needle = id.toLowerCase();
+	const nameMatches = encounters.filter(
+		(encounter) => asText(encounter?.name).toLowerCase() === needle,
 	);
+	return nameMatches.length === 1 ? nameMatches[0] : null;
 }
 
 async function prepareEncounterOperationContext(
@@ -2886,11 +3031,16 @@ async function prepareEncounterOperationContext(
 ): Promise<AnyRecord> {
 	const encounters = getSessionEncounters(state.sessionData as AnyRecord);
 	const targetId = getEncounterOperationTargetId(state, operation);
+	const campaignNpcs =
+		state.campaignSlug && state.campaignSlug !== "bestiary"
+			? await storage.listEntities(String(state.campaignSlug), "npc").catch(() => [])
+			: [];
 	return {
 		state,
 		operation,
 		sessionData: state.sessionData,
 		encounters,
+		campaignNpcs,
 		existing: findEncounterById(encounters, targetId),
 		bestiaryIndex: await storage.getBestiaryIndex(),
 	};
@@ -3064,7 +3214,12 @@ function resolveTypedEncounterParticipants(
 		const npcs = (state.sessionData as AnyRecord)?.data?.npcs as
 			| AnyRecord[]
 			| undefined;
-		const npc = id === undefined ? null : findByIdentity(npcs, { id }, "npc");
+		const campaignNpcs = context.campaignNpcs as AnyRecord[] | undefined;
+		const npc =
+			id === undefined
+				? null
+				: findByIdentity(npcs, { id }, "npc") ||
+					findByIdentity(campaignNpcs, { id }, "npc");
 		if (!npc) {
 			throw invalidAiPlan(
 				"The encounter NPC does not belong to this session.",
@@ -3283,22 +3438,24 @@ function applyEncounterUpdate(context: AnyRecord): AnyRecord | null {
 		: fallbackName;
 	existing.name = nextName;
 	if (Array.isArray(patch.monsters)) {
-		existing.monsters = reconcileEncounterMonsters(
-			(state.typedPlan
-				? resolveTypedEncounterParticipants(
-						context,
-						patch.monsters,
-						(existing.monsters as AnyRecord[]) || [],
-					)
-				: patch.monsters) as AnyRecord[],
-			existing.monsters,
-			context.bestiaryIndex as Map<string, AnyRecord>,
-			{
-				allowEncounterCreatureEditing:
-					(state.permissions as AnyRecord)
-						.allowEncounterCreatureEditing !== false,
-				requireInstanceId: Boolean(state.typedPlan),
-			},
+		existing.monsters = autoNumberDuplicateEncounterMonsters(
+			reconcileEncounterMonsters(
+				(state.typedPlan
+					? resolveTypedEncounterParticipants(
+							context,
+							patch.monsters,
+							(existing.monsters as AnyRecord[]) || [],
+						)
+					: patch.monsters) as AnyRecord[],
+				existing.monsters,
+				context.bestiaryIndex as Map<string, AnyRecord>,
+				{
+					allowEncounterCreatureEditing:
+						(state.permissions as AnyRecord)
+							.allowEncounterCreatureEditing !== false,
+					requireInstanceId: Boolean(state.typedPlan),
+				},
+			),
 		);
 	}
 	return { type: "encounter", saved: existing };
@@ -3342,6 +3499,44 @@ const ENCOUNTER_CREATURE_PROTECTED_FIELDS = Object.freeze([
 	"imageUrl",
 ]);
 
+function resolveEncounterForCreature(
+	state: AnyRecord,
+	operation: AnyRecord,
+): AnyRecord | null {
+	const encounters = getSessionEncounters(state.sessionData as AnyRecord);
+	const explicitId = asText(
+		(state.typedPlan && operation.encounterId) || state.encounterId,
+	);
+	if (explicitId) {
+		return findEncounterById(encounters, explicitId);
+	}
+	const targetId = getEncounterCreatureTargetId(operation);
+	if (!targetId) return null;
+	const byInstance = encounters.filter((encounter) => {
+		const monsters = Array.isArray(encounter?.monsters)
+			? (encounter.monsters as AnyRecord[])
+			: [];
+		return monsters.some((monster) =>
+			isEncounterCreatureTarget(monster, targetId),
+		);
+	});
+	if (byInstance.length === 1) return byInstance[0];
+	if (byInstance.length > 1) return null;
+
+	const needle = targetId.toLowerCase();
+	const byName = encounters.filter((encounter) => {
+		const monsters = Array.isArray(encounter?.monsters)
+			? (encounter.monsters as AnyRecord[])
+			: [];
+		return monsters.some(
+			(monster) =>
+				monster?.participantType !== "character" &&
+				asText(monster?.name).toLowerCase() === needle,
+		);
+	});
+	return byName.length === 1 ? byName[0] : null;
+}
+
 function canApplyEncounterCreatureOperation(
 	state: AnyRecord,
 	operation: AnyRecord,
@@ -3358,9 +3553,10 @@ function canApplyEncounterCreatureOperation(
 		);
 		return false;
 	}
-	if (
-		!asText((state.typedPlan && operation.encounterId) || state.encounterId)
-	) {
+	const hasExplicitEncounter = Boolean(
+		asText((state.typedPlan && operation.encounterId) || state.encounterId),
+	);
+	if (!hasExplicitEncounter && !resolveEncounterForCreature(state, operation)) {
 		(state.warnings as string[]).push(
 			`Skipped encounter creature ${operation.op}; no encounter target.`,
 		);
@@ -3526,10 +3722,27 @@ function replaceEncounterCreatureTargets(
 	const hasInstanceMatch = monsters.some((monster) =>
 		isEncounterCreatureTarget(monster, targetId),
 	);
-	const isMatch =
+	let isMatch: (monster: AnyRecord, targetId: string) => boolean =
 		requireInstanceId || hasInstanceMatch
 			? isEncounterCreatureTarget
 			: isEncounterCreatureIdFallbackTarget;
+	if (!hasInstanceMatch && targetId) {
+		const hasFallbackIdMatch =
+			!requireInstanceId &&
+			monsters.some((monster) => isEncounterCreatureIdFallbackTarget(monster, targetId));
+		if (!hasFallbackIdMatch) {
+			const needle = targetId.toLowerCase();
+			const nameMatches = monsters.filter(
+				(monster) =>
+					monster?.participantType !== "character" &&
+					asText(monster?.name).toLowerCase() === needle,
+			);
+			if (nameMatches.length === 1) {
+				const matchedRef = nameMatches[0];
+				isMatch = (monster) => monster === matchedRef;
+			}
+		}
+	}
 	let saved: AnyRecord | null = null;
 	const nextMonsters = monsters.map((monster) => {
 		if (!isMatch(monster, targetId)) return monster;
@@ -3549,11 +3762,7 @@ async function applyEncounterCreatureUpdate(
 	state: AnyRecord,
 	operation: AnyRecord,
 ): Promise<AnyRecord | null> {
-	const encounters = getSessionEncounters(state.sessionData as AnyRecord);
-	const encounter = findEncounterById(
-		encounters,
-		asText((state.typedPlan && operation.encounterId) || state.encounterId),
-	);
+	const encounter = resolveEncounterForCreature(state, operation);
 	const targetId = getEncounterCreatureTargetId(operation);
 	const patch = getEncounterCreaturePatch(operation);
 	if (!encounter || !targetId || Object.keys(patch).length === 0) return null;
@@ -3779,10 +3988,31 @@ async function applyNoteOperation(
 	options: AnyRecord,
 ): Promise<AnyRecord | null> {
 	const context = await prepareNoteTargetContext(state, operation);
-	const target = resolveNoteTarget(state, operation, context);
+	let target = resolveNoteTarget(state, operation, context);
+	if (!target && context.type && context.type !== "characters") {
+		if (context.scope === "campaign" && state.sessionData) {
+			const sessionTarget = getSessionEntityNoteTarget(state, context);
+			if (sessionTarget) {
+				target = sessionTarget;
+				context.scope = "session";
+			}
+		} else if (
+			context.scope === "session" &&
+			state.campaignSlug &&
+			state.campaignSlug !== "bestiary"
+		) {
+			const campaignTarget = getCampaignEntityNoteTarget(state, context);
+			if (campaignTarget) {
+				target = campaignTarget;
+				context.scope = "campaign";
+			}
+		}
+	}
 	if (!target) return null;
 	const result = applyNoteMutation(target, operation, options);
+	if (!result) return null;
 	await persistCampaignEntityNote(state, context, target, result);
+	(result as Record<symbol, unknown>)[RESOLVED_NOTE_SCOPE] = context.scope;
 	return result;
 }
 
@@ -4011,9 +4241,20 @@ function resolveMonsterMutationIndex(
 ): number {
 	const monsters = state.monsters as AnyRecord[];
 	if (!state.typedPlan) return findMonsterOperationIndex(monsters, operation);
-	const index = findMonsterIndexById(monsters, asText(operation.id));
-	if (index < 0) throw invalidAiPlan("The custom monster ID was not found.");
-	return index;
+	const targetId = asText(operation.id);
+	const index = findMonsterIndexById(monsters, targetId);
+	if (index >= 0) return index;
+	if (targetId) {
+		const needle = targetId.toLowerCase();
+		const nameMatches: number[] = [];
+		monsters.forEach((monster, idx) => {
+			if (asText(monster?.name).toLowerCase() === needle) {
+				nameMatches.push(idx);
+			}
+		});
+		if (nameMatches.length === 1) return nameMatches[0];
+	}
+	throw invalidAiPlan("The custom monster ID was not found.");
 }
 
 function applyMonsterDelete(state: AnyRecord, operation: AnyRecord): void {
@@ -4195,6 +4436,7 @@ function createAiOperationState({
 	permissions,
 	campaignMeta,
 	sessionData,
+	sharedClientIdMap,
 }: {
 	operations: AnyRecord[];
 	campaignSlug: string;
@@ -4204,6 +4446,7 @@ function createAiOperationState({
 	permissions: AnyRecord;
 	campaignMeta: AnyRecord | null;
 	sessionData: AnyRecord | null;
+	sharedClientIdMap?: Map<string, AnyRecord>;
 }): AnyRecord {
 	return {
 		campaignSlug,
@@ -4211,7 +4454,7 @@ function createAiOperationState({
 		createdSessionFile: null,
 		sessionData,
 		campaignMeta,
-		clientIdMap: new Map<string, AnyRecord>(),
+		clientIdMap: sharedClientIdMap || new Map<string, AnyRecord>(),
 		defaultEntityScope: getDefaultEntityScope(sessionFile, entityScope),
 		encounterId,
 		permissions,
@@ -4267,7 +4510,11 @@ function getNoteOperationOutcome(
 ): OperationOutcome {
 	if (!result) return operationOutcome(false);
 	const entity = asText(operation.entity).toLowerCase();
-	const scope = getNoteOperationScope(state, operation, entity);
+	const resolvedScope = (result as Record<symbol, unknown>)[RESOLVED_NOTE_SCOPE];
+	const scope =
+		typeof resolvedScope === "string" && resolvedScope
+			? resolvedScope
+			: getNoteOperationScope(state, operation, entity);
 	return operationOutcome(
 		true,
 		entity === "campaign",
@@ -4556,6 +4803,7 @@ async function applyAiOperations({
 	simplifiedNotes = false,
 	permissions = {},
 	typedPlan = false,
+	sharedClientIdMap,
 }: {
 	payload?: AnyRecord | null;
 	campaignSlug?: string;
@@ -4565,6 +4813,7 @@ async function applyAiOperations({
 	simplifiedNotes?: boolean;
 	permissions?: AnyRecord;
 	typedPlan?: boolean;
+	sharedClientIdMap?: Map<string, AnyRecord>;
 	[key: string]: unknown;
 }): Promise<AnyRecord> {
 	const safeSlug = String(campaignSlug || "");
@@ -4577,6 +4826,7 @@ async function applyAiOperations({
 		entityScope: String(entityScope || ""),
 		encounterId,
 		permissions,
+		sharedClientIdMap,
 		...targets,
 	});
 	state.typedPlan = typedPlan;

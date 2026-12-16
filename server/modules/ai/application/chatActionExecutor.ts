@@ -1247,6 +1247,30 @@ function buildGeneratedOperationPayload({
 }
 
 function addExplicitEncounterSceneLinks(operations: AnyRecord[]): AnyRecord[] {
+	const usedClientIds = new Set(
+		operations.map((op) => asText(op?.clientId)).filter(Boolean),
+	);
+	let autoIdx = 1;
+	const allocateEncounterClientId = (): string => {
+		while (usedClientIds.has(`enc-auto-${autoIdx}`)) {
+			autoIdx += 1;
+		}
+		const cid = `enc-auto-${autoIdx}`;
+		usedClientIds.add(cid);
+		return cid;
+	};
+	const existingSceneLinkedEncounterIds = new Set<string>();
+	for (const op of operations) {
+		if (
+			(op.entity === "scene" || op.entity === "scenes") &&
+			(op.op === "create" || op.op === "update")
+		) {
+			const opData = isObject(op.data) ? op.data : undefined;
+			const opPatch = isObject(op.patch) ? op.patch : undefined;
+			const encRef = asText(opData?.encounterClientId || opPatch?.encounterClientId);
+			if (encRef) existingSceneLinkedEncounterIds.add(encRef);
+		}
+	}
 	return operations.flatMap((operation) => {
 		if (operation.op !== "create" || operation.entity !== "encounter") {
 			return [operation];
@@ -1254,14 +1278,22 @@ function addExplicitEncounterSceneLinks(operations: AnyRecord[]): AnyRecord[] {
 		const opData = isObject(operation.data) ? operation.data : {};
 		const { sceneId, sceneClientId } = opData;
 		if (!sceneId && !sceneClientId) return [operation];
+		const cid = asText(operation.clientId) || allocateEncounterClientId();
+		const normalizedOp =
+			asText(operation.clientId) === cid
+				? operation
+				: { ...operation, clientId: cid };
+		if (existingSceneLinkedEncounterIds.has(cid)) {
+			return [normalizedOp];
+		}
 		return [
-			operation,
+			normalizedOp,
 			{
 				op: "update",
 				entity: "scene",
 				scope: "session",
 				...(sceneId ? { id: sceneId } : { targetClientId: sceneClientId }),
-				patch: { encounterClientId: operation.clientId },
+				patch: { encounterClientId: cid },
 			},
 		];
 	});
@@ -1277,9 +1309,11 @@ function groupNewSessions(operations: AnyRecord[]): AnyRecord[][] {
 		throw new Error("Each new session needs a unique clientId.");
 	}
 	const campaign: AnyRecord[] = [];
+	const campaignClientIds = new Set<unknown>();
 	const owners = new Map<unknown, string>();
 	for (const op of operations) {
 		if (!operationsRequireSession([op])) {
+			if (op.clientId) campaignClientIds.add(op.clientId);
 			campaign.push(op);
 			continue;
 		}
@@ -1296,7 +1330,7 @@ function groupNewSessions(operations: AnyRecord[]): AnyRecord[][] {
 			data.sceneClientId,
 			data.encounterClientId,
 			...monsters.map((item) => item.npcClientId),
-		].filter(Boolean);
+		].filter((ref) => Boolean(ref) && !campaignClientIds.has(ref));
 		const id = isSessionCreateOperation(op)
 			? String(op.clientId)
 			: String(op.sessionClientId || owners.get(refs[0]) || "");
@@ -1425,31 +1459,43 @@ export async function prepareChatActionCards(
 			campaignSlug !== "bestiary" &&
 			operationsRequireSession(rawOps)
 		) {
-			if (raw.typedPlan) {
-				warnings.push(
-					isUkrainianLanguage(language)
-						? "Вкажіть сесію для цієї зміни."
-						: "Select a session for this change.",
-				);
-				continue;
-			}
 			if (!cachedSessions) {
 				cachedSessions =
 					typeof storage.listSessions === "function"
 						? await storage.listSessions(campaignSlug).catch(() => [])
 						: [];
 			}
-			if (Array.isArray(cachedSessions) && cachedSessions.length > 0) {
-				const lastSession = cachedSessions[cachedSessions.length - 1];
-				effectiveSessionFileName = asText(lastSession?.fileName);
-			}
-			if (!effectiveSessionFileName) {
-				warnings.push(
-					isUkrainianLanguage(language)
-						? "У кампанії ще немає жодної сесії — спочатку створіть сесію, щоб додати сцену або сутичку."
-						: "This campaign has no sessions yet — create a session first to add a scene or encounter.",
-				);
-				continue;
+			if (raw.typedPlan) {
+				if (Array.isArray(cachedSessions) && cachedSessions.length === 1) {
+					effectiveSessionFileName = asText(cachedSessions[0]?.fileName);
+				} else if (!Array.isArray(cachedSessions) || cachedSessions.length === 0) {
+					warnings.push(
+						isUkrainianLanguage(language)
+							? "У кампанії ще немає жодної сесії — спочатку створіть сесію, щоб додати сцену або сутичку."
+							: "This campaign has no sessions yet — create a session first to add a scene or encounter.",
+					);
+					continue;
+				} else {
+					warnings.push(
+						isUkrainianLanguage(language)
+							? "Вкажіть сесію для цієї зміни."
+							: "Select a session for this change.",
+					);
+					continue;
+				}
+			} else {
+				if (Array.isArray(cachedSessions) && cachedSessions.length > 0) {
+					const lastSession = cachedSessions[cachedSessions.length - 1];
+					effectiveSessionFileName = asText(lastSession?.fileName);
+				}
+				if (!effectiveSessionFileName) {
+					warnings.push(
+						isUkrainianLanguage(language)
+							? "У кампанії ще немає жодної сесії — спочатку створіть сесію, щоб додати сцену або сутичку."
+							: "This campaign has no sessions yet — create a session first to add a scene or encounter.",
+					);
+					continue;
+				}
 			}
 		}
 
@@ -1531,10 +1577,12 @@ export async function prepareChatActionCards(
 						aiResponses: [],
 					}
 				: await storage.exportCampaignBundle(campaignSlug);
+		const sharedClientIdMap = new Map<string, AnyRecord>();
 		const executeOperations = (payload = generatedPayload) =>
 			applyAiOperations({
 				payload,
 				...(raw.typedPlan ? { typedPlan: true } : {}),
+				...(raw.typedPlan && normalizedGroups.length > 1 ? { sharedClientIdMap } : {}),
 				campaignSlug,
 				sessionFile: effectiveSessionFileName || null,
 				encounterId: effectiveEncounterId ?? null,
