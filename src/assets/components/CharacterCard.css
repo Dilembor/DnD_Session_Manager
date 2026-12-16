@@ -13,11 +13,6 @@
     will-change: transform, box-shadow;
 }
 
-.CharacterCard:hover {
-    border-color: color-mix(in srgb, var(--accent), transparent 60%);
-    box-shadow: var(--shadow-sm);
-}
-
 .CharacterCard.is_collapsed:hover {
     transform: var(--anim-hover-lift);
 }
