@@ -13,6 +13,7 @@ import {
 	parseAiResponseText,
 	stripOuterJsonFence,
 } from "./modules/ai/application/parseAiResponse.ts";
+import { generateOllamaText, listOllamaModels } from "./modules/ai/infrastructure/ollamaGateway.ts";
 import { geminiGateway } from "./modules/ai/infrastructure/geminiGateway.ts";
 import {
 	buildFileParts,
@@ -89,7 +90,13 @@ function toModelDescriptor(model: Record<string, unknown>): ModelDescriptor {
 	};
 }
 
-async function listAvailableModels({
+async function listAvailableModels(options: { forceRefresh?: boolean } = {}): Promise<AvailableModelsResult> {
+	const { ollamaModel } = await storage.readSettings();
+	if (typeof ollamaModel === "string" && ollamaModel) return listOllamaModels(ollamaModel);
+	return listGeminiModels(options);
+}
+
+async function listGeminiModels({
 	forceRefresh = false,
 }: { forceRefresh?: boolean } = {}): Promise<AvailableModelsResult> {
 	const now = Date.now();
@@ -320,7 +327,8 @@ async function generateContent({
 		Array.isArray(attachedFiles) ? attachedFiles : [],
 	);
 	const attachmentParts = [...imageParts, ...fileParts];
-	const text = await geminiGateway.generateText({
+	const generateText = availableModels.source === "ollama" ? generateOllamaText : geminiGateway.generateText;
+	const text = await generateText({
 		modelName: selectedModel,
 		systemInstruction,
 		useJsonResponse: useKey !== "prompt" && useKey !== "image",

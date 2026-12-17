@@ -51,6 +51,7 @@ import {
 	buildImageParts,
 } from "../infrastructure/attachmentParts.ts";
 import { createEnvApiKeyStore } from "../infrastructure/envApiKeyStore.ts";
+import { generateOllamaText } from "../infrastructure/ollamaGateway.ts";
 import { geminiGateway } from "../infrastructure/geminiGateway.ts";
 import { createLegacyAiHistoryChatMigration } from "../infrastructure/legacyAiHistoryChatMigration.ts";
 import { createSqliteAiChatRepository } from "../infrastructure/sqliteAiChatRepository.ts";
@@ -82,12 +83,16 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	storage,
 	chatRepository: aiChatRepository,
 });
+async function isTextProviderConfigured() {
+	return Boolean(process.env.GEMINI_API_KEY || (await storage.readSettings()).ollamaModel);
+}
 const aiChatCommands = createAiChatCommands({
 	chatRepository: aiChatRepository,
 	legacyMigration: legacyAiHistoryChatMigration,
 	storage,
 	aiService,
 	geminiGateway,
+	ollamaGateway: { generateText: generateOllamaText, generateTextStream: generateOllamaText },
 	historyWriter: aiHistoryWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -102,7 +107,7 @@ const aiChatCommands = createAiChatCommands({
 	normalizeEscapedNewLines,
 	buildImageParts,
 	buildFileParts,
-	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
+	isTextProviderConfigured,
 });
 const encounterLocalMonsterAiFlow = new EncounterLocalMonsterAiFlow({
 	historyWriter: aiHistoryWriter,
@@ -170,7 +175,7 @@ const generateAiRequest = createGenerateAiRequest({
 	generateBestiaryImagePrompt,
 	generateCampaignContent,
 	historyWriter: aiHistoryWriter,
-	isApiKeyConfigured: () => Boolean(process.env.GEMINI_API_KEY),
+	isApiKeyConfigured: isTextProviderConfigured,
 	readSettings: () => storage.readSettings(),
 });
 const saveGeminiApiKey = createSaveGeminiApiKey({

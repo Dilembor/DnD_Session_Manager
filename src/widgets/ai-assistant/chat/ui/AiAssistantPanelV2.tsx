@@ -512,7 +512,7 @@ export default function AiAssistantPanelV2({
 							ariaLabel={
 								isImageModelSelectionActive ? lang.t("Select image model") : undefined
 							}
-							useFallbackModels={!isImageModelSelectionActive}
+							useFallbackModels={!isImageModelSelectionActive && !selectedModel.startsWith("ollama/")}
 						/>
 					}
 				/>

@@ -16,6 +16,7 @@ export async function loadAiModelOptions({
 	try {
 		const result = await aiApi.listAiModels();
 		if (!result) throw new Error("AI model list response was empty.");
+		if (result.source === "ollama" && result.error) throw new Error(result.error);
 		const models = Array.isArray(result.models) ? result.models : [];
 		setAiModels(models);
 		setSelectedAiModel(

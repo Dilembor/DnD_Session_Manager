@@ -32902,6 +32902,106 @@ await run(
 	},
 );
 
+await run("Ollama downloads arbitrary local tags and reports progress and failures", async () => {
+	const { isOllamaPullName, pullOllamaModel } = require("../server/modules/ai/infrastructure/ollamaGateway.ts");
+	const name = "team/novel-llm:7b-instruct-q4_K_M";
+	for (const valid of ["qwen3:14b", name, "llama3.2"]) assert.equal(isOllamaPullName(valid), true);
+	for (const invalid of ["", "a:cloud", "a:7b-cloud", "../x", "https://example.com", "a;cmd", null]) {
+		assert.equal(isOllamaPullName(invalid), false);
+	}
+	const originalFetch = globalThis.fetch;
+	const controller = new AbortController();
+	try {
+		const progress = [];
+		globalThis.fetch = async (url, options) => {
+			assert.equal(url, "http://127.0.0.1:11434/api/pull");
+			assert.equal(options.signal, controller.signal);
+			assert.deepEqual(JSON.parse(options.body), { model: name, stream: true });
+			return new Response('{"completed":7,"total":10}\n{"status":"success"}\n');
+		};
+		await pullOllamaModel(name, controller.signal, (item) => progress.push(item));
+		assert.deepEqual(progress, [{ completed: 7, total: 10 }]);
+		globalThis.fetch = async () => Response.json({ error: "missing model" });
+		await assert.rejects(pullOllamaModel(name, controller.signal, () => {}), /missing model/);
+		globalThis.fetch = async () => Response.json({ status: "pulling" });
+		await assert.rejects(pullOllamaModel(name, controller.signal, () => {}), /Incomplete/);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+await run("Ollama settings select local generation without cloud fallback", async () => {
+	const originalFetch = globalThis.fetch;
+	const previous = await storage.readSettings();
+	const modelName = "ollama/qwen3:8b";
+	try {
+		await storage.updateSettings({ ollamaModel: modelName });
+		assert.equal((await storage.readSettings()).ollamaModel, modelName);
+		const urls = [];
+		globalThis.fetch = async (url) => {
+			urls.push(String(url));
+			return Response.json({ models: [
+				{ name: "embed", capabilities: ["embedding"] },
+				{ name: "cloud-model:cloud" },
+				{ name: "remote", remote_host: "example.com" },
+				{ name: "qwen3:8b", capabilities: ["completion"] },
+			] });
+		};
+		const catalog = await aiService.listAvailableModels();
+		assert.deepEqual(urls, ["http://127.0.0.1:11434/api/tags"]);
+		assert.deepEqual(catalog.models.map((item) => item.name), [modelName]);
+		assert.equal(selectAiModel(catalog), modelName);
+		assert.throws(() => selectAiModel(catalog, "gemini-test"), /Ollama/);
+		globalThis.fetch = async () => { throw new Error("offline"); };
+		const unavailable = await aiService.listAvailableModels();
+		assert.equal(unavailable.source, "ollama");
+		assert.throws(() => selectAiModel(unavailable), /Cannot connect to Ollama/);
+		await storage.updateSettings({ ollamaModel: "" });
+		assert.equal((await storage.readSettings()).ollamaModel, undefined);
+	} finally {
+		globalThis.fetch = originalFetch;
+		await storage.updateSettings({ ollamaModel: previous.ollamaModel });
+	}
+});
+
+await run("Ollama streams split UTF-8 JSON and rejects incomplete replies", async () => {
+	const { generateOllamaText } = require("../server/modules/ai/infrastructure/ollamaGateway.ts");
+	const originalFetch = globalThis.fetch;
+	const chunks = [];
+	const input = {
+		modelName: "ollama/qwen3:8b",
+		systemInstruction: "system",
+		userPrompt: "Привіт",
+		useJsonResponse: true,
+		onChunk: (delta, full) => chunks.push([delta, full]),
+	};
+	try {
+		globalThis.fetch = async (url, options) => {
+			assert.equal(url, "http://127.0.0.1:11434/api/chat");
+			const request = JSON.parse(options.body);
+			assert.equal(request.model, "qwen3:8b");
+			assert.equal(request.stream, true);
+			assert.equal(request.format, "json");
+			assert.equal(request.messages[1].content, "Привіт");
+			const bytes = Buffer.from('{"message":{"content":"Ї"}}\n{"message":{"content":"жак"},"done":true}');
+			const split = bytes.indexOf("Ї") + 1;
+			return new Response(new ReadableStream({
+				start(controller) {
+					controller.enqueue(bytes.subarray(0, split));
+					controller.enqueue(bytes.subarray(split));
+					controller.close();
+				},
+			}));
+		};
+		assert.equal(await generateOllamaText(input), "Їжак");
+		assert.deepEqual(chunks, [["Ї", "Ї"], ["жак", "Їжак"]]);
+		globalThis.fetch = async () => Response.json({ message: { content: "partial" } });
+		await assert.rejects(generateOllamaText(input), /Incomplete Ollama/);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
 await run("AI model discovery filters and ranks current models", async () => {
 	const expectedCatalog = [
 		"gemini-3.8-flash",

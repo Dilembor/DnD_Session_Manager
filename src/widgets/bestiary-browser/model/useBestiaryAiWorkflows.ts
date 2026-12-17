@@ -96,6 +96,15 @@ export function useBestiaryAiWorkflows({
 	}, []);
 
 	useEffect(() => {
+		function resetModels() {
+			setAiModels([]);
+			setSelectedAiModel("");
+		}
+		window.addEventListener("prm:ai-model-changed", resetModels);
+		return () => window.removeEventListener("prm:ai-model-changed", resetModels);
+	}, []);
+
+	useEffect(() => {
 		if (!aiEditingMonster || aiModels.length > 0) return;
 		loadAiModelOptions({
 			setAiModels,

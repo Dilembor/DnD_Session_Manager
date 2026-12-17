@@ -317,7 +317,11 @@ export function useAiChatState({
 	// Composer & model states
 	const [inputValue, setInputValue] = useState("");
 	const [rawApiModels, setRawApiModels] = useState<AiModelDescriptor[]>([]);
-	const [selectedModel, setSelectedModelState] = useState<string>(DEFAULT_AI_MODEL);
+	const [requestedModel, setSelectedModelState] = useState<string>(DEFAULT_AI_MODEL);
+	const [localModel, setLocalModel] = useState("");
+	const selectedModel = localModel
+		? (rawApiModels.some((item) => item.name === requestedModel) ? requestedModel : localModel)
+		: requestedModel.startsWith("ollama/") ? rawApiModels[0]?.name || DEFAULT_AI_MODEL : requestedModel;
 	const [rawApiImageModels, setRawApiImageModels] = useState<AiModelDescriptor[]>([]);
 	const [selectedImageModel, setSelectedImageModel] = useState<string>("");
 	const [autoApply, setAutoApplyState] = useState<boolean>(false);
@@ -328,8 +332,8 @@ export function useAiChatState({
 	const currentLanguage = runtime.currentLanguage || lang.getLanguage() || "en";
 
 	const availableModels = useMemo(
-		() => mapApiModelsToOptions(rawApiModels),
-		[rawApiModels, currentLanguage],
+		() => localModel && !rawApiModels.length ? [] : mapApiModelsToOptions(rawApiModels),
+		[rawApiModels, localModel, currentLanguage],
 	);
 	const availableImageModels = useMemo(
 		() => mapImageModelsToOptions(rawApiImageModels),
@@ -367,12 +371,19 @@ export function useAiChatState({
 		useState<CompactContextFeedback | null>(null);
 	const contextPreviewReqIdRef = useRef(0);
 
-	// Load available models on mount
+	const modelRequestId = useRef(0);
 	const loadModels = useCallback(async () => {
 		try {
+			const requestId = ++modelRequestId.current;
 			const result = await aiApi.listAiModels();
+			if (requestId !== modelRequestId.current) return;
 			const models = Array.isArray(result?.models) ? result.models : [];
 			setRawApiModels(models);
+			setLocalModel(result?.source === "ollama" ? result.defaultModel : "");
+			if (result?.source === "ollama") {
+				setSelectedModelState(result.defaultModel);
+				setErrorMessage(result.error ? lang.t(result.error) : null);
+			}
 			const imageModels = Array.isArray(result?.imageModels) ? result.imageModels : [];
 			setRawApiImageModels(imageModels);
 			if (imageModels.length > 0) {
@@ -382,7 +393,7 @@ export function useAiChatState({
 			}
 			const keyMissing = result?.source === "fallback" && models.length === 0;
 			setIsApiKeyMissing(keyMissing);
-			if (models.length > 0 && result) {
+			if (models.length > 0 && result && result.source !== "ollama") {
 				const preferred = result.defaultModel || models[0].name;
 				setSelectedModelState((prev) =>
 					models.some((m) => m.name === prev) ? prev : preferred,
@@ -395,6 +406,8 @@ export function useAiChatState({
 
 	useEffect(() => {
 		void loadModels();
+		window.addEventListener("prm:ai-model-changed", loadModels);
+		return () => window.removeEventListener("prm:ai-model-changed", loadModels);
 	}, [loadModels]);
 
 	// Load chats when active campaign changes
@@ -443,7 +456,7 @@ export function useAiChatState({
 					if (cancelled || !latest) return;
 					const converted = toFrontendSession(latest);
 					setActiveSessionRecord(converted);
-					if (converted.model) setSelectedModelState(converted.model);
+					if (converted.model && !converted.model.startsWith("ollama/")) setSelectedModelState(converted.model);
 					setAutoApplyState(Boolean(converted.autoApply));
 					if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 				} else {
@@ -758,7 +771,7 @@ export function useAiChatState({
 				if (!fetched) throw new Error(lang.t("Failed to load chat data."));
 				const session = toFrontendSession(fetched);
 				setActiveSessionRecord(session);
-				if (session.model) setSelectedModelState(session.model);
+				if (session.model && !session.model.startsWith("ollama/")) setSelectedModelState(session.model);
 				setAutoApplyState(Boolean(session.autoApply));
 				if (session.contextSettings) setContextSettingsState(session.contextSettings);
 				setIsHistoryOpen(false);
@@ -788,7 +801,7 @@ export function useAiChatState({
 						}
 						const converted = toFrontendSession(nextChat);
 						setActiveSessionRecord(converted);
-						if (converted.model) setSelectedModelState(converted.model);
+						if (converted.model && !converted.model.startsWith("ollama/")) setSelectedModelState(converted.model);
 						setAutoApplyState(Boolean(converted.autoApply));
 						if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 					} else {

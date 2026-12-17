@@ -28,6 +28,7 @@ import {
 	Select,
 	Switch,
 } from "../../../shared/ui/index.js";
+import AiModelSetting from "./AiModelSetting.tsx";
 import ColorThemeSwitcher from "./ColorThemeSwitcher.tsx";
 import type { SettingsModalCompositionSlots } from "./settingsModalComposition.ts";
 
@@ -1068,6 +1069,7 @@ function SettingsScopedGroup({
 					)}
 				</h3>
 			</div>
+			{activeSection === "ai" && <AiModelSetting />}
 			<label className="SettingsModal__field SettingsModal__scope">
 				<span className="SettingsModal__label">{lang.t("Apply to")}</span>
 				<Select

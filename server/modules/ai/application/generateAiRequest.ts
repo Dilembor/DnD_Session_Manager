@@ -4,19 +4,19 @@ interface HttpError extends Error {
 
 type AnyRecord = Record<string, unknown>;
 
-function prepareGenerateRequest(
+async function prepareGenerateRequest(
 	payload: AnyRecord,
 	prepareRequest: (input: {
 		payload: AnyRecord;
 		apiKeyConfigured: boolean;
 		readSettings: () => Promise<AnyRecord>;
 	}) => Promise<AnyRecord> | AnyRecord,
-	isApiKeyConfigured: () => boolean,
+	isApiKeyConfigured: () => boolean | Promise<boolean>,
 	readSettings: () => Promise<AnyRecord>,
 ) {
 	return prepareRequest({
 		payload,
-		apiKeyConfigured: isApiKeyConfigured(),
+		apiKeyConfigured: await isApiKeyConfigured(),
 		readSettings,
 	});
 }
@@ -147,7 +147,7 @@ export function createGenerateAiRequest({
 			status: number,
 		): Promise<unknown>;
 	};
-	isApiKeyConfigured: () => boolean;
+	isApiKeyConfigured: () => boolean | Promise<boolean>;
 	readSettings: () => Promise<AnyRecord>;
 	onHistoryError?: (...args: unknown[]) => void;
 }) {

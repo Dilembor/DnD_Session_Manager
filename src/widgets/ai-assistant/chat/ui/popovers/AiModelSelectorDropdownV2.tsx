@@ -81,11 +81,11 @@ export default function AiModelSelectorDropdownV2({
 			className="AiModelSelectorDropdownV2"
 			ref={ref}
 			role="dialog"
-			aria-label={ariaLabel || title || lang.t("Select Gemini model")}
+			aria-label={ariaLabel || title || lang.t("Change AI model")}
 		>
 			<div className="AiModelSelectorDropdownV2__header">
 				<div className="AiModelSelectorDropdownV2__titleGroup">
-					<span className="AiModelSelectorDropdownV2__title">{title || lang.t("Gemini model")}</span>
+					<span className="AiModelSelectorDropdownV2__title">{title || lang.t("AI model")}</span>
 					<span className="AiModelSelectorDropdownV2__count">{modelList.length}</span>
 				</div>
 				<button

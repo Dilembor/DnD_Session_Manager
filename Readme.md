@@ -1,6 +1,6 @@
 # D&D Session Manager
 
-A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional Gemini AI assistance.
+A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional AI assistance through Gemini or Ollama.
 
 All campaign data is stored locally as files. There is no external database.
 
@@ -113,16 +113,18 @@ All campaign data is stored locally as files. There is no external database.
 
 ### AI Assistance
 
-Optional Gemini integration can help generate and update campaign or session content.
+Choose **Settings → AI assistant → AI model** to switch between Gemini and local Ollama models. The selection applies to all campaigns and the Bestiary.
+
+For local text generation, start Ollama on the machine running the PRM server, open PRM on localhost, enter a chat model tag such as `qwen3:14b` and click **Download**. Keep the AI settings open until the download finishes, then select the model. For models installed separately in Ollama, click **Refresh**. PRM connects to `http://127.0.0.1:11434` and uses an 8192-token context. Local mode works without a Gemini key. If Ollama is unavailable, requests fail without switching to Gemini. Image generation requires Gemini.
 
 - Save a Gemini API key from the app. It is written to the local `.env` file.
 - Generate campaign story updates, notes, plot branches, scenes, outcomes, characters, NPCs, locations, and encounter suggestions.
 - Configure which context is sent to AI.
 - Choose whether AI responses should be parsed back into app fields.
-- Keep AI response history locally in `data/aiResponses.json`.
+- Keep AI response history in the local SQLite database.
 - Generate visual prompts for scenes.
 
-AI features require a `GEMINI_API_KEY`.
+Gemini requires a `GEMINI_API_KEY`.
 
 ### Import, Export, and Backups
 

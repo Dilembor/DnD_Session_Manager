@@ -81,6 +81,7 @@ function resolveRequestedModelName(
 	availableModels: {
 		models?: Array<{ name?: string; inputTokenLimit?: unknown }>;
 		defaultModel?: string;
+		source?: string;
 		error?: string;
 	} | null | undefined,
 	requestedModel: unknown,
@@ -91,6 +92,11 @@ function resolveRequestedModelName(
 	const cleaned = asText(requestedModel).replace(/^models\//, "");
 	if (cleaned && models.some((m) => m.name === cleaned)) {
 		return cleaned;
+	}
+	if (availableModels?.source === "ollama" || cleaned.startsWith("ollama/")) {
+		const preferred = availableModels?.defaultModel;
+		if (preferred && models.some((m) => m.name === preferred) && !cleaned.startsWith("ollama/")) return preferred;
+		throw createHttpError(availableModels?.error || "Selected model unavailable. Refresh the model list.", 400, "NO_MODELS_AVAILABLE");
 	}
 	if (availableModels?.defaultModel) {
 		return availableModels.defaultModel;
@@ -415,6 +421,7 @@ export function createAiChatCommands({
 	storage,
 	aiService,
 	geminiGateway,
+	ollamaGateway,
 	historyWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -430,6 +437,7 @@ export function createAiChatCommands({
 	buildImageParts,
 	buildFileParts,
 	isApiKeyConfigured = () => Boolean(process.env.GEMINI_API_KEY),
+	isTextProviderConfigured = isApiKeyConfigured,
 }: {
 	chatRepository: AiChatRepository;
 	legacyMigration?: {
@@ -446,6 +454,7 @@ export function createAiChatCommands({
 		}>;
 	} | null;
 	geminiGateway: AnyRecord;
+	ollamaGateway?: AnyRecord;
 	historyWriter: Parameters<typeof prepareChatActionCards>[0]["historyWriter"];
 	applyAiOperations: Parameters<typeof prepareChatActionCards>[0]["applyAiOperations"];
 	restoreAiResponseSnapshot: Parameters<
@@ -471,7 +480,14 @@ export function createAiChatCommands({
 	buildImageParts: (images: unknown[]) => Promise<unknown[]>;
 	buildFileParts: (files: unknown[]) => unknown[];
 	isApiKeyConfigured?: () => boolean;
+	isTextProviderConfigured?: () => boolean | Promise<boolean>;
 }) {
+	function textGateway(model: string) {
+		if (!model.startsWith("ollama/")) return geminiGateway;
+		if (!ollamaGateway) throw new Error("Ollama is unavailable.");
+		return ollamaGateway;
+	}
+
 	async function listChats({ campaignSlug }: { campaignSlug: string }) {
 		if (legacyMigration && typeof legacyMigration.ensureMigrated === "function") {
 			await legacyMigration.ensureMigrated(campaignSlug).catch(() => {});
@@ -643,7 +659,7 @@ export function createAiChatCommands({
 
 		let modelName = "";
 		if (
-			isApiKeyConfigured() &&
+			await isTextProviderConfigured() &&
 			typeof aiService?.listAvailableModels === "function"
 		) {
 			const availableModels = await aiService
@@ -661,7 +677,7 @@ export function createAiChatCommands({
 
 		const compaction = await compactChatHistoryIfNeeded(
 			{
-				geminiGateway: geminiGateway as Parameters<
+				geminiGateway: textGateway(modelName) as Parameters<
 					typeof compactChatHistoryIfNeeded
 				>[0]["geminiGateway"],
 			},
@@ -714,7 +730,7 @@ export function createAiChatCommands({
 		signal?: AbortSignal | null;
 	}) {
 		signal?.throwIfAborted();
-		if (!isApiKeyConfigured()) {
+		if (!(await isTextProviderConfigured())) {
 			throw createHttpError(
 				"Gemini API key is required.",
 				400,
@@ -833,6 +849,7 @@ export function createAiChatCommands({
 			availableModels as AnyRecord,
 			payload.model || effectiveChat.model,
 		);
+		const gateway = textGateway(selectedModel);
 		const maxTokens = resolveModelMaxTokens(
 			availableModels as AnyRecord,
 			selectedModel,
@@ -892,7 +909,7 @@ export function createAiChatCommands({
 
 		const compaction = await compactChatHistoryIfNeeded(
 			{
-				geminiGateway: geminiGateway as Parameters<
+				geminiGateway: gateway as Parameters<
 					typeof compactChatHistoryIfNeeded
 				>[0]["geminiGateway"],
 			},
@@ -910,7 +927,7 @@ export function createAiChatCommands({
 			campaignImagePromptBasePrompts?.[campaignSlug] ||
 				settings?.imagePromptBasePrompt,
 		);
-		const useTools = typeof geminiGateway.generateChatToolTurn === "function";
+		const useTools = typeof gateway.generateChatToolTurn === "function";
 		const workspaceMeta = contextPayload.workspace as AnyRecord;
 		const systemInstruction = buildChatSystemInstruction({
 			useTools,
@@ -1035,7 +1052,7 @@ export function createAiChatCommands({
 		let toolReply: ChatReply | undefined;
 		if (useTools) {
 			toolReply = await runChatToolTurn({
-				gateway: geminiGateway as unknown as Parameters<
+				gateway: gateway as unknown as Parameters<
 					typeof runChatToolTurn
 				>[0]["gateway"],
 				modelName: selectedModel,
@@ -1142,11 +1159,11 @@ export function createAiChatCommands({
 			};
 			if (
 				typeof onStreamEvent === "function" &&
-				typeof geminiGateway.generateTextStream === "function"
+				typeof gateway.generateTextStream === "function"
 			) {
 				let lastEmittedText = "";
 				let emittedPreparing = false;
-				const generateTextStream = geminiGateway.generateTextStream as (
+				const generateTextStream = gateway.generateTextStream as (
 					input: AnyRecord,
 				) => Promise<string>;
 				return generateTextStream({
@@ -1173,7 +1190,7 @@ export function createAiChatCommands({
 					},
 				});
 			}
-			const generateText = geminiGateway.generateText as (input: AnyRecord) => Promise<string>;
+			const generateText = gateway.generateText as (input: AnyRecord) => Promise<string>;
 			return generateText(request);
 		};
 		const parse = (rawText: string) => parseAssistantJsonOutput({

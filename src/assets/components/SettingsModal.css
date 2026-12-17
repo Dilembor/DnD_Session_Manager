@@ -111,6 +111,13 @@
 	gap: var(--space-0-5);
 }
 
+.SettingsModal__modelRow {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+
 .SettingsModal__lang {
 	display: flex;
 	flex-direction: column;

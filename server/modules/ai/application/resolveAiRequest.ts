@@ -36,11 +36,17 @@ export function selectAiModel(
 	availableModels: {
 		models: Array<{ name: string }>;
 		defaultModel?: string;
+		source?: string;
 		error?: string;
 	},
 	requestedName?: unknown,
 ): string {
 	const requestedModel = normalizeModelName(requestedName);
+	if (availableModels.source === "ollama") {
+		const selected = requestedModel || availableModels.defaultModel;
+		if (selected && availableModels.models.some((item) => item.name === selected)) return selected;
+		throw new Error(availableModels.error || "Ollama model unavailable. Select an installed model in settings.");
+	}
 	if (
 		requestedModel &&
 		!availableModels.models.some((item) => item.name === requestedModel)

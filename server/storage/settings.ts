@@ -70,6 +70,9 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Record<str
 		encounterGridColumns,
 		simplifiedNotes: Boolean(settings.simplifiedNotes),
 		showAllCardNotes: settings.showAllCardNotes !== false,
+		...(typeof settings.ollamaModel === "string" && settings.ollamaModel.startsWith("ollama/") && settings.ollamaModel.length > 7
+			? { ollamaModel: settings.ollamaModel }
+			: {}),
 		aiBasePrompt: String(settings.aiBasePrompt || ""),
 		imagePromptBasePrompt:
 			settings.imagePromptBasePrompt === undefined

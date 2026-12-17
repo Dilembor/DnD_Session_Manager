@@ -15,7 +15,8 @@ export interface AiModelListResult {
 	models: AiModelDescriptor[];
 	imageModels?: AiModelDescriptor[];
 	defaultModel: string;
-	source: "gemini" | "fallback" | string;
+	source: string;
+	error?: string;
 }
 
 export interface AiHistoryResource extends Record<string, unknown> {

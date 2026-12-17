@@ -125,6 +125,36 @@ export interface StartDatabaseUpdateResponse {
 }
 
 export const settingsApi = {
+	async downloadOllamaModel(model: string, signal: AbortSignal, onProgress: (percent: number) => void) {
+		const response = await fetch("/api/settings/ollama-models", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ model }),
+			signal,
+		});
+		if (!response.ok) throw new Error((await response.json()).error);
+		if (!response.body) throw new Error();
+		const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+		let buffer = "";
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) throw new Error();
+			const lines = (buffer + value).split("\n");
+			buffer = lines.pop() || "";
+			for (const line of lines) {
+				const progress = JSON.parse(line);
+				if (progress.error) throw new Error(progress.error);
+				if (progress.done) return;
+				if (progress.total && progress.completed != null) {
+					onProgress(Math.floor(progress.completed * 100 / progress.total));
+				}
+			}
+		}
+	},
+	listOllamaModels: () => request<{
+		models: { name: string; displayName: string }[];
+		error?: string;
+	}>("/settings/ollama-models"),
 	getSettings: (): Promise<SettingsPayload | null> => request("/settings"),
 	updateSettings: (
 		payload: SettingsPayload,

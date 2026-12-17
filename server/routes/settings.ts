@@ -1,6 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isOllamaPullName, listOllamaModels, pullOllamaModel } from "../modules/ai/infrastructure/ollamaGateway.ts";
 import storage from "../storage.ts";
 import { createSettingsCommands } from "../modules/settings/application/settingsCommands.ts";
 import { createSqliteSettingsRepository } from "../modules/settings/infrastructure/sqliteSettingsRepository.ts";
@@ -38,6 +39,40 @@ router.patch("/", async (req, res, next) => {
 		res.json(await settingsCommands.update({ patch: req.body }));
 	} catch (error) {
 		next(error);
+	}
+});
+
+router.get("/ollama-models", async (_req, res) => {
+	res.json(await listOllamaModels());
+});
+
+router.post("/ollama-models", async (req, res) => {
+	const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress || "");
+	if (!local || !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.get("origin") || "") ||
+		req.get("sec-fetch-site") !== "same-origin") {
+		res.status(403).json({ error: "Open PRM on localhost to download models." });
+		return;
+	}
+	const model = req.body?.model;
+	if (!isOllamaPullName(model)) {
+		res.status(400).json({ error: "Enter a local Ollama model name and optional tag." });
+		return;
+	}
+	const controller = new AbortController();
+	res.on("close", () => controller.abort());
+	res.type("application/x-ndjson");
+	try {
+		await pullOllamaModel(model, controller.signal, (progress) => {
+			res.write(JSON.stringify(progress) + "\n");
+		});
+		res.end(JSON.stringify({ done: true }) + "\n");
+	} catch (error) {
+		if (!controller.signal.aborted) {
+			res.end(JSON.stringify({
+				error: error instanceof Error && error.message.startsWith("Ollama:")
+					? error.message : "Ollama download failed. Check the model name and connection.",
+			}) + "\n");
+		}
 	}
 });
 
