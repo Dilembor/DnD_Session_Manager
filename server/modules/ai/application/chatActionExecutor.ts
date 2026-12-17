@@ -1513,6 +1513,22 @@ export async function prepareChatActionCards(
 						.readSession(campaignSlug, effectiveSessionFileName)
 						.catch(() => null)
 				: null;
+		if (raw.typedPlan && targetSessionData) {
+			// The session command writes by file. Reject conflicting identifiers
+			// before it can apply a valid patch to the wrong session.
+			const mismatch = rawOps.findIndex((op) => {
+				if (!isObject(op) || !["session", "sessions"].includes(asText(op.entity).toLowerCase())) return false;
+				return (asText(op.id) && asText(op.id) !== asText(targetSessionData.id)) ||
+					(asText(op.name) && asText(op.name) !== asText(targetSessionData.name)) ||
+					(asText(op.slug) && asText(op.slug) !== asText(targetSessionData.slug));
+			});
+			if (mismatch >= 0) {
+				warnings.push(isUkrainianLanguage(language)
+					? "operations[" + mismatch + "] вказує на іншу сесію. Уточніть потрібну сесію."
+					: "operations[" + mismatch + "] targets another session. Clarify the intended session.");
+				continue;
+			}
+		}
 		let groups: AnyRecord[][];
 		try {
 			groups = raw.typedPlan ? groupNewSessions(rawOps) : [rawOps];

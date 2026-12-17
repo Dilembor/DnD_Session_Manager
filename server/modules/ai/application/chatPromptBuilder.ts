@@ -474,6 +474,7 @@ export async function buildChatWorkspaceContext(
 				}
 			: filteredSessionData;
 		contextPayload.currentSession = {
+			id: session.id,
 			fileName: sessionFileName,
 			name: session.name,
 			data: sessionDataForPrompt,
@@ -747,10 +748,13 @@ export function buildChatSystemInstruction({
 - moveScope: { "op": "moveScope", "entity": "npc|location", "id": "EXACT_ENTITY_ID", "from": "campaign|session", "to": "session|campaign" }
 
 RULES FOR OPERATIONS:
+- To fill or populate an EXISTING session, keep that session. Add content using create scene, create encounter and appendNote on session. Never put scenes, notes or encounters into update session (only name and result_text are supported).
+- If currentSession.data.scenes or encounters is empty, create new entries for requested content. Never update a missing scene or encounter. A session ID identifies only the session. For a new linked scene create the encounter and use its clientId as data.encounterClientId on the new scene in the same plan.
+- Describe proposals in the reply. The server reports whether they were applied. If the target is unclear, ask for clarification with actions: [].
 1. NEVER invent existing IDs. Always use the exact "id" (or "slug"/"name" if id absent) found in WORKSPACE CONTEXT or mentionedEntities.
 2. When a current session is active, always specify "scope": "campaign" or "scope": "session" on npc/location operations. Scenes ALWAYS use "scope": "session" (never "scope": "campaign") and "data": { "texts": { "summary": "...", "goal": "...", "stakes": "...", "location": "..." } } with non-empty fields in ${langLabel}.
 3. For NEW sessions (whenever the DM asks to create/plan a new session, adventure session, or @session): ALWAYS emit { "op": "create", "entity": "session", "clientId": "session-1", "data": { "name": "..." } } (omit "scope") as the FIRST operation in "operations[]" (NEVER append into an existing session!), and in the SAME action's "operations[]" populate it immediately after with any requested session notes ({ "op": "appendNote", "entity": "session", "note": { "title": "...", "text": "..." } }), session NPCs ({ "op": "create", "entity": "npc", "scope": "session", "data": { "firstName": "...", ... } }), session locations ({ "op": "create", "entity": "location", "scope": "session", "data": { "name": "...", ... } }), player characters ({ "op": "create", "entity": "character", "scope": "campaign", "data": { "firstName": "...", ... } }), custom monsters ("entity": "monster"), encounters ("scope": "session" with "clientId"), and linked scenes ("scope": "session" with "texts" and "encounterClientId").
-4. For NEW encounters: every "create" "encounter" operation MUST use "scope": "session", MUST define a unique "clientId" (e.g. "encounter-1"), MUST omit final "id", MUST list each creature instance as its own item in "monsters": [{ "monsterName": "Official English Name or Custom Monster Name", "source": "XMM|MM|CUSTOM", "name": "Optional label" }] (include "bestiaryId" for CUSTOM monsters from customBestiary.monsterRefs when known; do NOT use count/quantity), and MUST be paired inside the SAME action's "operations" array with either:
+4. For NEW encounters: every "create" "encounter" operation MUST use "scope": "session", MUST define a unique "clientId" (e.g. "encounter-1"), MUST omit final "id" and all participant "instanceId" fields (server assigned), MUST list each creature instance as its own item in "monsters": [{ "monsterName": "Official English Name or Custom Monster Name", "source": "XMM|MM|CUSTOM", "name": "Optional label" }] (include "bestiaryId" for CUSTOM monsters from customBestiary.monsterRefs when known; do NOT use count/quantity), and MUST be paired inside the SAME action's "operations" array with either:
    - { "op": "update", "entity": "scene", "scope": "session", "id": "EXACT_EXISTING_SCENE_ID", "patch": { "encounterClientId": "encounter-1" } } (only if the existing scene does not already have an "encounterId"), OR
    - { "op": "create", "entity": "scene", "scope": "session", "clientId": "scene-1", "data": { "texts": { "summary": "...", "goal": "...", "stakes": "...", "location": "..." }, "encounterClientId": "encounter-1" } }.
    Optionally include a tactical combat-mechanics note on that scene via appendNote ("targetClientId": "scene-1" or existing scene "id") in the same action card.

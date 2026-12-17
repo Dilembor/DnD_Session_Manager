@@ -227,6 +227,10 @@ function normalizeMessage(message: unknown, createId: () => string): AnyRecord |
 	const attachments = Array.isArray(rec.attachments)
 		? rec.attachments.map((item) => sanitizeAttachment(item, createId)).filter(Boolean)
 		: [];
+	const diagnostics = role === "assistant" && Array.isArray(rec.actionDiagnostics)
+		? rec.actionDiagnostics.filter((item): item is string => typeof item === "string")
+			.slice(0, 3).map((item) => item.slice(0, 2600))
+		: [];
 	const actionCards = Array.isArray(rec.actionCards)
 		? rec.actionCards.map((card) => normalizeActionCard(card, createId)).filter(Boolean)
 		: [];
@@ -239,6 +243,7 @@ function normalizeMessage(message: unknown, createId: () => string): AnyRecord |
 		status: String(rec.status || "done"),
 		...(attachments.length > 0 ? { attachments } : {}),
 		...(actionCards.length > 0 ? { actionCards } : {}),
+		...(diagnostics.length ? { actionDiagnostics: diagnostics } : {}),
 		...(rec.imageUrl ? { imageUrl: String(rec.imageUrl).trim() } : {}),
 		...(rec.errorMessage ? { errorMessage: String(rec.errorMessage) } : {}),
 	};

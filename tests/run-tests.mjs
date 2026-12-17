@@ -83402,6 +83402,215 @@ await run("Gemini gateway tool turn, pinned anchors, and new-chat failure cleanu
 	});
 });
 
+async function withLocalChat(callback) {
+	await withTestSlug("local-chat-validation", async (slug) => {
+		const file = "Session 1.json";
+		await storage.writeCampaign(slug, { id: slug, slug, name: "Баровія" });
+		await storage.writeSession(slug, file, {
+			id: "s1", name: "Session 1",
+			data: { scenes: [], encounters: [], notes: [], npcs: [], locations: [] },
+		});
+		const model = "ollama/qwen3:14b";
+		const repository = createSqliteAiChatRepository({ storage });
+		const attempts = [];
+		const events = [];
+		const replies = [];
+		const generate = async (request) => {
+			attempts.push(request);
+			assert.ok(replies.length, "Unexpected generation attempt");
+			const response = replies.shift();
+			const json = typeof response === "function" ? response() :
+				typeof response === "string" ? response : JSON.stringify(response);
+			request.onChunk?.(json, json);
+			return json;
+		};
+		const gateway = { generateText: generate, generateTextStream: generate };
+		const commands = createAiChatCommands({
+			chatRepository: repository,
+			storage,
+			aiService: { listAvailableModels: async () => ({
+				source: "ollama", defaultModel: model, models: [{ name: model }],
+			}) },
+			geminiGateway: gateway,
+			ollamaGateway: gateway,
+			historyWriter: new AiHistoryWriter(),
+			applyAiOperations: aiPatchService.applyAiOperations,
+			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
+			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			filterSessionDataForAiContext,
+			fillCurrentTargetIds,
+			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
+			processGeneratedTextMentions: mentionProcessing.processGeneratedTextMentions,
+			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
+			extractFirstJsonObject,
+			normalizeEscapedNewLines,
+			buildImageParts,
+			buildFileParts,
+			isApiKeyConfigured: () => true,
+		});
+		const send = (payload = {}, options = {}) => commands.sendMessage({
+			chatId: "new", campaignSlug: slug,
+			payload: {
+				model, content: "Fill first session with content", language: "en", autoApply: false,
+				workspaceContext: { viewType: "session", sessionFileName: file },
+				...payload,
+			},
+			...options,
+		});
+		await callback({
+			send, slug, repository, commands, replies, attempts, events,
+			read: async () => (await storage.readSession(slug, file)).data,
+		});
+	});
+}
+
+await run("Local chat repairs missing targets before streaming or saving one linked draft", async () => {
+	await withLocalChat(async ({ send, slug, repository, commands, replies, attempts, events, read }) => {
+		replies.push({
+			reply: "I've populated the session.",
+			actions: [{ operations: [{ op: "update", entity: "scene", patch: { title: "Private draft" } }] }],
+		}, {
+			reply: "Changes applied.",
+			actions: [{ title: "Сцена", operations: [
+				{ op: "create", entity: "encounter", clientId: "e", data: { name: "Засідка", monsters: [] } },
+				{ op: "create", entity: "scene", data: { texts: { summary: "Ніч у руїнах" }, encounterClientId: "e" } },
+			] }],
+		});
+		const sent = await send({}, { onStreamEvent: (event) => events.push(event) });
+		assert.equal(attempts.length, 2);
+		assert.match(attempts[1].userPrompt, /operations\[0\].*existing target/);
+		assert.match(attempts[1].systemInstruction, /populate an EXISTING session/);
+		assert.match(sent.assistantMessage.content, /Draft ready/);
+		assert.deepEqual(events.filter((event) => event.type === "delta").map((event) => event.text),
+			[sent.assistantMessage.content]);
+		const saved = (await repository.get(slug, sent.chat.id)).messages.at(-1);
+		assert.match(saved.actionDiagnostics[0], /op=update entity=scene/);
+		assert.doesNotMatch(saved.actionDiagnostics[0], /Private draft/);
+		assert.equal(saved.actionCards.length, 1);
+		assert.equal(saved.actionCards[0].status, "pending");
+		assert.equal((await storage.readAiResponses(slug)).length, 1);
+		assert.equal((await read()).scenes.length, 0);
+		const ref = { campaignSlug: slug, chatId: sent.chat.id, actionId: saved.actionCards[0].id };
+		await commands.applyAction(ref);
+		const data = await read();
+		assert.equal(data.scenes.length, 1);
+		assert.equal(data.encounters.length, 1);
+		assert.equal(data.scenes[0].encounterId, data.encounters[0].id);
+		await commands.undoAction(ref);
+		assert.equal((await read()).scenes.length, 0);
+		assert.equal((await read()).encounters.length, 0);
+	});
+});
+
+await run("Local chat exhausts invalid proposals without partial auto-apply or false success", async () => {
+	await withLocalChat(async ({ send, slug, replies, attempts, read }) => {
+		const bad = {
+			reply: "I've populated the session.",
+			actions: [
+				{ operations: [{ op: "create", entity: "scene", data: { summary: "Partial" } }] },
+				{ operations: [{ op: "update", entity: "scene", id: "missing", patch: { texts: { goal: "test" } } }] },
+			],
+		};
+		replies.push("invalid json", { reply: "Done", actions: [{}] }, bad);
+		const { assistantMessage } = await send({ autoApply: true, language: "uk" });
+		assert.equal(attempts.length, 3);
+		assert.equal(assistantMessage.actionDiagnostics.length, 3);
+		assert.match(assistantMessage.content, /жодних змін не внесено/);
+		assert.doesNotMatch(assistantMessage.content, /populated/);
+		assert.equal(assistantMessage.actionCards, undefined);
+		assert.deepEqual(await storage.readAiResponses(slug), []);
+		assert.equal((await read()).scenes.length, 0);
+	});
+});
+
+await run("Local chat preserves ordinary answers, retries unsupported completion claims and respects cancellation", async () => {
+	await withLocalChat(async ({ send, replies, attempts, read }) => {
+		replies.push({ reply: "Try a foggy road.", actions: [] });
+		const advice = await send({ content: "Give me an idea." });
+		assert.equal(advice.assistantMessage.content, "Try a foggy road.");
+		assert.equal(attempts.length, 1);
+		replies.push({ reply: "I've populated the first session.", actions: [] }, {
+			reply: "Proposed.", actions: [{ operations: [{ op: "create", entity: "scene", data: { summary: "Mist" } }] }],
+		});
+		const result = await send({ autoApply: true });
+		assert.equal(result.assistantMessage.actionCards[0].status, "applied");
+		assert.equal((await read()).scenes.length, 1);
+		const controller = new AbortController();
+		replies.push(() => {
+			controller.abort();
+			return "bad";
+		});
+		await assert.rejects(send({}, { signal: controller.signal }), { name: "AbortError" });
+		assert.equal(attempts.length, 4);
+		assert.equal((await read()).scenes.length, 1);
+	});
+});
+
+await run("Local chat rejects conflicting session identities and accepts a clarification instead of editing", async () => {
+	await withLocalChat(async ({ send, replies, attempts, read }) => {
+		replies.push({ reply: "Сесію заповнено.", actions: [] }, {
+			reply: "Зміни внесено.",
+			actions: [{ operations: [
+				{ op: "update", entity: "session", id: "s2", patch: { result_text: "Wrong session" } },
+			] }],
+		}, { reply: "Яку сесію ви маєте на увазі?", actions: [] });
+		const { assistantMessage } = await send({ autoApply: true, language: "uk" });
+		assert.equal(attempts.length, 3);
+		assert.match(attempts[2].userPrompt, /іншу сесію/);
+		assert.equal(assistantMessage.content, "Яку сесію ви маєте на увазі?");
+		assert.equal(assistantMessage.actionCards, undefined);
+		assert.equal((await read()).result_text, undefined);
+	});
+});
+
+await run("Local chat assigns fresh participant IDs only for newly created encounters", async () => {
+	await withLocalChat(async ({ send, replies, attempts, read }) => {
+		const wolf = { monsterName: "Wolf", source: "MM", instanceId: "invented" };
+		replies.push({ reply: "Proposed.", actions: [{ operations: [
+			{ op: "create", entity: "scene", data: { texts: { summary: "Ліс" }, encounterClientId: "pack" } },
+			{ op: "create", entity: "encounter", clientId: "pack", data: { name: "Зграя", monsters: [wolf, wolf] } },
+			{ op: "appendNote", entity: "session", id: "s1", note: { title: "Сліди", text: "Вовчі сліди." } },
+		] }] });
+		const sent = await send({ autoApply: true });
+		assert.equal(sent.assistantMessage.actionCards[0].status, "applied");
+		const data = await read();
+		const encounter = data.encounters[0];
+		const ids = encounter.monsters.map((monster) => monster.instanceId);
+		assert.equal(new Set(ids).size, 2);
+		assert.ok(ids.every((id) => id && id !== wolf.instanceId));
+		assert.equal(data.scenes[0].encounterId, encounter.id);
+		assert.equal(data.notes.length, 1);
+		replies.push({ reply: "Proposed.", actions: [{ operations: [
+			{ op: "update", entity: "encounter", id: encounter.id, patch: { monsters: [wolf] } },
+		] }] }, { reply: "Which wolf?", actions: [] });
+		const clarification = await send({ autoApply: true, content: "Update one wolf." });
+		assert.equal(attempts.length, 3);
+		assert.match(attempts[2].userPrompt, /participant instance does not belong/);
+		assert.equal(clarification.assistantMessage.content, "Which wolf?");
+		assert.deepEqual(await read(), data);
+	});
+});
+
+await run("Local chat supplies verified Bestiary names and sources when a generated creature is missing", async () => {
+	await withLocalChat(async ({ send, replies, attempts, read }) => {
+		const proposal = (monsterName) => ({ reply: "Proposed.", actions: [{ operations: [
+			{ op: "create", entity: "scene", data: { texts: { summary: "Ліс" }, encounterClientId: "e" } },
+			{ op: "create", entity: "encounter", clientId: "e", data: {
+				name: "Варта", monsters: [{ monsterName, source: "MM" }],
+			} },
+		] }] });
+		replies.push(proposal("Goblin Shaman"), proposal("Goblin"));
+		const turn = await send({ autoApply: true });
+		assert.equal(attempts.length, 2);
+		assert.match(attempts[1].userPrompt, /"monsterName":"Goblin","source":"MM"/);
+		assert.equal(turn.assistantMessage.actionCards[0].status, "applied");
+		const data = await read();
+		assert.equal(data.scenes.length, 1);
+		assert.equal(data.encounters.length, 1);
+		assert.equal(data.encounters[0].monsters.length, 1);
+	});
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

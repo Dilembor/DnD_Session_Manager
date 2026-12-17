@@ -44,6 +44,7 @@ import {
 	estimateChatHistoryTokens,
 	estimateTokensFromText,
 } from "./chatPromptBuilder.ts";
+import { describeLocalResult, runLocalChatTurn, type ChatReply } from "./localChatTurn.ts";
 import { runChatToolTurn } from "./chatToolTurn.ts";
 import { hydrateEncounterContext } from "./encounterBestiaryContext.ts";
 
@@ -130,7 +131,7 @@ function parseAssistantJsonOutput({
 	rawText: string;
 	extractFirstJsonObject: (text: unknown) => string;
 	normalizeEscapedNewLines: (value: unknown) => unknown;
-}) {
+}): ChatReply {
 	try {
 		const jsonText = extractFirstJsonObject(rawText);
 		const parsed = normalizeEscapedNewLines(JSON.parse(jsonText));
@@ -146,6 +147,9 @@ function parseAssistantJsonOutput({
 				chatTitle: typeof rec.chatTitle === "string" ? rec.chatTitle : "",
 				reply,
 				actions: Array.isArray(rec.actions) ? rec.actions : [],
+				...(!Array.isArray(rec.actions) || typeof replyCandidate !== "string"
+					? { formatError: "Return a JSON object with a reply string and an actions array." }
+					: {}),
 			};
 		}
 	} catch {
@@ -154,7 +158,8 @@ function parseAssistantJsonOutput({
 	return {
 		chatTitle: "",
 		reply: String(rawText || "").replace(/\\n/g, "\n").trim(),
-		actions: [] as unknown[],
+		actions: [],
+		formatError: "Invalid JSON. Return one JSON object containing reply and actions.",
 	};
 }
 
@@ -948,22 +953,88 @@ export function createAiChatCommands({
 		onStreamEvent?.({ type: "status", phase: "thinking" });
 		signal?.throwIfAborted();
 
-		let rawAiText = "";
-		let parsed:
-			| { chatTitle: string; reply: string; actions: unknown[] }
-			| undefined;
-		if (useTools) {
-			let cachedBestiaryIndexPromise: Promise<
-				Map<string, Record<string, unknown>>
-			> | null = null;
-			const loadBestiaryIndex = async () => {
-				if (typeof storage.getBestiaryIndex !== "function") return null;
-				if (!cachedBestiaryIndexPromise) {
-					cachedBestiaryIndexPromise = storage.getBestiaryIndex();
+		let cachedBestiaryIndexPromise: Promise<
+			Map<string, Record<string, unknown>>
+		> | null = null;
+		const loadBestiaryIndex = async () => {
+			if (typeof storage.getBestiaryIndex !== "function") return null;
+			if (!cachedBestiaryIndexPromise) {
+				cachedBestiaryIndexPromise = storage.getBestiaryIndex();
+			}
+			return cachedBestiaryIndexPromise;
+		};
+		async function suggestBestiaryMonsters(monsterName: string) {
+			const index = await loadBestiaryIndex();
+			if (!index) return { availableSources: [], suggestions: [] };
+			const rawNeedle = String(monsterName || "")
+				.trim()
+				.toLowerCase();
+			if (!rawNeedle) return { availableSources: [], suggestions: [] };
+			const cleanedNeedle = rawNeedle.replace(/\s+#?\d+$/, "").trim();
+			const availableSources: string[] = [];
+			const seenSources = new Set<string>();
+			const exactPrefix = `${rawNeedle}|`;
+			for (const [key, monster] of index.entries()) {
+				if (!key.startsWith(exactPrefix)) continue;
+				const src = String(
+					monster?.source || key.slice(exactPrefix.length),
+				).toUpperCase();
+				if (src && !seenSources.has(src)) {
+					seenSources.add(src);
+					availableSources.push(src);
 				}
-				return cachedBestiaryIndexPromise;
-			};
-			parsed = await runChatToolTurn({
+			}
+			const editionPref =
+				effectiveContextSettings.rulesEdition === "5e" ? "MM" : "XMM";
+			const tokens = cleanedNeedle
+				.split(/\s+/)
+				.filter((t) => t.length >= 2);
+			const scored: Array<{
+				score: number;
+				name: string;
+				source: string;
+			}> = [];
+			for (const monster of index.values()) {
+				const name = String(monster?.name || "").trim();
+				const source = String(monster?.source || "").trim().toUpperCase();
+				if (!name || !source) continue;
+				const lower = name.toLowerCase();
+				let score = 0;
+				if (lower === cleanedNeedle) score = 100;
+				else if (lower.startsWith(cleanedNeedle)) score = 80;
+				else if (lower.includes(cleanedNeedle)) score = 60;
+				else if (
+					tokens.length > 0 &&
+					tokens.every((token) => lower.includes(token))
+				) {
+					score = 40;
+				}
+				if (score === 0) continue;
+				if (source === "CUSTOM") score += 15;
+				else if (source === editionPref) score += 10;
+				scored.push({ score, name, source });
+			}
+			scored.sort(
+				(a, b) =>
+					b.score - a.score ||
+					a.name.localeCompare(b.name) ||
+					a.source.localeCompare(b.source),
+			);
+			const suggestions: Array<{ name: string; source: string }> = [];
+			const seenPair = new Set<string>();
+			for (const item of scored) {
+				const pairKey = `${item.name.toLowerCase()}|${item.source}`;
+				if (seenPair.has(pairKey)) continue;
+				seenPair.add(pairKey);
+				suggestions.push({ name: item.name, source: item.source });
+				if (suggestions.length >= 8) break;
+			}
+			return { availableSources, suggestions };
+		}
+
+		let toolReply: ChatReply | undefined;
+		if (useTools) {
+			toolReply = await runChatToolTurn({
 				gateway: geminiGateway as unknown as Parameters<
 					typeof runChatToolTurn
 				>[0]["gateway"],
@@ -977,74 +1048,7 @@ export function createAiChatCommands({
 				onStreamEvent: onStreamEvent ?? undefined,
 				language: responseLanguage,
 				rulesEdition: String(effectiveContextSettings.rulesEdition || "5.5e"),
-				async suggestBestiaryMonsters(monsterName) {
-					const index = await loadBestiaryIndex();
-					if (!index) return { availableSources: [], suggestions: [] };
-					const rawNeedle = String(monsterName || "")
-						.trim()
-						.toLowerCase();
-					if (!rawNeedle) return { availableSources: [], suggestions: [] };
-					const cleanedNeedle = rawNeedle.replace(/\s+#?\d+$/, "").trim();
-					const availableSources: string[] = [];
-					const seenSources = new Set<string>();
-					const exactPrefix = `${rawNeedle}|`;
-					for (const [key, monster] of index.entries()) {
-						if (!key.startsWith(exactPrefix)) continue;
-						const src = String(
-							monster?.source || key.slice(exactPrefix.length),
-						).toUpperCase();
-						if (src && !seenSources.has(src)) {
-							seenSources.add(src);
-							availableSources.push(src);
-						}
-					}
-					const editionPref =
-						effectiveContextSettings.rulesEdition === "5e" ? "MM" : "XMM";
-					const tokens = cleanedNeedle
-						.split(/\s+/)
-						.filter((t) => t.length >= 2);
-					const scored: Array<{
-						score: number;
-						name: string;
-						source: string;
-					}> = [];
-					for (const monster of index.values()) {
-						const name = String(monster?.name || "").trim();
-						const source = String(monster?.source || "").trim().toUpperCase();
-						if (!name || !source) continue;
-						const lower = name.toLowerCase();
-						let score = 0;
-						if (lower === cleanedNeedle) score = 100;
-						else if (lower.startsWith(cleanedNeedle)) score = 80;
-						else if (lower.includes(cleanedNeedle)) score = 60;
-						else if (
-							tokens.length > 0 &&
-							tokens.every((token) => lower.includes(token))
-						) {
-							score = 40;
-						}
-						if (score === 0) continue;
-						if (source === "CUSTOM") score += 15;
-						else if (source === editionPref) score += 10;
-						scored.push({ score, name, source });
-					}
-					scored.sort(
-						(a, b) =>
-							b.score - a.score ||
-							a.name.localeCompare(b.name) ||
-							a.source.localeCompare(b.source),
-					);
-					const suggestions: Array<{ name: string; source: string }> = [];
-					const seenPair = new Set<string>();
-					for (const item of scored) {
-						const pairKey = `${item.name.toLowerCase()}|${item.source}`;
-						if (seenPair.has(pairKey)) continue;
-						seenPair.add(pairKey);
-						suggestions.push({ name: item.name, source: item.source });
-						if (suggestions.length >= 8) break;
-					}
-					return { availableSources, suggestions };
-				},
+				suggestBestiaryMonsters,
 				async readSelectedSession(fileName) {
 					if (effectiveContextSettings.includeCurrentScene === false) {
 						return undefined;
@@ -1128,153 +1132,120 @@ export function createAiChatCommands({
 					return names;
 				},
 			});
-		} else if (
-			typeof onStreamEvent === "function" &&
-			typeof geminiGateway.generateTextStream === "function"
-		) {
-			let lastEmittedText = "";
-			let emittedPreparing = false;
-			const generateTextStream = geminiGateway.generateTextStream as (
-				input: AnyRecord,
-			) => Promise<string>;
-			rawAiText = await generateTextStream({
-				modelName: selectedModel,
-				systemInstruction,
-				useJsonResponse: true,
-				userPrompt,
-				attachmentParts,
-				signal,
-				onChunk: (_delta: string, fullText: string) => {
-					const preview = extractStreamingReplyPreview(fullText);
-					const cleanPreviewText = stripMonsterOnlyTags(
-						preview.text,
-						responseLanguage,
-					);
-					if (cleanPreviewText !== lastEmittedText) {
-						lastEmittedText = cleanPreviewText;
-						onStreamEvent({
-							type: "delta",
-							text: cleanPreviewText,
-							replyComplete: preview.replyComplete,
-						});
-					}
-					if (preview.replyComplete && !emittedPreparing) {
-						emittedPreparing = true;
-						onStreamEvent({ type: "status", phase: "preparing_actions" });
-					}
-				},
-			});
-		} else {
-			const generateText = geminiGateway.generateText as (
-				input: AnyRecord,
-			) => Promise<string>;
-			rawAiText = await generateText({
-				modelName: selectedModel,
-				systemInstruction,
-				useJsonResponse: true,
-				userPrompt,
-				attachmentParts,
-			});
 		}
 
-		parsed ??= parseAssistantJsonOutput({
-			rawText: rawAiText,
-			extractFirstJsonObject,
-			normalizeEscapedNewLines,
-		});
-		if (parsed && typeof parsed === "object") {
-			if (typeof parsed.reply === "string") {
-				parsed.reply = stripMonsterOnlyTags(parsed.reply, responseLanguage);
-			}
-			if (typeof parsed.chatTitle === "string") {
-				parsed.chatTitle = stripMonsterOnlyTags(
-					parsed.chatTitle,
-					responseLanguage,
-				);
-			}
-			if (!useTools && Array.isArray(parsed.actions)) {
-				parsed.actions = parsed.actions.map((action) => {
-					if (!action || typeof action !== "object") return action;
-					const actionRec = action as AnyRecord;
-					return {
-						...actionRec,
-						...(typeof actionRec.title === "string"
-							? {
-									title: stripMonsterOnlyTags(
-										actionRec.title,
-										responseLanguage,
-									),
-								}
-							: {}),
-						...(typeof actionRec.subtitle === "string"
-							? {
-									subtitle: stripMonsterOnlyTags(
-										actionRec.subtitle,
-										responseLanguage,
-									),
-								}
-							: {}),
-						...(typeof actionRec.description === "string"
-							? {
-									description: stripMonsterOnlyTags(
-										actionRec.description,
-										responseLanguage,
-									),
-								}
-							: {}),
-						...(Array.isArray(actionRec.operations)
-							? {
-									operations: stripMonsterOnlyTagsFromOperations(
-										actionRec.operations,
-										responseLanguage,
-									),
-								}
-							: {}),
-					};
+		const isLocal = !useTools && selectedModel.startsWith("ollama/");
+		const generate = async (userPrompt: string) => {
+			const request = {
+				modelName: selectedModel, systemInstruction, useJsonResponse: true,
+				userPrompt, attachmentParts, signal,
+			};
+			if (
+				typeof onStreamEvent === "function" &&
+				typeof geminiGateway.generateTextStream === "function"
+			) {
+				let lastEmittedText = "";
+				let emittedPreparing = false;
+				const generateTextStream = geminiGateway.generateTextStream as (
+					input: AnyRecord,
+				) => Promise<string>;
+				return generateTextStream({
+					...request,
+					onChunk: (_delta: string, fullText: string) => {
+						if (isLocal) return;
+						const preview = extractStreamingReplyPreview(fullText);
+						const cleanPreviewText = stripMonsterOnlyTags(
+							preview.text,
+							responseLanguage,
+						);
+						if (cleanPreviewText !== lastEmittedText) {
+							lastEmittedText = cleanPreviewText;
+							onStreamEvent({
+								type: "delta",
+								text: cleanPreviewText,
+								replyComplete: preview.replyComplete,
+							});
+						}
+						if (preview.replyComplete && !emittedPreparing) {
+							emittedPreparing = true;
+							onStreamEvent({ type: "status", phase: "preparing_actions" });
+						}
+					},
 				});
 			}
-		}
-		signal?.throwIfAborted();
+			const generateText = geminiGateway.generateText as (input: AnyRecord) => Promise<string>;
+			return generateText(request);
+		};
+		const parse = (rawText: string) => parseAssistantJsonOutput({
+			rawText, extractFirstJsonObject, normalizeEscapedNewLines,
+		});
+		const prepare = async (parsed: ChatReply) => {
+			parsed.reply = stripMonsterOnlyTags(parsed.reply, responseLanguage);
+			parsed.chatTitle = stripMonsterOnlyTags(parsed.chatTitle, responseLanguage);
+			if (!useTools) {
+				parsed.actions = parsed.actions.map((action) => {
+					if (!action || typeof action !== "object") return action;
+					const clean: AnyRecord = { ...action };
+					for (const key of ["title", "subtitle", "description"]) {
+						if (typeof clean[key] === "string") {
+							clean[key] = stripMonsterOnlyTags(clean[key], responseLanguage);
+						}
+					}
+					if (Array.isArray(clean.operations)) {
+						clean.operations = stripMonsterOnlyTagsFromOperations(clean.operations, responseLanguage);
+					}
+					return clean;
+				});
+			}
+			signal?.throwIfAborted();
 
-		if (parsed.actions.length > 0) {
-			onStreamEvent?.({ type: "status", phase: "preparing_actions" });
-		}
+			if (parsed.actions.length > 0) {
+				onStreamEvent?.({ type: "status", phase: "preparing_actions" });
+			}
 
-		const extraCreatedNames = collectActionCreatedEntityNames(parsed.actions);
-		const allMentionCandidates = Array.from(
-			new Set([...mentionCandidateNames, ...extraCreatedNames]),
-		);
+			const extraCreatedNames = collectActionCreatedEntityNames(parsed.actions);
+			const allMentionCandidates = Array.from(
+				new Set([...mentionCandidateNames, ...extraCreatedNames]),
+			);
 
-		signal?.throwIfAborted();
+			signal?.throwIfAborted();
 
-		const actionResult = await prepareChatActionCards(
-			{
-				storage,
-				applyAiOperations,
-				historyWriter,
-				buildCustomMonsterChangeResources,
-				fillCurrentTargetIds,
-				applyMentionsToGeneratedContent,
-				validateAiGeneratedContent,
-				restoreAiResponseSnapshot,
-			},
-			{
-				rawActions: parsed.actions,
-				campaignSlug,
-				sessionFileName: resolvedSessionFileName,
-				encounterId: resolvedEncounterId,
-				sceneId: resolvedSceneId,
-				modelName: selectedModel,
-				language: responseLanguage,
-				simplifiedNotes,
-				autoApply: Boolean(effectiveAutoApply),
-				mutationPermission: effectiveContextSettings.mutationPermission as
-					| string
-					| undefined,
-				mentionCandidateNames: allMentionCandidates,
-				signal: signal ?? undefined,
-			},
-		);
+			const actionResult = await prepareChatActionCards(
+				{
+					storage,
+					applyAiOperations,
+					historyWriter,
+					buildCustomMonsterChangeResources,
+					fillCurrentTargetIds,
+					applyMentionsToGeneratedContent,
+					validateAiGeneratedContent,
+					restoreAiResponseSnapshot,
+				},
+				{
+					rawActions: parsed.actions,
+					campaignSlug,
+					sessionFileName: resolvedSessionFileName,
+					encounterId: resolvedEncounterId,
+					sceneId: resolvedSceneId,
+					modelName: selectedModel,
+					language: responseLanguage,
+					simplifiedNotes,
+					autoApply: Boolean(effectiveAutoApply),
+					mutationPermission: effectiveContextSettings.mutationPermission as
+						| string
+						| undefined,
+					mentionCandidateNames: allMentionCandidates,
+					signal: signal ?? undefined,
+				},
+			);
+			return { parsed, actionResult, allMentionCandidates };
+		};
+		const isUk = isUkrainianLanguage(responseLanguage);
+		const { parsed, actionResult, allMentionCandidates, diagnostics } = isLocal
+			? await runLocalChatTurn({
+				userPrompt, generate, parse, prepare, signal, isUk, suggestBestiaryMonsters,
+			})
+			: { ...await prepare(toolReply ?? parse(await generate(userPrompt))), diagnostics: [] };
 
 		const normalizedReplySyntax = normalizeChatMentionsSyntax(parsed.reply);
 		const processedBaseReply = String(
@@ -1295,13 +1266,12 @@ export function createAiChatCommands({
 		const warningHeading = isUkrainianLanguage(responseLanguage)
 			? "Зміни не були підготовлені:"
 			: "Changes could not be prepared:";
-		const processedReply =
-			parsed.actions.length > 0 &&
-			actionResult.actionCards.length === 0 &&
-			uniqueWarnings.length > 0
-				? `${processedBaseReply}${processedBaseReply ? "\n\n" : ""}> ⚠️ **${warningHeading}** ${uniqueWarnings.join(" ")}`
+		const processedReply = uniqueWarnings.length && !actionResult.actionCards.length
+			? "> ⚠️ **" + warningHeading + "** " + uniqueWarnings.join(" ")
+			: isLocal && actionResult.actionCards.length
+				? describeLocalResult(actionResult.actionCards, isUk)
 				: processedBaseReply;
-		if (useTools && parsed.actions.length > 0 && processedReply) {
+		if ((isLocal || (useTools && parsed.actions.length > 0)) && processedReply) {
 			onStreamEvent?.({
 				type: "delta",
 				text: processedReply,
@@ -1322,6 +1292,7 @@ export function createAiChatCommands({
 			id: `assistant-${storage.createId()}`,
 			role: "assistant" as const,
 			content: processedReply,
+			...(diagnostics.length ? { actionDiagnostics: diagnostics } : {}),
 			timestamp: now + 1,
 			status: "done" as const,
 			...(actionResult.actionCards.length > 0
