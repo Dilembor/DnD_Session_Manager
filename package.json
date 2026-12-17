@@ -7,7 +7,7 @@
     "ensure:env": "node scripts/ensure-env.mjs",
     "project": "node scripts/run-project.mjs",
     "start": "concurrently \"npm run server\" \"npm run client\"",
-    "build": "vite build",
+    "build": "node ./node_modules/vite/bin/vite.js build",
     "server": "npm run ensure:env && node --watch --watch-path=server --watch-path=.env server/server.ts",
     "client": "vite --host",
     "start:prod": "node server/server.ts",
