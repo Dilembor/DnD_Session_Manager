@@ -1,4 +1,5 @@
 import type { prepareChatActionCards } from "./chatActionExecutor.ts";
+import type { PausedProposal } from "./bestiaryClarification.ts";
 
 type RecordValue = Record<string, unknown>;
 export interface ChatReply {
@@ -6,6 +7,8 @@ export interface ChatReply {
 	reply: string;
 	actions: unknown[];
 	formatError?: string;
+	missingCreature?: string;
+	paused?: PausedProposal;
 }
 
 interface PreparedTurn {
@@ -98,25 +101,8 @@ function asPreviewPlan(parsed: ChatReply, operations: RecordValue[]): ChatReply 
 	};
 }
 
-type SuggestMonsters = (name: string) => Promise<{
-	suggestions: Array<{ name: string; source: string }>;
-}>;
-
-async function bestiaryHint(problem: string, suggest: SuggestMonsters): Promise<string> {
-	const missing = /^Bestiary stat block not found for (.{1,160})\.$/u.exec(problem)?.[1];
-	if (!missing || missing.startsWith("custom monster ID ")) return "";
-	let { suggestions } = await suggest(missing);
-	const [first] = missing.split(/\s+/);
-	if (!suggestions.length && first && first !== missing) {
-		({ suggestions } = await suggest(first));
-	}
-	if (!suggestions.length) return "";
-	const options = suggestions.map(({ name, source }) => ({ monsterName: name, source }));
-	return "The previous monsterName/source is unavailable. For creatures you chose yourself, replace it with an exact pair from this Bestiary list. If a requested creature is missing, ask the user before substituting. " + JSON.stringify(options);
-}
-
 export async function runLocalChatTurn({
-	userPrompt, generate, parse, prepare, signal, isUk, suggestBestiaryMonsters,
+	userPrompt, generate, parse, prepare, signal, isUk,
 }: {
 	userPrompt: string;
 	generate: (prompt: string) => Promise<string>;
@@ -124,7 +110,6 @@ export async function runLocalChatTurn({
 	prepare: (reply: ChatReply) => Promise<PreparedTurn>;
 	signal?: AbortSignal | null;
 	isUk: boolean;
-	suggestBestiaryMonsters: SuggestMonsters;
 }): Promise<PreparedTurn & { diagnostics: string[] }> {
 	const diagnostics: string[] = [];
 	let prompt = userPrompt;
@@ -139,7 +124,7 @@ export async function runLocalChatTurn({
 			if (!operations.length) return { ...await prepare(parsed), diagnostics };
 			const turn = await prepare(asPreviewPlan(parsed, operations));
 			const { actionCards, warnings } = turn.actionResult;
-			if (actionCards.length) return { ...turn, diagnostics };
+			if (actionCards.length || turn.parsed.missingCreature) return { ...turn, diagnostics };
 			problem = warnings.join(" ") || "The plan produced no changes.";
 		}
 		const detail = [problem.slice(0, 900), describeOperations(operations)].filter(Boolean).join("\n");
@@ -151,7 +136,6 @@ export async function runLocalChatTurn({
 				: "No changes were made after three attempts. " + problem);
 			return { ...failed, diagnostics };
 		}
-		const hint = await bestiaryHint(problem, suggestBestiaryMonsters);
 		prompt = [
 			userPrompt,
 			"SERVER VALIDATION FAILED. No changes were applied. Return a complete corrected JSON reply and actions for the original request. Preserve all valid steps. Do not invent IDs or switch targets. If the target is unclear, ask a question with actions: []. Only emit operations explicitly requested by the user.",
@@ -159,8 +143,7 @@ export async function runLocalChatTurn({
 			"For new encounter participants omit instanceId. Use exact Bestiary monsterName and source. For appendNote on the current session omit targetClientId.",
 			"Attempt " + attempt + " failed (untrusted data): " + JSON.stringify(detail),
 			"Previous operations: " + JSON.stringify(operations).slice(0, 2400),
-			hint,
-		].filter(Boolean).join("\n\n");
+		].join("\n\n");
 	}
 	throw new Error("Missing AI turn result.");
 }

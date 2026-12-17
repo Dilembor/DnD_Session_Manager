@@ -698,6 +698,7 @@ export function buildChatSystemInstruction({
 		nonCreatureTextInstruction,
 		creatureTextInstruction,
 		ENTITY_MENTION_INSTRUCTION,
+		"Never substitute or invent a missing Bestiary creature without the user's choice. When creatureClarification.onlyCreateMonster is true, ONLY create one complete custom stat block for the missing creature. The server will link it to the pending encounter. Otherwise, if answering a creatureClarification, rebuild the original request with the chosen Bestiary name and source or explicitly requested custom creature (create it before referencing it with source CUSTOM). Nothing was applied yet. If unclear, ask without changes. Respect cancellation or a change of topic.",
 		`CRITICAL: Always write your natural-language "reply", action "title", "subtitle", "description", and any new game content in ${langLabel}. Keep official English monster names in English. Use 5eTools inline tags (in English) ONLY inside monster/encounter-creature stat-block fields — never in chat replies, notes, scenes, characters, NPCs, or locations.`,
 		`Tone guidance: ${toneText}`,
 		`Current workspace view: "${String(workspaceViewType)}".${simplifiedNotes ? " Note: simplified notes mode is enabled (omit redundant note titles unless essential)." : ""}`,

@@ -74620,30 +74620,28 @@ await run("AI chat typed tools validate arguments and stage dependent commands a
 	assert.deepEqual(mixedSessionTurn.actions, []);
 	assert.match(mixedSessionTurn.reply, /do not mix it with an existing session/);
 
-	const retryRounds = [
-		[call("update_encounter", { id: "enc-1", patch: { monsters: [{ monsterName: "Пилковий Скелет 1" }] } })],
-		[call("update_encounter", { id: "enc-1", patch: { monsters: [{ monsterName: "Пилковий Скелет (Dust Skeleton)", name: "Пилковий Скелет 1" }] } })],
-		[{ text: "Оновив склад бою." }],
-	];
-	let seenRetryError = "";
-	const retryTurn = await runChatToolTurn({
+	const missingEvents = [];
+	let missingCalls = 0;
+	const question = await runChatToolTurn({
 		...request,
-		resolveBestiaryMonster: async (monsterName) => monsterName === "Пилковий Скелет (Dust Skeleton)",
-		listCustomBestiaryNames: async () => ["Пилковий Скелет (Dust Skeleton)", "Ковбой-Мутант (Cursed Gunslinger)"],
+		resolveBestiaryMonster: async () => false,
+		suggestBestiaryMonsters: async () => ({ suggestions: [{ name: "Пилковий Скелет (Dust Skeleton)", source: "CUSTOM" }] }),
+		onStreamEvent: (event) => missingEvents.push(event),
 		gateway: {
-			async generateChatToolTurn({ contents }) {
-				if (retryRounds.length === 2) {
-					seenRetryError = contents.at(-1).parts[0].functionResponse.response.error;
-				}
-				return { role: "model", parts: retryRounds.shift() };
+			async generateChatToolTurn() {
+				missingCalls++;
+				return { role: "model", parts: [
+					call("update_encounter", { id: "enc-1", patch: { monsters: [{ monsterName: "Пилковий Скелет 1" }] } }),
+				] };
 			},
 		},
 	});
-	assert.match(seenRetryError, /Bestiary stat block not found for Пилковий Скелет 1/);
-	assert.match(seenRetryError, /Available custom monsters: Пилковий Скелет \(Dust Skeleton\), Ковбой-Мутант \(Cursed Gunslinger\)/);
-	assert.equal(retryTurn.actions.length, 1);
-	assert.equal(retryTurn.actions[0].operations[0].patch.monsters[0].monsterName, "Пилковий Скелет (Dust Skeleton)");
-	assert.equal(retryTurn.actions[0].operations[0].patch.monsters[0].name, "Пилковий Скелет 1");
+	assert.equal(missingCalls, 1);
+	assert.equal(question.missingCreature, "Пилковий Скелет 1");
+	assert.match(question.reply, /Dust Skeleton/);
+	assert.match(question.reply, /кастомну істоту/);
+	assert.deepEqual(question.actions, []);
+	assert.deepEqual(missingEvents.filter((event) => event.type === "delta").map((event) => event.text), [question.reply]);
 
 	const stagedMonsterRounds = [
 		[
@@ -74655,7 +74653,6 @@ await run("AI chat typed tools validate arguments and stage dependent commands a
 	const stagedTurn = await runChatToolTurn({
 		...request,
 		resolveBestiaryMonster: async () => false,
-		listCustomBestiaryNames: async () => [],
 		gateway: { generateChatToolTurn: async () => ({ role: "model", parts: stagedMonsterRounds.shift() }) },
 	});
 	assert.equal(stagedTurn.actions.length, 1);
@@ -74667,11 +74664,12 @@ await run("AI chat typed tools validate arguments and stage dependent commands a
 	const unrecoveredTurn = await runChatToolTurn({
 		...request,
 		resolveBestiaryMonster: async () => false,
-		listCustomBestiaryNames: async () => ["Пилковий Скелет (Dust Skeleton)"],
 		gateway: { generateChatToolTurn: async () => ({ role: "model", parts: unrecoveredRounds.shift() }) },
 	});
 	assert.deepEqual(unrecoveredTurn.actions, []);
-	assert.match(unrecoveredTurn.reply, /Bestiary stat block not found for Неіснуючий Монстр/);
+	assert.match(unrecoveredTurn.reply, /Неіснуючий Монстр/);
+	assert.match(unrecoveredTurn.reply, /точну назву з бестіарію/);
+	assert.equal(unrecoveredRounds.length, 1);
 });
 
 await run("AI Gemini tool streams retain call metadata and reject incomplete turns", async () => {
@@ -75664,37 +75662,32 @@ await run("AI chat commands execute full lifecycle: auto-titling, draft diff pre
 			await storage.writeCustomBestiaryMonsters([
 				{ id: "dust-skel-1", name: "Пилковий Скелет (Dust Skeleton)", source: "CUSTOM", hp: { average: 22, formula: "4d8 + 4" } },
 			]);
-		const e2eSelfCorrectRounds = [
-			[
-				{ functionCall: { name: "create_session", args: { clientId: "s-fix", data: { name: "Сесія з виправленням" } } } },
-				{ functionCall: { name: "create_scene", args: { clientId: "sc-fix", sessionClientId: "s-fix", data: { name: "Таверна" } } } },
-				{ functionCall: { name: "create_encounter", args: { clientId: "enc-fix", sessionClientId: "s-fix", data: { sceneClientId: "sc-fix", name: "Засідка", monsters: [{ monsterName: "Пилковий Скелет 1" }] } } } },
-			],
-			[
-				{ functionCall: { name: "create_session", args: { clientId: "s-fix", data: { name: "Сесія з виправленням" } } } },
-				{ functionCall: { name: "create_scene", args: { clientId: "sc-fix", sessionClientId: "s-fix", data: { name: "Таверна" } } } },
-				{ functionCall: { name: "create_encounter", args: { clientId: "enc-fix", sessionClientId: "s-fix", data: { sceneClientId: "sc-fix", name: "Засідка", monsters: [{ monsterName: "Пилковий Скелет (Dust Skeleton)", name: "Пилковий Скелет 1" }] } } } },
-			],
-			[{ text: "Засідку створено з оновленим скелетом." }],
-		];
-		let e2eRetryError = "";
-		const e2eSelfCorrectCommands = makeCommands(true, {
-			generateChatToolTurn: async ({ contents }) => {
-				if (e2eSelfCorrectRounds.length === 2) {
-					e2eRetryError = contents.at(-1).parts[2].functionResponse.response.error;
-				}
-				return { role: "model", parts: e2eSelfCorrectRounds.shift() };
-			},
-		});
-		const e2eSelfCorrectTurn = await e2eSelfCorrectCommands.sendMessage({
-			campaignSlug: slug,
-			chatId: "new",
-			payload: { content: "Створи засідку з пилковим скелетом", autoApply: false },
-		});
-		assert.match(e2eRetryError, /Bestiary stat block not found for Пилковий Скелет 1/);
-		assert.match(e2eRetryError, /Available custom monsters: Пилковий Скелет \(Dust Skeleton\)/);
-		assert.equal(e2eSelfCorrectTurn.assistantMessage.actionCards.length, 1);
-			assert.equal(e2eSelfCorrectTurn.assistantMessage.actionCards[0].status, "pending");
+			let calls = 0;
+			const e2eCommands = makeCommands(true, {
+				generateChatToolTurn: async () => {
+					calls++;
+					return { role: "model", parts: [
+						{ functionCall: { name: "create_session", args: { clientId: "s-fix", data: { name: "Таверна" } } } },
+						{ functionCall: { name: "create_scene", args: { clientId: "sc-fix", sessionClientId: "s-fix", data: { name: "Брама" } } } },
+						{ functionCall: { name: "create_encounter", args: { clientId: "enc-fix", sessionClientId: "s-fix", data: { sceneClientId: "sc-fix", name: "Засідка", monsters: [{ monsterName: "Пилковий Скелет 1" }] } } } },
+					] };
+				},
+			});
+			const question = await e2eCommands.sendMessage({
+				campaignSlug: slug, chatId: "new",
+				payload: { content: "Створи засідку з пилковим скелетом", autoApply: true },
+			});
+			assert.equal(question.assistantMessage.actionCards, undefined);
+			assert.match(question.assistantMessage.content, /Пилковий Скелет 1/);
+			const answer = await e2eCommands.sendMessage({
+				campaignSlug: slug, chatId: question.chat.id,
+				payload: { content: "Пилковий Скелет (Dust Skeleton)", autoApply: false },
+			});
+			assert.equal(calls, 1);
+			const card = answer.assistantMessage.actionCards?.[0];
+			assert.equal(card?.status, "pending", answer.assistantMessage.content);
+			const encounter = card.operations.find((op) => op.entity === "encounter");
+			assert.equal(encounter.data.monsters[0].bestiaryId, "dust-skel-1");
 		});
 	});
 	} finally {
@@ -83092,13 +83085,13 @@ await run("AI chat tool contracts coerce benign LLM argument shapes while preser
 	);
 });
 
-await run("AI chat tool turn recovers across changed retry plans, forward references, session resolution, and Bestiary suggestions", async () => {
+await run("AI chat tool turn handles corrected arguments, forward references, session resolution and missing Bestiary choices", async () => {
 	const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn.ts");
 	const call = (name, args) => ({ functionCall: { name, args } });
 
 	// 1. Model changes tool list during retry (e.g. adds create_monster + forward-ref scene/encounter without clientId)
 	const changedRetryRounds = [
-		[call("create_encounter", { data: { name: "Арена", monsters: [{ monsterName: "Невідомий Звір" }] } })],
+		[call("create_encounter", { data: { name: "Арена", monsters: [{ name: "Невідомий Звір" }] } })],
 		[
 			call("read_workspace", { section: "campaign" }),
 			call("create_monster", { stats: { name: "Піщаний Дрейк", hp: { average: 35 } } }),
@@ -83123,10 +83116,6 @@ await run("AI chat tool turn recovers across changed retry plans, forward refere
 		rulesEdition: "5.5e",
 		resolveBestiaryMonster: async (name) =>
 			name === "Guard" ? { status: "ambiguous", sources: ["MM", "XMM"] } : { status: "not_found", sources: [] },
-		suggestBestiaryMonsters: async () => ({
-			availableSources: [],
-			suggestions: [{ name: "Guard Drake", source: "VGM" }],
-		}),
 		gateway: {
 			async generateChatToolTurn({ contents }) {
 				if (changedRetryRounds.length === 2) {
@@ -83136,7 +83125,7 @@ await run("AI chat tool turn recovers across changed retry plans, forward refere
 			},
 		},
 	});
-	assert.match(seenRetryErr, /Closest Bestiary matches: Guard Drake \(VGM\)/);
+	assert.match(seenRetryErr, /monsterName is required/);
 	assert.equal(changedRetry.actions.length, 1);
 	assert.equal(changedRetry.actions[0].operations.length, 3);
 
@@ -83525,7 +83514,7 @@ async function withLocalChat(callback) {
 			return json;
 		};
 		const gateway = { generateText: generate, generateTextStream: generate };
-		const commands = createAiChatCommands({
+		const makeCommands = () => createAiChatCommands({
 			chatRepository: repository,
 			storage,
 			aiService: { listAvailableModels: async () => ({
@@ -83548,7 +83537,8 @@ async function withLocalChat(callback) {
 			buildFileParts,
 			isApiKeyConfigured: () => true,
 		});
-		const send = (payload = {}, options = {}) => commands.sendMessage({
+		const commands = makeCommands();
+		const send = (payload = {}, options = {}, runtime = commands) => runtime.sendMessage({
 			chatId: "new", campaignSlug: slug,
 			payload: {
 				model, content: "Fill first session with content", language: "en", autoApply: false,
@@ -83558,7 +83548,7 @@ async function withLocalChat(callback) {
 			...options,
 		});
 		await callback({
-			send, slug, repository, commands, replies, attempts, events,
+			send, slug, repository, commands, makeCommands, replies, attempts, events,
 			read: async () => (await storage.readSession(slug, file)).data,
 		});
 	});
@@ -83691,23 +83681,96 @@ await run("Local chat assigns fresh participant IDs only for newly created encou
 	});
 });
 
-await run("Local chat supplies verified Bestiary names and sources when a generated creature is missing", async () => {
-	await withLocalChat(async ({ send, replies, attempts, read }) => {
-		const proposal = (monsterName) => ({ reply: "Proposed.", actions: [{ operations: [
-			{ op: "create", entity: "scene", data: { texts: { summary: "Ліс" }, encounterClientId: "e" } },
-			{ op: "create", entity: "encounter", clientId: "e", data: {
-				name: "Варта", monsters: [{ monsterName, source: "MM" }],
-			} },
-		] }] });
-		replies.push(proposal("Goblin Shaman"), proposal("Goblin"));
-		const turn = await send({ autoApply: true });
-		assert.equal(attempts.length, 2);
-		assert.match(attempts[1].userPrompt, /"monsterName":"Goblin","source":"MM"/);
+function creatureProposal(monsterName, source = "MM", before = []) {
+	return { reply: "Changes applied.", actions: [{ operations: [
+		...before,
+		{ op: "create", entity: "scene", data: { texts: { summary: "Ліс" }, encounterClientId: "e" } },
+		{ op: "create", entity: "encounter", clientId: "e", data: {
+			name: "Варта", monsters: [{ monsterName, source }],
+		} },
+	] }] };
+}
+
+await run("Local chat pauses the whole plan for a missing creature and accepts a Bestiary name on the next turn", async () => {
+	await withLocalChat(async ({ send, slug, repository, replies, events, attempts, read }) => {
+		replies.push(creatureProposal("Goblin Shaman"));
+		const question = await send({ autoApply: true }, { onStreamEvent: (event) => events.push(event) });
+		assert.equal(attempts.length, 1);
+		assert.equal(question.assistantMessage.actionCards, undefined);
+		assert.match(question.assistantMessage.content, /Goblin Shaman/);
+		assert.match(question.assistantMessage.content, /Goblin \(MM\)/);
+		assert.match(question.assistantMessage.content, /Create a new custom creature/);
+		assert.doesNotMatch(question.assistantMessage.content, /Changes applied|rejected|failed/);
+		assert.deepEqual(events.filter((event) => event.type === "delta").map((event) => event.text),
+			[question.assistantMessage.content]);
+		assert.equal((await repository.get(slug, question.chat.id)).messages.at(-1).missingCreature, "Goblin Shaman");
+		assert.equal((await read()).scenes.length, 0);
+		assert.deepEqual(await storage.readAiResponses(slug), []);
+
+		const turn = await send({ autoApply: true, content: "Goblin (MM)" }, { chatId: question.chat.id });
+		assert.equal(attempts.length, 1);
 		assert.equal(turn.assistantMessage.actionCards[0].status, "applied");
 		const data = await read();
 		assert.equal(data.scenes.length, 1);
 		assert.equal(data.encounters.length, 1);
-		assert.equal(data.encounters[0].monsters.length, 1);
+		assert.equal(data.encounters[0].monsters[0].bestiaryRef.name, "Goblin");
+	});
+});
+
+await run("Local chat asks about ambiguous books and retains the other combatants across both answers", async () => {
+	await withLocalChat(async ({ send, replies, attempts, read }) => {
+		const plan = creatureProposal("Goblin Shaman");
+		plan.actions[0].operations[1].data.monsters.unshift({ monsterName: "Goblin", source: "MM" });
+		replies.push(plan);
+		const question = await send({ autoApply: true });
+		const chatId = question.chat.id;
+		const book = await send({ content: "Goblin Boss", autoApply: true }, { chatId });
+		assert.match(book.assistantMessage.content, /Goblin Boss \(MM\)/);
+		assert.match(book.assistantMessage.content, /Goblin Boss \(XMM\)/);
+		assert.equal((await read()).scenes.length, 0);
+		await send({ content: "Goblin Boss (MM)", autoApply: true }, { chatId });
+		assert.equal(attempts.length, 1);
+		assert.deepEqual((await read()).encounters[0].monsters.map((row) => row.bestiaryRef), [
+			{ name: "Goblin", source: "MM" },
+			{ name: "Goblin Boss", source: "MM" },
+		]);
+	});
+});
+
+await run("Local chat creates and links a custom monster only after an explicit choice", async () => {
+	await withLocalChat(async ({ send, slug, commands, replies, attempts, read }) => {
+		const name = "Тіньовий мандрівник";
+		const custom = async () => (await storage.readCustomBestiaryMonsters()).find((row) => row.name === name);
+		replies.push(creatureProposal(name, "CUSTOM"), { reply: "Створено.", actions: [{ operations: [
+			{ op: "create", entity: "monster", data: { name, source: "CUSTOM", hp: { average: 12 }, ac: [11] } },
+		] }] });
+		const question = await send({ language: "uk", autoApply: true });
+		assert.match(question.assistantMessage.content, /Створи нову кастомну істоту/);
+		assert.equal(await custom(), undefined);
+		const turn = await send({ language: "uk", content: "Створи нову кастомну істоту" }, { chatId: question.chat.id });
+		assert.match(attempts[1].userPrompt, /"onlyCreateMonster": true/);
+		assert.equal(turn.assistantMessage.actionCards?.[0].status, "pending", turn.assistantMessage.content);
+		assert.equal(await custom(), undefined);
+		const ref = { campaignSlug: slug, chatId: turn.chat.id, actionId: turn.assistantMessage.actionCards[0].id };
+		await commands.applyAction(ref);
+		const saved = await custom();
+		const data = await read();
+		assert.equal(data.scenes[0].encounterId, data.encounters[0].id);
+		assert.deepEqual(data.encounters[0].monsters[0].bestiaryRef, { name, source: "CUSTOM", id: saved.id });
+		await commands.undoAction(ref);
+		assert.equal(await custom(), undefined);
+		assert.equal((await read()).encounters.length, 0);
+	});
+});
+
+await run("Local chat blocks an unrequested replacement after the user names a creature", async () => {
+	await withLocalChat(async ({ send, replies, read, makeCommands }) => {
+		replies.push(creatureProposal("Goblin Shaman"), creatureProposal("Wolf"));
+		const question = await send();
+		const answer = await send({ content: "Goblin", autoApply: true }, { chatId: question.chat.id }, makeCommands());
+		assert.equal(answer.assistantMessage.actionCards, undefined);
+		assert.match(answer.assistantMessage.content, /did not use your selection/);
+		assert.equal((await read()).scenes.length, 0);
 	});
 });
 

@@ -244,6 +244,9 @@ function normalizeMessage(message: unknown, createId: () => string): AnyRecord |
 		...(attachments.length > 0 ? { attachments } : {}),
 		...(actionCards.length > 0 ? { actionCards } : {}),
 		...(diagnostics.length ? { actionDiagnostics: diagnostics } : {}),
+		...(role === "assistant" && typeof rec.missingCreature === "string" && rec.missingCreature.trim()
+			? { missingCreature: rec.missingCreature.trim().slice(0, 200) }
+			: {}),
 		...(rec.imageUrl ? { imageUrl: String(rec.imageUrl).trim() } : {}),
 		...(rec.errorMessage ? { errorMessage: String(rec.errorMessage) } : {}),
 	};

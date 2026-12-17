@@ -1,3 +1,4 @@
+import { MissingBestiaryCreature } from "../domain/missingBestiaryCreature.ts";
 import type { SqliteStorage } from "../../../storage.ts";
 
 interface HttpError extends Error {
@@ -1429,6 +1430,7 @@ export async function prepareChatActionCards(
 	let lastUpdated: unknown = null;
 	let cachedSessions: AnyRecord[] | null = null;
 
+	let missingCreature: MissingBestiaryCreature | undefined;
 	const mergedRawActions = mergeDependentRawActions(rawActions);
 
 	for (const raw of mergedRawActions) {
@@ -1656,6 +1658,10 @@ export async function prepareChatActionCards(
 		} catch (error) {
 			if ((error as { code?: unknown })?.code === "AI_PLAN_INVALID") {
 				warnings.push((error as Error).message);
+				if (error instanceof MissingBestiaryCreature) {
+					missingCreature = error;
+					break;
+				}
 				continue;
 			}
 			throw error;
@@ -1792,6 +1798,7 @@ export async function prepareChatActionCards(
 		appliedActionIds,
 		changedEntityTypes: Array.from(changedEntityTypesSet),
 		warnings,
+		...(missingCreature ? { missingCreature } : {}),
 	};
 }
 

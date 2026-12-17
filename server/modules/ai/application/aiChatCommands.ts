@@ -1,3 +1,6 @@
+import {
+	askAboutCreature, askAboutSource, createProposalCache, readCreatureChoice, resumeProposal, usesCreatureChoice,
+} from "./bestiaryClarification.ts";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -482,6 +485,7 @@ export function createAiChatCommands({
 	isApiKeyConfigured?: () => boolean;
 	isTextProviderConfigured?: () => boolean | Promise<boolean>;
 }) {
+	const proposals = createProposalCache();
 	function textGateway(model: string) {
 		if (!model.startsWith("ollama/")) return geminiGateway;
 		if (!ollamaGateway) throw new Error("Ollama is unavailable.");
@@ -948,6 +952,35 @@ export function createAiChatCommands({
 			attachedImages,
 			attachedFiles,
 		);
+		let cachedBestiaryIndexPromise: Promise<
+			Map<string, Record<string, unknown>>
+		> | null = null;
+		const loadBestiaryIndex = async () => {
+			if (typeof storage.getBestiaryIndex !== "function") return null;
+			if (!cachedBestiaryIndexPromise) {
+				cachedBestiaryIndexPromise = storage.getBestiaryIndex();
+			}
+			return cachedBestiaryIndexPromise;
+		};
+		const isUk = isUkrainianLanguage(responseLanguage);
+		const lastReply = chatMessagesAfterTruncate.at(-1);
+		const missing = lastReply?.role === "assistant" ? asText(lastReply.missingCreature) : "";
+		const choice = missing ? readCreatureChoice(rawContent, await loadBestiaryIndex()) : undefined;
+		const proposalKey = (chatId: unknown, messageId: unknown) => JSON.stringify([
+			campaignSlug, chatId, messageId, resolvedSessionFileName, resolvedSceneId, resolvedEncounterId,
+		]);
+		const paused = choice && proposals.get(proposalKey(chat.id, lastReply?.id));
+		const resumed = paused && choice?.kind === "existing" ? resumeProposal(paused, choice) : undefined;
+		const directReply: ChatReply | undefined = choice?.kind === "ambiguous"
+			? { chatTitle: "", reply: askAboutSource(choice, isUk), actions: [], missingCreature: missing, paused }
+			: resumed ? { chatTitle: "", reply: "", actions: resumed } : undefined;
+		if (missing) {
+			contextPayload.creatureClarification = {
+				missing, choice,
+				onlyCreateMonster: Boolean(paused && choice?.kind === "create"),
+				request: chatMessagesAfterTruncate.at(-2)?.content,
+			};
+		}
 		const { userPrompt, tokenEstimate } = buildChatTurnPrompt({
 			summary: compaction.summary,
 			summarizedMessageCount: compaction.summarizedMessageCount,
@@ -970,37 +1003,14 @@ export function createAiChatCommands({
 		onStreamEvent?.({ type: "status", phase: "thinking" });
 		signal?.throwIfAborted();
 
-		let cachedBestiaryIndexPromise: Promise<
-			Map<string, Record<string, unknown>>
-		> | null = null;
-		const loadBestiaryIndex = async () => {
-			if (typeof storage.getBestiaryIndex !== "function") return null;
-			if (!cachedBestiaryIndexPromise) {
-				cachedBestiaryIndexPromise = storage.getBestiaryIndex();
-			}
-			return cachedBestiaryIndexPromise;
-		};
 		async function suggestBestiaryMonsters(monsterName: string) {
 			const index = await loadBestiaryIndex();
-			if (!index) return { availableSources: [], suggestions: [] };
+			if (!index) return { suggestions: [] };
 			const rawNeedle = String(monsterName || "")
 				.trim()
 				.toLowerCase();
-			if (!rawNeedle) return { availableSources: [], suggestions: [] };
+			if (!rawNeedle) return { suggestions: [] };
 			const cleanedNeedle = rawNeedle.replace(/\s+#?\d+$/, "").trim();
-			const availableSources: string[] = [];
-			const seenSources = new Set<string>();
-			const exactPrefix = `${rawNeedle}|`;
-			for (const [key, monster] of index.entries()) {
-				if (!key.startsWith(exactPrefix)) continue;
-				const src = String(
-					monster?.source || key.slice(exactPrefix.length),
-				).toUpperCase();
-				if (src && !seenSources.has(src)) {
-					seenSources.add(src);
-					availableSources.push(src);
-				}
-			}
 			const editionPref =
 				effectiveContextSettings.rulesEdition === "5e" ? "MM" : "XMM";
 			const tokens = cleanedNeedle
@@ -1044,13 +1054,13 @@ export function createAiChatCommands({
 				if (seenPair.has(pairKey)) continue;
 				seenPair.add(pairKey);
 				suggestions.push({ name: item.name, source: item.source });
-				if (suggestions.length >= 8) break;
+				if (suggestions.length >= 4) break;
 			}
-			return { availableSources, suggestions };
+			return { suggestions };
 		}
 
 		let toolReply: ChatReply | undefined;
-		if (useTools) {
+		if (useTools && !directReply) {
 			toolReply = await runChatToolTurn({
 				gateway: gateway as unknown as Parameters<
 					typeof runChatToolTurn
@@ -1137,17 +1147,6 @@ export function createAiChatCommands({
 					if (sources.length === 1) return { status: "ok", sources };
 					return { status: "ambiguous", sources };
 				},
-				async listCustomBestiaryNames() {
-					const index = await loadBestiaryIndex();
-					if (!index) return [];
-					const names: string[] = [];
-					for (const [key, monster] of index.entries()) {
-						if (key.endsWith("|CUSTOM") && monster?.name) {
-							names.push(String(monster.name));
-						}
-					}
-					return names;
-				},
 			});
 		}
 
@@ -1197,6 +1196,9 @@ export function createAiChatCommands({
 			rawText, extractFirstJsonObject, normalizeEscapedNewLines,
 		});
 		const prepare = async (parsed: ChatReply) => {
+			if (paused && choice?.kind === "create" && parsed.actions.length) {
+				parsed.actions = resumeProposal(paused, choice, parsed.actions) ?? parsed.actions;
+			}
 			parsed.reply = stripMonsterOnlyTags(parsed.reply, responseLanguage);
 			parsed.chatTitle = stripMonsterOnlyTags(parsed.chatTitle, responseLanguage);
 			if (!useTools) {
@@ -1227,6 +1229,8 @@ export function createAiChatCommands({
 
 			signal?.throwIfAborted();
 
+			const mismatch = choice && choice.kind !== "ambiguous" && parsed.actions.length > 0
+				&& !usesCreatureChoice(parsed.actions, choice);
 			const actionResult = await prepareChatActionCards(
 				{
 					storage,
@@ -1239,7 +1243,7 @@ export function createAiChatCommands({
 					restoreAiResponseSnapshot,
 				},
 				{
-					rawActions: parsed.actions,
+					rawActions: mismatch ? [] : parsed.actions,
 					campaignSlug,
 					sessionFileName: resolvedSessionFileName,
 					encounterId: resolvedEncounterId,
@@ -1255,14 +1259,23 @@ export function createAiChatCommands({
 					signal: signal ?? undefined,
 				},
 			);
+			if (mismatch) {
+				parsed = {
+					chatTitle: "", actions: [], missingCreature: missing,
+					reply: isUk
+						? "План не врахував ваш вибір. Змін не внесено. Яку істоту використати або створити?"
+						: "The plan did not use your selection. No changes were made. Which creature should I use or create?",
+				};
+			} else if (actionResult.missingCreature && !actionResult.actionCards.length) {
+				const question = await askAboutCreature(actionResult.missingCreature, isUk, suggestBestiaryMonsters);
+				parsed = { ...question, paused: { actions: parsed.actions, missing: actionResult.missingCreature } };
+				actionResult.warnings = [];
+			}
 			return { parsed, actionResult, allMentionCandidates };
 		};
-		const isUk = isUkrainianLanguage(responseLanguage);
-		const { parsed, actionResult, allMentionCandidates, diagnostics } = isLocal
-			? await runLocalChatTurn({
-				userPrompt, generate, parse, prepare, signal, isUk, suggestBestiaryMonsters,
-			})
-			: { ...await prepare(toolReply ?? parse(await generate(userPrompt))), diagnostics: [] };
+		const { parsed, actionResult, allMentionCandidates, diagnostics } = isLocal && !directReply
+			? await runLocalChatTurn({ userPrompt, generate, parse, prepare, signal, isUk })
+			: { ...await prepare(directReply ?? toolReply ?? parse(await generate(userPrompt))), diagnostics: [] };
 
 		const normalizedReplySyntax = normalizeChatMentionsSyntax(parsed.reply);
 		const processedBaseReply = String(
@@ -1285,10 +1298,10 @@ export function createAiChatCommands({
 			: "Changes could not be prepared:";
 		const processedReply = uniqueWarnings.length && !actionResult.actionCards.length
 			? "> ⚠️ **" + warningHeading + "** " + uniqueWarnings.join(" ")
-			: isLocal && actionResult.actionCards.length
+			: (isLocal || paused) && actionResult.actionCards.length
 				? describeLocalResult(actionResult.actionCards, isUk)
 				: processedBaseReply;
-		if ((isLocal || (useTools && parsed.actions.length > 0)) && processedReply) {
+		if ((directReply || isLocal || (useTools && toolReply?.actions.length)) && processedReply) {
 			onStreamEvent?.({
 				type: "delta",
 				text: processedReply,
@@ -1310,6 +1323,7 @@ export function createAiChatCommands({
 			role: "assistant" as const,
 			content: processedReply,
 			...(diagnostics.length ? { actionDiagnostics: diagnostics } : {}),
+			...(parsed.missingCreature ? { missingCreature: parsed.missingCreature } : {}),
 			timestamp: now + 1,
 			status: "done" as const,
 			...(actionResult.actionCards.length > 0
@@ -1382,6 +1396,9 @@ export function createAiChatCommands({
 						messages: [...chatMessagesAfterTruncate, userMessage, assistantMessage],
 					});
 
+		if (parsed.paused) {
+			proposals.save(proposalKey((updatedChat as AnyRecord).id, assistantMessage.id), parsed.paused);
+		}
 		return {
 			chat: updatedChat,
 			userMessage,

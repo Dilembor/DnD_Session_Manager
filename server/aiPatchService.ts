@@ -1,3 +1,4 @@
+import { MissingBestiaryCreature } from "./modules/ai/domain/missingBestiaryCreature.ts";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import storage from "./storage.ts";
@@ -900,9 +901,7 @@ function buildMonsterInstance(
 		resolved = findBestiaryMonsterByName(bestiaryIndex, monsterName);
 	}
 	if ((monster as Record<symbol, unknown>)[TYPED_BESTIARY_SOURCE] && !resolved) {
-		throw invalidAiPlan(
-			`Bestiary stat block not found for ${monsterName || monster.bestiaryId}.`,
-		);
+		throw new MissingBestiaryCreature(monsterName, asText(monster.source), asText(monster.bestiaryId));
 	}
 	const participant: AnyRecord = {
 		...projectMonsterIdentity(
@@ -3168,9 +3167,7 @@ function resolveTypedEncounterParticipants(
 			}
 			bestiaryEntry = findBestiaryMonsterById(bestiaryIndex, entry.bestiaryId);
 			if (!bestiaryEntry) {
-				throw invalidAiPlan(
-					`Bestiary stat block not found for custom monster ID ${entry.bestiaryId}.`,
-				);
+				throw new MissingBestiaryCreature(name, "CUSTOM", asText(entry.bestiaryId));
 			}
 		} else if (entry.source) {
 			bestiaryEntry =
@@ -3178,12 +3175,12 @@ function resolveTypedEncounterParticipants(
 					`${name.toLowerCase()}|${String(entry.source).trim().toUpperCase()}`,
 				) || null;
 			if (!bestiaryEntry) {
-				throw invalidAiPlan(`Bestiary stat block not found for ${name}.`);
+				throw new MissingBestiaryCreature(name, asText(entry.source));
 			}
 		} else {
 			const matches = findBestiaryMonstersByName(bestiaryIndex, name);
 			if (matches.length === 0) {
-				throw invalidAiPlan(`Bestiary stat block not found for ${name}.`);
+				throw new MissingBestiaryCreature(name, asText(entry.source));
 			}
 			if (matches.length > 1) {
 				throw invalidAiPlan(
@@ -3640,9 +3637,7 @@ function buildEditedEncounterCreature(
 		}
 		const [source] = resolveBestiaryRefs([linked], bestiaryIndex);
 		if (!source) {
-			throw invalidAiPlan(
-				`Bestiary stat block not found for ${linked.name}.`,
-			);
+			throw new MissingBestiaryCreature(asText(linked.name), asText(linked.source));
 		}
 		monster = hydrateBestiaryParticipant(
 			monster,

@@ -1,3 +1,5 @@
+import { MissingBestiaryCreature } from "../domain/missingBestiaryCreature.ts";
+import { askAboutCreature, type SuggestMonsters } from "./bestiaryClarification.ts";
 import type { Content, FunctionCall, FunctionDeclaration, Part } from "@google/generative-ai";
 import {
 	getChatToolDeclarations,
@@ -239,26 +241,11 @@ type ResolveBestiaryMonsterFn = (
 	bestiaryId?: string,
 ) => Promise<unknown>;
 
-type SuggestBestiaryMonstersFn = (
-	name: string,
-	source?: string,
-) => Promise<{
-	availableSources: string[];
-	suggestions: Array<{ name: string; source: string }>;
-}>;
-
 async function validateBatchBestiaryMonsters(
 	resolved: ResolvedToolCall[],
 	createdMonsters: Map<string, string>,
 	resolveBestiaryMonster?: ResolveBestiaryMonsterFn,
-	listCustomBestiaryNames?: () => Promise<string[]>,
-	{
-		rulesEdition,
-		suggestBestiaryMonsters,
-	}: {
-		rulesEdition?: string;
-		suggestBestiaryMonsters?: SuggestBestiaryMonstersFn;
-	} = {},
+	rulesEdition?: string,
 ): Promise<Map<string, string>> {
 	const batchMonsters = new Map(createdMonsters);
 	const editionHint = rulesEdition
@@ -303,9 +290,7 @@ async function validateBatchBestiaryMonsters(
 							await resolveBestiaryMonster(lookupName, "CUSTOM", bestiaryId),
 						);
 						if (resolution.status !== "ok") {
-							throw new Error(
-								`Bestiary stat block not found for custom monster ID ${bestiaryId}.`,
-							);
+							throw new MissingBestiaryCreature(lookupName, "CUSTOM", bestiaryId);
 						}
 					}
 					continue;
@@ -333,41 +318,7 @@ async function validateBatchBestiaryMonsters(
 					);
 				}
 				if (resolution.status !== "ok") {
-					const diskCustomNames =
-						typeof listCustomBestiaryNames === "function"
-							? await listCustomBestiaryNames()
-							: [];
-					const customNames = Array.from(
-						new Set(
-							[
-								...batchMonsters.values(),
-								...(Array.isArray(diskCustomNames) ? diskCustomNames : []),
-							]
-								.map((value) => String(value || "").trim())
-								.filter(Boolean),
-						),
-					).slice(0, 25);
-					const hint = customNames.length
-						? ` Available custom monsters: ${customNames.join(", ")}.`
-						: "";
-					let extraHint = "";
-					if (typeof suggestBestiaryMonsters === "function") {
-						const suggestionResult = await suggestBestiaryMonsters(
-							lookupName,
-							source,
-						).catch(() => ({ availableSources: [], suggestions: [] }));
-						if (source && suggestionResult.availableSources.length > 0) {
-							extraHint += ` Available sources for "${lookupName}": ${suggestionResult.availableSources.join(", ")}.`;
-						}
-						if (suggestionResult.suggestions.length > 0) {
-							extraHint += ` Closest Bestiary matches: ${suggestionResult.suggestions
-								.map((m) => `${m.name} (${m.source})`)
-								.join(", ")}.`;
-						}
-					}
-					throw new Error(
-						`Bestiary stat block not found for ${lookupName}. Set monsterName to an exact official English Bestiary name or exact custom monster name, and put any numbered/localized label in name.${hint}${extraHint}`,
-					);
+					throw new MissingBestiaryCreature(lookupName, source);
 				}
 			}
 		}
@@ -466,7 +417,6 @@ export async function runChatToolTurn({
 	rulesEdition,
 	readSelectedSession,
 	resolveBestiaryMonster,
-	listCustomBestiaryNames,
 	suggestBestiaryMonsters,
 }: {
 	gateway: ToolGateway;
@@ -482,8 +432,7 @@ export async function runChatToolTurn({
 	rulesEdition?: string;
 	readSelectedSession?: (fileName: string) => Promise<unknown>;
 	resolveBestiaryMonster?: ResolveBestiaryMonsterFn;
-	listCustomBestiaryNames?: () => Promise<string[]>;
-	suggestBestiaryMonsters?: SuggestBestiaryMonstersFn;
+	suggestBestiaryMonsters?: SuggestMonsters;
 }) {
 	const declarations = getChatToolDeclarations(
 		Boolean(bestiaryOnly),
@@ -595,14 +544,6 @@ export async function runChatToolTurn({
 						throw firstResolveError;
 					}
 				}
-				batchMonsters = await validateBatchBestiaryMonsters(
-					resolved,
-					createdMonsters,
-					resolveBestiaryMonster,
-					listCustomBestiaryNames,
-					{ rulesEdition, suggestBestiaryMonsters },
-				);
-
 				const batchLookup = prepareBatchOperationReferences(
 					resolved,
 					roundCreated,
@@ -761,7 +702,22 @@ export async function runChatToolTurn({
 					roundOperations.push(operation);
 					responses.push({ status: "proposed" });
 				}
+				batchMonsters = await validateBatchBestiaryMonsters(
+					resolved, createdMonsters, resolveBestiaryMonster, rulesEdition,
+				);
 			} catch (error) {
+				if (error instanceof MissingBestiaryCreature) {
+					const question = await askAboutCreature(error, isUk, suggestBestiaryMonsters);
+					onStreamEvent?.({ type: "delta", text: question.reply, replyComplete: true });
+					return {
+						...question,
+						paused: {
+							missing: error,
+							actions: [{ kind: "diff", typedPlan: true, operations: roundOperations,
+								targetSessionFileName: roundTargetSessionFileName }],
+						},
+					};
+				}
 				const errMsg = (error as Error).message;
 				if (++retries > MAX_TOOL_RETRIES || round >= MAX_TOOL_ROUNDS - 1) {
 					throw error;
