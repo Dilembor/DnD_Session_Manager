@@ -3,6 +3,9 @@ import type { ReactNode } from "react";
 import { classNames } from "../lib/index.js";
 
 const icons = {
+	heart: <path d="M12 21 3.8 12.6C-1.4 7.1 6.1-.7 12 5.5c5.9-6.2 13.4 1.6 8.2 7.1Z" />,
+	shield: <path d="M12 2 4 5v6c0 5 3.5 8.5 8 11 4.5-2.5 8-6 8-11V5Z" />,
+	boot: <path d="M3 3h9v7l4 4 3 .5a3.5 3.5 0 0 1 3 3.5v2H3v-6l1-4Z M4 7h8 M9 10h3 M11 13l2-2 M3 17h18" />,
 	plus: <path d="M12 5v14M5 12h14" />,
 	trash: (
 		<>

@@ -48,20 +48,22 @@ export default function MonsterAiActionModal({
 				<div className="Bestiary__ai_action_buttons">
 					{showLocalEdit && (
 						<Button
-							variant="primary"
+							variant="ghost"
 							icon={actionIcon}
 							onClick={() => onChoose("local-edit")}
 						>
-							{lang.t("Edit only in this encounter")}
+							{lang.t("Edit in this encounter")}
+							<small>{lang.t("Changes apply only to this participant.")}</small>
 						</Button>
 					)}
 					{showGlobalEdit && (
 						<Button
-							variant={showLocalEdit ? "ghost" : "primary"}
+							variant="ghost"
 							icon={actionIcon}
 							onClick={() => onChoose("edit")}
 						>
 							{lang.t("Edit this creature")}
+							<small>{lang.t("Update the original in the bestiary.")}</small>
 						</Button>
 					)}
 					<Button
@@ -69,7 +71,8 @@ export default function MonsterAiActionModal({
 						icon="plus"
 						onClick={() => onChoose("create-based")}
 					>
-						{lang.t("Create new custom creature based on this")}
+						{lang.t("Create a copy")}
+						<small>{lang.t("Save a separate creature in the bestiary.")}</small>
 					</Button>
 					{showImagePromptAction && (
 						<Button
