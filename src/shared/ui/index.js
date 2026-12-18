@@ -6,6 +6,7 @@ export { default as Icon } from "./Icon.tsx";
 export { default as ListCard } from "./ListCard.tsx";
 export { default as Modal } from "./Modal.tsx";
 export { getActiveScrollItemIndex, getScrollTopForVisibleListItem, useHashItemSelection } from "./useHashItemSelection.ts";
+export { SelectTabs } from "./Select.tsx";
 export { default as MultiSelect } from "./MultiSelect.tsx";
 export { default as NoteViewMode } from "./NoteViewMode.tsx";
 export { default as Notification } from "./Notification.tsx";

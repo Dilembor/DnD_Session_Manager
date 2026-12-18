@@ -1,6 +1,6 @@
 # DnD Session Manager
 
-A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional Gemini AI assistance.
+A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional AI assistance through Gemini or Ollama.
 
 All campaign data is stored locally as files. There is no external database.
 
@@ -113,16 +113,18 @@ All campaign data is stored locally as files. There is no external database.
 
 ### AI Assistance
 
-Optional Gemini integration can help generate and update campaign or session content.
+Open the model selector in chat or the creature editor and choose **Cloud models** (Gemini) or **Local models** (Ollama). Click a model to select it. Existing chats retain their own selection.
+
+For local text generation, start Ollama on the machine running the PRM server, open **Settings → AI assistant → Ollama** on localhost, enter a chat model tag such as `qwen3:14b` and click **Download**. Keep the AI settings open until the download finishes, then select the model in **Local models**. For models installed separately in Ollama, click **Refresh**. PRM connects to `http://127.0.0.1:11434` and defaults to 8192 tokens. In AI settings, **Context window** adjusts the shared limit for all local models, capped at the model’s supported length. The estimate combines the file size and FP16 attention cache for one sequence. Additional working memory, concurrent requests and cache quantization affect actual usage. Click **Refresh** to see the current allocation reported by Ollama. Local mode works without a Gemini key. If Ollama is unavailable, requests fail without switching to Gemini. Image generation requires Gemini.
 
 - Save a Gemini API key from the app. It is written to the local `.env` file.
 - Generate campaign story updates, notes, plot branches, scenes, outcomes, characters, NPCs, locations, and encounter suggestions.
 - Configure which context is sent to AI.
 - Choose whether AI responses should be parsed back into app fields.
-- Keep AI response history locally in `data/aiResponses.json`.
+- Keep AI response history in the local SQLite database.
 - Generate visual prompts for scenes.
 
-AI features require a `GEMINI_API_KEY`.
+Gemini requires a `GEMINI_API_KEY`.
 
 ### Import, Export, and Backups
 
@@ -139,11 +141,11 @@ Keep campaigns, sessions, custom monsters, images, and supported settings in syn
 
 1. Enable Google Drive API in your Google Cloud project. Create a **Web application** OAuth client and add `http://localhost:5000/api/drive/callback` under **Authorized redirect URIs**.
 2. Open **Sync data** next to **Export data** and **Import data**. Enter the Client ID and Client Secret on each computer, then sign in with the same Google account. Keep the secret out of Git.
-3. On the computer with your current data, click **Sync now** first. Then sync the second computer. If both computers changed the same file, the app asks which version to keep.
+3. On the computer with your current data, click **Sync now** first. Then sync the second computer. If the two libraries differ on first connection, or both devices have edits, choose which complete library to keep. Export both before resolving a conflict.
 
 With **Automatic sync** enabled, the app tries to sync on startup, when the browser reconnects, and after the last tab closes during normal shutdown. You can also click **Sync now** before switching computers and check the last successful sync time.
 
-Drive stores changed files individually and keeps one full backup in the visible **DnD Session Manager** folder. Google authorization stays local to each computer. If your OAuth project is in **Testing**, Google may ask you to reconnect after seven days.
+This SQLite version uses a separate sync-sqlite.json index. Upgrade both computers before switching between them. Drive stores each unique image separately, transfers the remaining library as one snapshot, and keeps a daily backup-sqlite.prma.gz in the visible **DnD Session Manager** folder. Google authorization stays local to each computer. If your OAuth project is in **Testing**, Google may ask you to reconnect after seven days.
 
 
 ### Settings
@@ -152,11 +154,11 @@ Drive stores changed files individually and keeps one full backup in the visible
 - Language selection.
 - Simplified notes mode.
 - Encounter view preferences.
-- Persistent settings stored in `data/settings.json`.
+- Persistent settings stored in `data/prm.sqlite` (`settings` table).
 
 ## Requirements
 
-- Node.js
+- Node.js 22.18+ (verified on 25.7.0)
 - npm
 
 ## Running the App
@@ -201,11 +203,9 @@ data/
 Important paths:
 
 ```text
-data/campaigns/       Campaign metadata, sessions, and entity JSON files
-data/images/          General and campaign image assets
-data/settings.json    UI and app settings
-data/favorites.json   Bestiary favorites
-data/aiResponses.json Saved AI response history
+data/prm.sqlite          SQLite WAL database (campaigns, sessions, entities, settings, favorites, AI history/chats, FTS5 search, undo/redo history)
+data/images/             General and campaign image assets
+data/_migration-backups/ One-time archived legacy JSON files after SQLite migration
 ```
 
 Reference databases are stored under:
@@ -215,32 +215,26 @@ database/bestiary/
 database/spells/
 ```
 
-Because the app stores plain files, you can back up the workspace by copying `data/` and any customized database files.
+Use built-in `.prma.gz` backup archives from the app UI/API, or back up the whole `data/` directory cleanly when the server is stopped (including `prm.sqlite-wal` / `prm.sqlite-shm` if present) along with any customized `database/` files.
 
 ## Project Structure
 
 ```text
-server/      Express API, storage layer, imports, exports, AI routes
-src/         React application
-src/api.js   Client API wrapper
-src/components/
-src/hooks/
-src/models/
-src/services/
-src/utils/
+server/      Express API (ESM TypeScript), SQLite storage layer, imports, exports, AI routes
+src/         React application (Feature-Sliced Design: app, pages, widgets, features, entities, shared)
 tests/       Node-based regression tests
 scripts/     Local helper scripts
 database/    Local D&D reference data
-data/        Local user data
+data/        Local user data (SQLite DB + images)
 ```
 
 ## Technology
 
 - React
 - Vite
-- Node.js
+- Node.js 22.18+ (native TypeScript type-stripping + `node:sqlite`)
 - Express
-- JSON file storage
+- SQLite (`node:sqlite` + FTS5)
 - Local filesystem image assets
 - Gemini API integration through `@google/generative-ai`
 

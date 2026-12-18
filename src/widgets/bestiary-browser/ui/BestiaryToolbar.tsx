@@ -57,6 +57,7 @@ export function BestiaryToolbar({
 				allOptionLabel={lang.t("All sources")}
 				onAllOptionClick={() => onSourceFilterChange("all")}
 				labelOverride={sourceFilterLabel}
+				searchPlaceholder={lang.t("Search by name or code...")}
 				placeholder={lang.t("Sources")}
 				allSelectedLabel={lang.t("All sources")}
 				noneSelectedLabel={lang.t("No sources")}

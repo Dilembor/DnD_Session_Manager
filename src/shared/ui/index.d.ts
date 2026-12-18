@@ -46,6 +46,7 @@ export {
 export { highlightText } from "./SearchHighlight.tsx";
 export {
 	default as Select,
+	SelectTabs,
 	type SelectProps,
 } from "./Select.tsx";
 export {

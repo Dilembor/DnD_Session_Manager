@@ -31,6 +31,44 @@ type SelectOptionElement<Value extends SelectValue> = ReactElement<
 	OptionHTMLAttributes<HTMLOptionElement> & { value: Value }
 >;
 
+export interface SelectGroup {
+	label: string;
+	matches: (value: string) => boolean;
+	empty: string;
+}
+
+export function SelectTabs({ groups, active, onChange, label }: {
+	groups: SelectGroup[];
+	active: number;
+	onChange: (index: number) => void;
+	label?: string;
+}) {
+	return (
+		<div className="Select__tabs" role="tablist" aria-label={label}>
+			{groups.map((group, index) => (
+				<button
+					key={group.label}
+					type="button"
+					role="tab"
+					aria-selected={active === index}
+					tabIndex={active === index ? 0 : -1}
+					onMouseDown={(event) => event.preventDefault()}
+					onClick={() => onChange(index)}
+					onKeyDown={(event) => {
+						if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+						event.preventDefault();
+						const next = (index + (event.key === "ArrowRight" ? 1 : -1) + groups.length) % groups.length;
+						onChange(next);
+						event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+					}}
+				>
+					{group.label}
+				</button>
+			))}
+		</div>
+	);
+}
+
 export interface SelectProps<Value extends SelectValue = SelectValue>
 	extends Omit<HTMLAttributes<HTMLDivElement>, "children" | "onChange"> {
 	value: Value;
@@ -38,6 +76,7 @@ export interface SelectProps<Value extends SelectValue = SelectValue>
 	children: ReactNode;
 	disabled?: boolean;
 	dropdownMinWidth?: number;
+	groups?: SelectGroup[];
 }
 
 export default function Select<Value extends SelectValue = SelectValue>({
@@ -47,6 +86,7 @@ export default function Select<Value extends SelectValue = SelectValue>({
 	className = "",
 	disabled = false,
 	dropdownMinWidth = 180,
+	groups,
 	...props
 }: SelectProps<Value>) {
 	const [isOpen, setIsOpen] = useState(false);
@@ -58,7 +98,7 @@ export default function Select<Value extends SelectValue = SelectValue>({
 	const dropdownRef = useRef<HTMLDivElement>(null);
 	const selectedOptionRef = useRef<HTMLDivElement>(null);
 
-	const options =
+	const allOptions =
 		React.Children.map(children, (child): SelectOption<Value> | null => {
 			if (!React.isValidElement(child)) return null;
 			const option = child as SelectOptionElement<Value>;
@@ -68,7 +108,20 @@ export default function Select<Value extends SelectValue = SelectValue>({
 			};
 		})?.filter((option): option is SelectOption<Value> => option !== null) ?? [];
 
-	const selectedOption = getSelectedOption(options, value);
+	const selectedOption = groups ? allOptions.find((item) => item.value === value) : getSelectedOption(allOptions, value);
+	const [groupIndex, setGroupIndex] = useState<number | null>(null);
+	const activeGroup = (isOpen ? groupIndex : null) ?? Math.max(0, groups?.findIndex((group) => group.matches(String(value))) ?? 0);
+	const group = groups?.[activeGroup];
+	const options = group ? allOptions.filter((option) => group.matches(String(option.value))) : allOptions;
+	const listRef = useRef<HTMLDivElement>(null);
+	const changeGroup = (index: number) => {
+		setGroupIndex(index);
+		setActiveIndex(0);
+		if (listRef.current) listRef.current.scrollTop = 0;
+	};
+	useEffect(() => {
+		if (!isOpen) setGroupIndex(null);
+	}, [isOpen]);
 
 	const updateDropdownPosition = useCallback(() => {
 		const container = containerRef.current;
@@ -99,6 +152,11 @@ export default function Select<Value extends SelectValue = SelectValue>({
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
 		if (disabled) return;
+		if (isOpen && groups?.length && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+			event.preventDefault();
+			changeGroup((activeGroup + (event.key === "ArrowRight" ? 1 : -1) + groups.length) % groups.length);
+			return;
+		}
 		if (event.key === "Tab") { setIsOpen(false); return; }
 		if (event.key === "Escape" && isOpen) {
 			event.preventDefault();
@@ -128,7 +186,7 @@ export default function Select<Value extends SelectValue = SelectValue>({
 	};
 
 	const scrollSelectedOptionIntoView = useCallback(() => {
-		const dropdown = dropdownRef.current;
+		const dropdown = listRef.current;
 		const selected = selectedOptionRef.current;
 		if (!dropdown || !selected) return;
 
@@ -153,28 +211,30 @@ export default function Select<Value extends SelectValue = SelectValue>({
 		createPortal(
 			<div
 				ref={dropdownRef}
-				id={listboxId}
-				role="listbox"
 				data-modal-owner={containerRef.current?.closest(".Modal__card")?.id || undefined}
 				className="Select__dropdown Select__dropdown__portal"
 				style={dropdownStyle}
 			>
-				{options.map((option, index) => (
-					<div
-						key={option.value}
-						id={`${listboxId}-${index}`}
-						role="option"
-						aria-selected={option.value === value}
-						ref={index === activeIndex ? selectedOptionRef : null}
-						className={classNames("Select__option", {
-							is_selected: option.value === value,
-							is_active: index === activeIndex,
-						})}
-						onClick={() => handleSelect(option.value)}
-					>
-						{option.label as ReactNode}
-					</div>
-				))}
+				{groups && <SelectTabs groups={groups} active={activeGroup} onChange={changeGroup} label={props["aria-label"]} />}
+				{group && !options.length && <div className="Select__empty">{group.empty}</div>}
+				<div ref={listRef} id={listboxId} role="listbox" className="Select__list">
+					{options.map((option, index) => (
+						<div
+							key={option.value}
+							id={`${listboxId}-${index}`}
+							role="option"
+							aria-selected={option.value === value}
+							ref={index === activeIndex ? selectedOptionRef : null}
+							className={classNames("Select__option", {
+								is_selected: option.value === value,
+								is_active: index === activeIndex,
+							})}
+							onClick={() => handleSelect(option.value)}
+						>
+							{option.label as ReactNode}
+						</div>
+					))}
+				</div>
 			</div>,
 			document.body,
 		);
@@ -211,7 +271,7 @@ export default function Select<Value extends SelectValue = SelectValue>({
 					}}
 				>
 					<span className="Select__label">
-						{selectedOption?.label as ReactNode}
+						{(selectedOption?.label ?? props["aria-label"]) as ReactNode}
 					</span>
 					<Icon name="chevron" className="Select__icon" />
 				</button>

@@ -204,7 +204,8 @@ function getMonsterFieldEditDraft(
 	if (mode === "edit") {
 		const refName = (target.bestiaryRef as { name?: unknown } | undefined)?.name;
 		if (typeof refName === "string" && refName.trim()) {
-			const { nameOverride: _dropped, ...rest } = target;
+			const rest = { ...target };
+			delete rest.nameOverride;
 			return { ...rest, name: refName };
 		}
 		return target;
@@ -497,6 +498,8 @@ function applyMonsterAiRequestError(
 export function buildMonsterAiRequestPayload({
 	plan,
 	modelName,
+	attachedImages,
+	attachedFiles,
 	campaignSlug,
 	sessionId,
 	encounterId,
@@ -506,6 +509,8 @@ export function buildMonsterAiRequestPayload({
 }: {
 	plan: MonsterAiGenerationPlan;
 	modelName: string;
+	attachedImages?: Record<string, unknown>[];
+	attachedFiles?: Record<string, unknown>[];
 	campaignSlug: string;
 	sessionId: string;
 	encounterId?: string | number;
@@ -516,6 +521,14 @@ export function buildMonsterAiRequestPayload({
 	return {
 		type: "custom-monster",
 		modelName: modelName || undefined,
+		...(attachedImages?.length ? {
+			attachedImages: attachedImages.map((image) => {
+				const attachment = { ...image };
+				delete attachment.previewUrl;
+				return attachment;
+			}),
+		} : {}),
+		...(attachedFiles?.length ? { attachedFiles } : {}),
 		userInstructions: plan.finalInstructions,
 		historyUserInstructions: plan.historyInstructions,
 		path: { campaign: campaignSlug, session: sessionId, encounter: encounterId },

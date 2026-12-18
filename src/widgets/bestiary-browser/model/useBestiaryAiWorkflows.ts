@@ -96,8 +96,21 @@ export function useBestiaryAiWorkflows({
 	}, []);
 
 	useEffect(() => {
+		if (!aiEditingMonster) return;
+		function resetModels() {
+			setAiEditError("");
+			setAiModels([]);
+			setSelectedAiModel("");
+		}
+		window.addEventListener("prm:ai-model-changed", resetModels);
+		return () => window.removeEventListener("prm:ai-model-changed", resetModels);
+	}, [aiEditingMonster]);
+
+	useEffect(() => {
 		if (!aiEditingMonster || aiModels.length > 0) return;
-		loadAiModelOptions({
+		const controller = new AbortController();
+		void loadAiModelOptions({
+			signal: controller.signal,
 			setAiModels,
 			setSelectedAiModel,
 			onError: (error: unknown) => {
@@ -107,6 +120,7 @@ export function useBestiaryAiWorkflows({
 				);
 			},
 		});
+		return () => controller.abort();
 	}, [aiEditingMonster, aiModels.length]);
 
 	const openAiEditCustomMonster = (
@@ -117,6 +131,8 @@ export function useBestiaryAiWorkflows({
 		if (mode === "edit" && !isCustomSource(monster.source)) {
 			return;
 		}
+		setAiModels([]);
+		setSelectedAiModel("");
 		setAiEditMode(mode);
 		setAiEditingMonster(monster);
 		setAiEditInstructions("");

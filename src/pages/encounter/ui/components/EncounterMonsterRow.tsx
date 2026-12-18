@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { classNames, lang, makeDomId } from "../../../../shared/lib/index.js";
 import "../../../../assets/components/EncounterMonsterRow.css";
 import { Button, Icon, Tooltip } from "../../../../shared/ui/index.js";
@@ -7,7 +8,7 @@ import {
 	hasMonsterHpFormula,
 	isEncounterCharacterParticipant,
 } from "../../../../entities/encounter/index.js";
-import { getEncounterMonsterRowStats } from "../../model/encounterPagePresentation.ts";
+import { getEncounterMonsterRowStats, resolveEncounterHpInputValue } from "../../model/encounterPagePresentation.ts";
 import type {
 	EncounterViewModel,
 	EncounterViewParticipant,
@@ -121,8 +122,23 @@ function EncounterMonsterCombatStats({
 }
 
 function EncounterCurrentHpInput({ monster, instanceId, hpDrafts, view, onHpChange, onHpBlur, maxHp }: EncounterMonsterCombatStatsProps & { maxHp: string | number }) {
+	const inputRef = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		const input = inputRef.current;
+		if (!input) return;
+		const handleWheel = (event: WheelEvent) => {
+			if (document.activeElement !== input || event.ctrlKey || !event.deltaY) return;
+			event.preventDefault();
+			const hp = resolveEncounterHpInputValue(input.value, monster.currentHp);
+			onHpChange(instanceId, String(Math.max(0, hp - Math.sign(event.deltaY))));
+		};
+		input.addEventListener("wheel", handleWheel, { passive: false });
+		return () => input.removeEventListener("wheel", handleWheel);
+	}, [instanceId, monster.currentHp, onHpChange]);
+
 	return (
 		<input
+			ref={inputRef}
 			data-history-field="currentHp"
 			aria-label={lang.t("Current HP: {name}", { name: String(monster.name || "") })}
 			type="text"

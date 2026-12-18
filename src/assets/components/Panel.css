@@ -22,12 +22,14 @@
  flex-shrink: 0;
 }
 .Panel__body {
- padding: var(--space-6);
+ --panel-body-padding: var(--space-6);
+ padding: var(--panel-body-padding);
  overflow-y: auto;
  min-height: 0;
  flex: 1;
 }
 .Panel__body .Panel__body { padding: 0; }
 @media (max-width: 767px) {
- .Panel__header, .Panel__body { padding: var(--space-5); }
+ .Panel__header { padding: var(--space-5); }
+ .Panel__body { --panel-body-padding: var(--space-5); }
 }

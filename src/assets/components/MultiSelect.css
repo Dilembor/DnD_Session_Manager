@@ -24,7 +24,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-    font-size: 0.8rem;
+	font-size: 0.8rem;
 }
 
 .MultiSelect__icon {
@@ -33,99 +33,194 @@
 	height: var(--size-4);
 }
 
+.MultiSelect.is_open .MultiSelect__trigger {
+	border-color: var(--accent);
+}
+
+.MultiSelect.is_open .MultiSelect__icon {
+	transform: rotate(180deg);
+}
+
 .MultiSelect__dropdown {
 	z-index: 10000;
 	display: flex;
 	flex-direction: column;
-	overflow-y: auto;
-	padding: 0;
+	overflow: auto;
+	padding: var(--space-2);
 	border: 1px solid var(--border);
 	border-radius: var(--radius-md);
 	background: var(--panel);
 	box-shadow: var(--shadow);
 }
 
-.MultiSelect__actions {
+.MultiSelect__search {
 	display: flex;
+	align-items: center;
+	flex-shrink: 0;
 	gap: var(--space-2);
-	padding-bottom: var(--space-1);
-	border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 35%);
+	padding: 0 var(--space-2);
+	min-height: var(--control-h);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	color: var(--muted);
+	background: color-mix(in srgb, var(--muted) 8%, transparent);
 }
 
-.MultiSelect__actions .Button {
-	flex: 1 1 0;
+.MultiSelect__search:focus-within {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.MultiSelect__search input {
+	min-width: 0;
+	flex: 1;
+	padding: 0;
+	border: 0;
+	outline: none;
+	box-shadow: none;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 0.85rem;
+}
+
+.MultiSelect__search input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.MultiSelect__search input::placeholder {
+	color: var(--muted);
+}
+
+.MultiSelect__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	padding: var(--space-1) 0 var(--space-1) var(--space-2);
+	margin-bottom: var(--space-1);
+	border-bottom: 1px solid var(--border);
+	font-size: 0.76rem;
+	color: var(--muted);
+}
+
+.MultiSelect__actions span {
+	margin-right: auto;
+	font-variant-numeric: tabular-nums;
+}
+
+.MultiSelect__actions button,
+.MultiSelect__search button {
+	display: flex;
+	align-items: center;
+	padding: var(--space-1) var(--space-2);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+	font: inherit;
+	font-weight: 600;
+	color: var(--text);
+	cursor: pointer;
+}
+
+.MultiSelect__actions button:first-of-type {
+	color: var(--accent);
+}
+
+.MultiSelect__actions button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.MultiSelect__list {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	min-height: 2.25rem;
+}
+
+.MultiSelect__empty {
+	padding: var(--space-3);
+	color: var(--muted);
+	text-align: center;
+	font-size: 0.85rem;
+}
+
+.MultiSelect__option,
+.MultiSelect__optionAction {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
 }
 
 .MultiSelect__option {
 	width: 100%;
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	padding: var(--space-2) var(--space-2);
-	border: 0;
-	background: transparent;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-sm);
+	color: var(--muted);
+	font-size: 0.82rem;
+}
+
+.MultiSelect__option.is_selected {
 	color: var(--text);
-	font: inherit;
-	text-align: left;
+}
+
+button.MultiSelect__option,
+.MultiSelect__optionAction {
+	min-width: 0;
+	padding-block: var(--space-2);
 	cursor: pointer;
-    font-size: 0.8rem;
+}
+
+.MultiSelect__optionAction {
+	flex: 1;
+	padding-inline: 0;
+	justify-content: space-between;
 }
 
 .MultiSelect__option:hover,
-.MultiSelect__option.is_selected {
-	background: color-mix(in srgb, var(--accent), transparent 86%);
+.MultiSelect__actions button:enabled:hover,
+.MultiSelect__search button:hover {
+	background: color-mix(in srgb, var(--muted) 12%, transparent);
 	color: var(--text-bright);
 }
 
 .MultiSelect__option.is_active_filter {
-	background: color-mix(in srgb, var(--accent), transparent 72%);
-	color: var(--text-bright);
-	box-shadow: inset 3px 0 0 var(--accent);
+	background: color-mix(in srgb, var(--accent) 15%, transparent);
+	color: var(--accent);
+	font-weight: 600;
 }
 
-.MultiSelect__option.is_active_filter:hover {
-	background: color-mix(in srgb, var(--accent), transparent 66%);
+.MultiSelect__optionAction:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
 }
 
 .MultiSelect__checkbox {
 	flex: 0 0 auto;
 }
 
-div.MultiSelect__option {
-	padding-block: 0;
-}
-
-.MultiSelect__optionAction {
-	min-width: 0;
-	flex: 1;
-	border: 0;
-	padding: var(--space-2) 0;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
-}
-
-.MultiSelect__optionAction:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 2px;
-}
-
 .MultiSelect__checkbox .Checkbox__indicator {
-	width: var(--size-5);
-	height: var(--size-5);
-}
-
-.MultiSelect__optionSpacer {
-	width: var(--size-5);
-	flex: 0 0 var(--size-5);
+	width: var(--size-4);
+	height: var(--size-4);
 }
 
 .MultiSelect__optionLabel {
-	display: block;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
+	line-height: 1.35;
+}
+
+.MultiSelect__code {
+	padding: 2px var(--space-1);
+	border-radius: var(--radius-sm);
+	color: var(--muted);
+	background: color-mix(in srgb, var(--muted) 10%, transparent);
+	font-size: 0.7rem;
+	font-weight: 600;
 	white-space: nowrap;
 }

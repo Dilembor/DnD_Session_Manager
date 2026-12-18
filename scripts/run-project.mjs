@@ -251,7 +251,11 @@ async function main() {
 
 	if (await needsBuild()) {
 		console.log("Building project...");
-		await run("npm", ["run", "build"], { label: "npm run build" });
+		await run(
+			process.execPath,
+			[path.join(rootDir, "node_modules", "vite", "bin", "vite.js"), "build"],
+			{ label: "vite build", shell: false },
+		);
 	} else {
 		console.log("Using existing build from dist\\");
 	}

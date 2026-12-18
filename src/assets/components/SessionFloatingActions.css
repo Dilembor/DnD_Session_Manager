@@ -18,6 +18,9 @@
 	box-shadow: 0 4px 15px color-mix(in srgb, var(--shadow-ink), transparent 70%);
 	color: var(--accent);
 	transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .SessionFloatingActions__checklistToggle:hover button {

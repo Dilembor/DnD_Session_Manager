@@ -62,8 +62,8 @@ export default function DriveSync() {
    onChange={e=>void perform("auto",{enabled:e.target.checked})}/> Automatic sync on startup, reconnect and exit</label>
   <Button disabled={busy} onClick={()=>void perform("sync",{manual:true})}>Sync now</Button>
   {status.conflict && ["local","drive"].map(choice=><Button key={choice} disabled={busy} onClick={()=>{
-   if(confirm("Use "+choice+" for all conflicting files, including deletions?")) void perform("sync",{manual:true,choice});
-  }}>Use {choice} for conflicts</Button>)}
+   if(confirm("Use "+choice+" as the complete library? This replaces the other library, including deletions.")) void perform("sync",{manual:true,choice});
+  }}>Use {choice} library</Button>)}
   <Button variant="ghost" disabled={busy} onClick={()=>void perform("disconnect")}>Sign out</Button>
  </> : <>
   <label>Google OAuth Client ID<input value={client} onChange={e=>setClient(e.target.value)}/></label>

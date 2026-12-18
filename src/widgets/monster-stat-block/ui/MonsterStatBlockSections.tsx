@@ -616,9 +616,9 @@ function MonsterStats({ monster, model, helpers, renderSenses }: StatsProps) {
 	return (
 		<>
 			<div className="MonsterStatBlock__stats">
-				<div className={classNames("MonsterStatBlock__statItem", helpers.changedClass("hp", "hit_points"))}><strong>{lang.t("HP")}:</strong> {helpers.renderContent(model.hp.val)} {model.hp.formula && <>(<RollDice formula={model.hp.formula}>{helpers.highlight(model.hp.formula)}</RollDice>)</>}</div>
-				<div className={classNames("MonsterStatBlock__statItem MonsterStatBlock__statItem_ac", helpers.changedClass("ac", "armor_class"))}><strong>{lang.t("AC")}:</strong> {helpers.renderContent(model.ac.val)} {helpers.renderContent(model.ac.desc)}</div>
-				<div className={classNames("MonsterStatBlock__statItem", helpers.changedClass("speed"))}><strong>{lang.t("Speed")}:</strong> {helpers.highlight(model.speed)}</div>
+				<div className={classNames("MonsterStatBlock__statItem", helpers.changedClass("hp", "hit_points"))}><strong><Icon name="heart" size={16} />{lang.t("HP")}:</strong> {helpers.renderContent(model.hp.val)} {model.hp.formula && <>(<RollDice formula={model.hp.formula}>{helpers.highlight(model.hp.formula)}</RollDice>)</>}</div>
+				<div className={classNames("MonsterStatBlock__statItem MonsterStatBlock__statItem_ac", helpers.changedClass("ac", "armor_class"))}><strong><Icon name="shield" size={16} />{lang.t("AC")}:</strong> {helpers.renderContent(model.ac.val)} {helpers.renderContent(model.ac.desc)}</div>
+				<div className={classNames("MonsterStatBlock__statItem", helpers.changedClass("speed"))}><strong><Icon name="boot" size={16} />{lang.t("Speed")}:</strong> {helpers.highlight(model.speed)}</div>
 			</div>
 			<div className="MonsterStatBlock__properties">
 				{model.saves.length > 0 && <div className={classNames("MonsterStatBlock__propertyItem", helpers.changedClass("save"))}><strong>{lang.t("Saving Throws")}:</strong>{" "}{model.saves.map((save, index) => <React.Fragment key={save.label}>{save.label} <RollDice formula={`1d20${formatModifier(Number.parseInt(String(save.val)))}`}>{formatModifier(Number.parseInt(String(save.val)))}</RollDice>{index < model.saves.length - 1 ? ", " : ""}</React.Fragment>)}</div>}

@@ -2,13 +2,13 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const express = require("express");
-const storage = require("./storage");
-const {createBackupCommands} = require("./modules/backups/application/backupCommands");
-const {createFileBackupRepository} = require("./modules/backups/infrastructure/fileBackupRepository");
-const backups = createBackupCommands(createFileBackupRepository(storage));
+const {gunzipSync} = require("node:zlib");
+let backups;
+function configure(commands) {
+  backups = commands;
+}
 const router = express.Router();
-const root = storage.DATA_DIR;
-const home = path.join(process.env.LOCALAPPDATA || require("os").homedir(), "DnDSessionManager", "Drive");
+const home = path.join(process.env.LOCALAPPDATA || require("os").homedir(), "DnDSessionManager", "DriveSQLite");
 const origin = "http://localhost:5000";
 const redirect_uri = origin + "/api/drive/callback";
 const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -95,20 +95,22 @@ route("post","auto",async(req,res)=>{
   await save("account.json",{...account,auto:req.body.enabled===true});
   res.json({});
 });
-function valid(name) {
-  return /^(campaigns\/|images\/|custom-bestiary\.json$|settings\.json$|favorites\.json$|_aiResponses-bestiary\.json$)/.test(name)
-    && !/[\\:*?"<>|\x00-\x1f]/.test(name) && name.split("/").every(part=>part && !part.startsWith(".") && !/[. ]$/.test(part))
-    && !name.endsWith(".tmp") && !name.endsWith("_changeHistory.json") && !name.endsWith("desktop.ini");
+// Sync a consistent logical snapshot, never the live SQLite database or WAL.
+async function snapshot() {
+  const {buffer} = await backups.exportAllArchive();
+  const payload = JSON.parse(gunzipSync(buffer).toString());
+  delete payload.exportedAt;
+  const images = new Map();
+  const json = JSON.stringify(payload, (key, value) => {
+    if (key !== "base64" || typeof value !== "string") return value;
+    const bytes = Buffer.from(value,"base64");
+    const digest = hash(bytes);
+    images.set(digest,bytes);
+    return {imageDigest:digest};
+  });
+  return {buffer,json,images,digest:hash(json)};
 }
-async function inventory(dir=root,prefix="",out={}) {
-  for(const item of await fs.readdir(dir,{withFileTypes:true})) {
-    const name=prefix+item.name;
-    if(item.isSymbolicLink()) throw Error("Linked data folder: "+name);
-    if(item.isDirectory()) await inventory(path.join(dir,item.name),name+"/",out);
-    else if(valid(name)) out[name]=hash(await fs.readFile(path.join(root,name)));
-  }
-  return out;
-}
+
 async function sync(mode,choice) {
   const account=await load("account.json");
   if(!account.id || (mode==="automatic"&&!account.auto)) return;
@@ -144,81 +146,72 @@ async function sync(mode,choice) {
     return (await (await drive(uploadApi+"?uploadType=multipart",{method:"POST",body,
       headers:{"Content-Type":"multipart/related; boundary="+boundary}})).json()).id;
   }
-  const indexQuery=inside+"name='sync-v2.json'";
+  const indexQuery=inside+"name='sync-sqlite.json'";
   let index=await find(indexQuery);
   if(previous.index && previous.index!==index) throw Error("Drive index changed or missing.");
   const response=index && await drive(api+"/"+index+"?alt=media");
-  const remote=response?await response.json():{};
-  const local=await inventory();
-  const base=previous.files||{};
-  const next={...remote}, pulls=[], pushes=[], clashes=[];
-  const fingerprint=hash(JSON.stringify([local,remote]));
-  if(choice && conflict!==fingerprint) throw Error("Files changed. Check again.");
-  for(const name of new Set([...Object.keys(local),...Object.keys(remote),...Object.keys(base)])) {
-    if(!valid(name) || (remote[name] && !/^[\w-]+$/.test(remote[name].id))) throw Error("Invalid sync entry.");
-    const here=local[name], there=remote[name]?.hash;
-    if(here===there) continue;
-    let pull=here===base[name];
-    if(!pull && there!==base[name]) {
-      if(!choice) clashes.push(name);
-      pull=choice==="drive";
+  const remote = response ? await response.json() : {};
+  const local = await snapshot();
+  const fingerprint = hash(JSON.stringify([local.digest,remote.digest]));
+  if (choice && conflict !== fingerprint) throw Error("Files changed. Check again.");
+  const differs = local.digest !== remote.digest;
+  if (index && differs && local.digest !== previous.digest && remote.digest !== previous.digest && !choice) {
+    conflict = fingerprint;
+    throw Error("Local and Drive libraries differ. Choose which complete library to keep. This replaces the other copy.");
+  }
+  conflict = "";
+  const pull = index && differs && (choice === "drive" || local.digest === previous.digest);
+  const push = differs && !pull;
+  async function verifyIndex() {
+    if (await find(indexQuery) !== index) throw Error("Drive index changed. Retry.");
+    if (index) {
+      const latest = await (await drive(api+"/"+index+"?alt=media")).json();
+      if (latest.digest !== remote.digest) throw Error("Drive changed. Retry.");
     }
-    if(pull) pulls.push(name);
-    else pushes.push(name);
   }
-  if(clashes.length) {
-    conflict=fingerprint;
-    throw Error("Both copies differ: "+clashes.slice(0,4).join(", ")+". Choose which version to use for conflicting files.");
+  if (pull) {
+    if (hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
+    const images = new Map();
+    for (const [digest,id] of Object.entries(remote.images)) {
+      if (!/^[\w-]+$/.test(id)) throw Error("Invalid file ID.");
+      let bytes = local.images.get(digest);
+      if (!bytes) bytes = Buffer.from(await (await drive(api+"/"+id+"?alt=media")).arrayBuffer());
+      if (hash(bytes) !== digest) throw Error("Image checksum failed.");
+      images.set(digest,bytes.toString("base64"));
+    }
+    const payload = JSON.parse(remote.json,(key,value)=>{
+      if (key !== "base64" || !value?.imageDigest) return value;
+      if (!images.has(value.imageDigest)) throw Error("Missing Drive image.");
+      return images.get(value.imageDigest);
+    });
+    if (payload.scope !== "all" || !Array.isArray(payload.campaigns) || !payload.applicationData)
+      throw Error("Invalid backup.");
+    await verifyIndex();
+    await saveLocalBackup(local.buffer);
+    if ((await snapshot()).digest !== local.digest) throw Error("Local changes pending. Retry.");
+    await backups.importArchive({payload,mode:"all",strategy:"wipe_and_replace"});
+    changed = true;
   }
-  conflict="";
-  const staged=new Map();
-  for(const name of pulls) {
-    if(!remote[name]) continue;
-    const bytes=Buffer.from(await (await drive(api+"/"+remote[name].id+"?alt=media")).arrayBuffer());
-    if(hash(bytes)!==remote[name].hash) throw Error("Damaged file: "+name);
-    if(name.endsWith(".json")) JSON.parse(bytes.toString());
-    staged.set(name,bytes);
+  if (push) {
+    const images = {};
+    for (const [digest,bytes] of local.images) {
+      const name = digest+".image";
+      images[digest] = remote.images?.[digest] || await find(inside+"name='"+name+"'") || await put(name,bytes);
+    }
+    const body = Buffer.from(JSON.stringify({digest:local.digest,json:local.json,images}));
+    await verifyIndex();
+    index = await put("sync-sqlite.json",body,index,response?.headers.get("etag"));
   }
-  if(pulls.length) {
-    const backup=await backups.exportAllArchive();
-    await saveLocalBackup(backup.buffer);
-  }
-  for(const name of pushes) {
-    if(!local[name]) {delete next[name];continue;}
-    const bytes=await fs.readFile(path.join(root,name));
-    if(hash(bytes)!==local[name]) throw Error("Local changes pending. Retry.");
-    const filename=local[name]+"-"+path.basename(name);
-    const id=await find(inside+"name='"+filename.replaceAll("'","\\'")+"'") || await put(filename,bytes);
-    next[name]={id,hash:local[name]};
-  }
-  if((await find(indexQuery))!==index) throw Error("Another device synced. Retry.");
-  if(index) {
-    const check=await drive(api+"/"+index+"?alt=media");
-    if(JSON.stringify(await check.json())!==JSON.stringify(remote)) throw Error("Drive changed. Retry.");
-  }
-  if(pushes.length || !index) index=await put("sync-v2.json",Buffer.from(JSON.stringify(next)),index,response?.headers.get("etag"));
-  for(const name of pulls) {
-    const file=path.join(root,name);
-    const current=await fs.readFile(file).catch(error=>{if(error.code!=="ENOENT") throw error;});
-    if((current && hash(current))!==local[name]) throw Error("Local file changed. Retry.");
-    if(staged.has(name)) {
-      await fs.mkdir(path.dirname(file),{recursive:true});
-      const temp=file+"."+crypto.randomUUID()+".tmp";
-      await fs.writeFile(temp,staged.get(name));
-      await fs.rename(temp,file);
-    } else await fs.unlink(file);
-  }
-  changed=!!pulls.length;
-  const state={index,files:Object.fromEntries(Object.entries(next).map(([key,item])=>[key,item.hash]))};
+  const state = {index,digest:pull ? remote.digest : local.digest};
   await save(hash(account.id)+".json",state);
   const day=new Date().toISOString().slice(0,10);
-  if(account.day!==day && (pushes.length||pulls.length||!account.day)) {
+  if(account.day!==day && (push||pull||!account.day)) {
     const archive=await backups.exportAllArchive();
-    await put("backup.prma.gz",archive.buffer,await find(inside+"name='backup.prma.gz'"));
+    await put("backup-sqlite.prma.gz",archive.buffer,await find(inside+"name='backup-sqlite.prma.gz'"));
     account.day=day;
   }
   await save("account.json",{...account,folder,last:Date.now()});
-  message="Uploaded "+pushes.length+" · Downloaded "+pulls.length;
+  message = pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
 }
 async function saveLocalBackup(bytes) {
   const file=path.join(home,"before-sync.prma.gz");
@@ -238,4 +231,4 @@ route("post","sync",async(req,res)=>{
 function awaitingGoogle() {
   return Boolean(pending && pending.expires > Date.now());
 }
-module.exports={router,start,awaitingGoogle};
+module.exports={configure,router,start,awaitingGoogle};

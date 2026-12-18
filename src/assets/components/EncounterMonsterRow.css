@@ -142,6 +142,20 @@
 	background: color-mix(in srgb, var(--bg), transparent 20%);
 }
 
+.EncounterMonsterRow__initiative:has(.EncounterMonsterRow__initInput:focus-visible) {
+	border-color: var(--accent);
+	box-shadow: var(--focus-ring);
+}
+
+.EncounterMonsterRow__initInput:focus-visible {
+	box-shadow: none;
+}
+
+.EncounterMonsterRow__initiative > .Tooltip__trigger {
+	display: inline-flex;
+	align-items: center;
+}
+
 .EncounterMonsterRow__initRollBtn {
 	display: inline-flex;
 	align-items: center;

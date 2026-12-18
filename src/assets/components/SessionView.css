@@ -1,5 +1,5 @@
 .SessionView [hidden] { display: none !important; }
-.SessionView .SectionTabs { margin-bottom: var(--space-6); }
+.SessionView > .SectionTabs { margin: var(--space-6) var(--space-6) 0; }
 .SessionView__todoList, .SessionView__entities { display: grid; gap: var(--space-5); }
 .SessionView .SessionHeader__titleGroup { gap: var(--space-3); }
 .SessionView .SessionHeader__encounters { background: transparent; border: 0; padding: 0; }
@@ -26,4 +26,7 @@
 	animation: none;
 }
 
-@media (max-width: 767px) { .SessionView > .Panel__header { gap: var(--space-3); } }
+@media (max-width: 767px) {
+	.SessionView > .Panel__header { gap: var(--space-3); }
+	.SessionView > .SectionTabs { margin: var(--space-5) var(--space-5) 0; }
+}

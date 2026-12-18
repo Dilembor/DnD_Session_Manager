@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Button, CollapseToggleButton } from "../../../../shared/ui/index.js";
 import { classNames } from "../../../../shared/lib/index.js";
 import "../../../../assets/components/TodoSection.css";
@@ -21,6 +21,24 @@ export default function TodoSection({
 	historyFocusId,
 }: TodoSectionProps) {
 	const isCollapsible = typeof onToggle === "function";
+	const headerRef = useRef<HTMLDivElement>(null);
+
+	useLayoutEffect(() => {
+		const header = headerRef.current;
+		const section = header?.parentElement;
+		const panel = section?.closest(".Panel__body");
+		if (!header || !section || !panel) return;
+
+		const updateOffsets = () => {
+			section.style.setProperty("--section-header-height", `${header.getBoundingClientRect().height}px`);
+			section.style.setProperty("--section-viewport-height", `${panel.clientHeight}px`);
+		};
+		updateOffsets();
+		const observer = new ResizeObserver(updateOffsets);
+		observer.observe(header, { box: "border-box" });
+		observer.observe(panel);
+		return () => observer.disconnect();
+	}, []);
 
 	return (
 		<section
@@ -28,6 +46,7 @@ export default function TodoSection({
 			data-history-focus-id={historyFocusId}
 		>
 			<div
+				ref={headerRef}
 				className={classNames("TodoSection__header", {
 					is_collapsible: isCollapsible,
 				})}

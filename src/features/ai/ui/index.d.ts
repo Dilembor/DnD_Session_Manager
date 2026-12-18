@@ -66,6 +66,8 @@ export interface AiModelOption {
 	displayName?: string;
 }
 
+export { getAiModelGroups } from "./AiModelOptions.tsx";
+
 export function renderAiModelOptions(
 	models?: AiModelOption[] | null,
 ): import("react").ReactNode;

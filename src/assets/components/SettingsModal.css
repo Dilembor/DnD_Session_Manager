@@ -111,6 +111,43 @@
 	gap: var(--space-0-5);
 }
 
+.SettingsModal__ollamaContext {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	margin-block: var(--space-2);
+	background: var(--panel-soft);
+	border-radius: var(--radius-sm);
+}
+
+.SettingsModal__ollamaContext .Select {
+	width: min(55%, 220px);
+}
+
+.SettingsModal__memory {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+	gap: var(--space-2);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--border);
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+
+.SettingsModal__memory strong {
+	display: block;
+	color: var(--text-bright);
+	font-size: 1rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.SettingsModal__modelRow {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+
 .SettingsModal__lang {
 	display: flex;
 	flex-direction: column;

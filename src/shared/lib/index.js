@@ -55,3 +55,5 @@ export {
 	isSupportedTheme,
 	normalizeTheme,
 } from "./themes.ts";
+
+export { getPreferredAiModel, rememberAiModel } from "./aiModelPreference.ts";

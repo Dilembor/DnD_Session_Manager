@@ -127,6 +127,11 @@
 	padding-right: 0;
 }
 
+.EncounterView__detailView__single > .CharacterCard {
+	height: auto;
+	padding-inline: var(--space-4);
+}
+
 .EncounterView__detailView__grid {
 	overflow-y: auto;
 	padding: var(--space-2);

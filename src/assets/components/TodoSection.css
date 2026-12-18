@@ -1,6 +1,7 @@
 .TodoSection {
 	border: 1px solid color-mix(in srgb, var(--border), transparent 20%);
 	border-radius: var(--radius-2xl);
+	overflow: clip;
 	background: color-mix(in srgb, var(--bg), transparent 55%);
 }
 
@@ -9,9 +10,8 @@
 	align-items: center;
 	justify-content: space-between;
 	background: var(--bg);
-	border-radius: var(--radius-2xl);
 	position: sticky;
-	top: calc(-1 * var(--space-5));
+	top: calc(-1 * var(--panel-body-padding));
 	padding: var(--space-3);
 	border-bottom: 1px solid color-mix(in srgb, var(--text-bright), transparent 95%);
 	z-index: 1;
@@ -44,6 +44,26 @@
 	padding: var(--space-3);
 }
 
+.TodoSection__body > .CampaignEntitySection__workspace {
+	--content-offset: calc(var(--section-header-height) + var(--space-3));
+}
+
+.TodoSection__body > .CampaignEntitySection__workspace > .EntitySelectionList {
+	top: calc(var(--content-offset) - var(--panel-body-padding));
+	max-height: calc(var(--section-viewport-height) - var(--content-offset) - var(--space-3));
+}
+
+@media (max-width: 900px) {
+	.TodoSection__body > .CampaignEntitySection__workspace > .EntitySelectionList {
+		position: static;
+		max-height: 30dvh;
+	}
+}
+
+.TodoSection__body > .CampaignEntitySection__workspace > .CampaignEntitySection__detail_stream > [data-entity-index] {
+	scroll-margin-top: var(--content-offset);
+}
+
 @media (max-width: 760px) {
 	.TodoSection {
 		border-radius: var(--radius-lg);
@@ -52,7 +72,6 @@
 	.TodoSection__header {
 		gap: var(--space-2);
 		padding: var(--space-2);
-		border-radius: var(--radius-lg);
 	}
 
 	.TodoSection__header h3 {

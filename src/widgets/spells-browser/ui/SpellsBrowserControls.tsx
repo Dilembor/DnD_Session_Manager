@@ -47,6 +47,7 @@ export default function SpellsBrowserControls(props: SpellsBrowserControlsProps)
 					allOptionLabel={lang.t("All sources")}
 					onAllOptionClick={() => props.onSourceFilterChange("all")}
 					labelOverride={props.sourceFilterLabel}
+					searchPlaceholder={lang.t("Search by name or code...")}
 					placeholder={lang.t("Sources")}
 					allSelectedLabel={lang.t("All sources")}
 					noneSelectedLabel={lang.t("No sources")}

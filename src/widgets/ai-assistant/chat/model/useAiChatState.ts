@@ -18,10 +18,10 @@ import {
 	type AiHistoryResource,
 	type AiModelDescriptor,
 } from "../../../../features/ai/index.js";
-import { lang, makeDomId } from "../../../../shared/lib/index.js";
+import { getPreferredAiModel, lang, makeDomId, rememberAiModel } from "../../../../shared/lib/index.js";
 import { useAiAssistantRuntime } from "../../ui/AiAssistantRuntime.tsx";
 import { useAiAssistantUpdatedData } from "../../model/useAiAssistantUpdatedData.ts";
-import { formatModelContextWindow, localizeAiModelOption } from "./aiChatLocalization.ts";
+import { formatModelContextWindow } from "./aiChatLocalization.ts";
 import type {
 	AiActionCard,
 	AiChatAnchorData,
@@ -37,7 +37,7 @@ import type {
 	CompactContextFeedback,
 } from "./aiChatTypes.ts";
 import { calculateLiveContextTokens } from "./aiContextSelection.ts";
-import { AI_MODELS, DEFAULT_AI_MODEL } from "./aiModels.ts";
+import { AI_MODELS } from "./aiModels.ts";
 
 const INITIAL_CONTEXT_SETTINGS: AiContextSettings = {
 	includeCurrentScene: true,
@@ -118,9 +118,6 @@ interface EncounterShape {
 }
 
 function mapApiModelsToOptions(models: AiModelDescriptor[]): AiModelOption[] {
-	if (!Array.isArray(models) || models.length === 0) {
-		return AI_MODELS.map(localizeAiModelOption);
-	}
 	return models.map((descriptor) => {
 		const preset = AI_MODELS.find((m) => m.id === descriptor.name);
 		const presetDesc = preset?.description ? lang.t(preset.description) : "";
@@ -157,7 +154,7 @@ function toFrontendSession(record: AiChatRecord): AiChatSession {
 		...(record.isLegacyArchive ? { isLegacyArchive: true } : {}),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
-		model: record.model || DEFAULT_AI_MODEL,
+		model: record.model || "",
 		messages: Array.isArray(record.messages) ? (record.messages as ChatMessage[]) : [],
 		autoApply: Boolean(record.autoApply),
 		contextSettings: normalizeClientContextSettings(record.contextSettings),
@@ -317,7 +314,7 @@ export function useAiChatState({
 	// Composer & model states
 	const [inputValue, setInputValue] = useState("");
 	const [rawApiModels, setRawApiModels] = useState<AiModelDescriptor[]>([]);
-	const [selectedModel, setSelectedModelState] = useState<string>(DEFAULT_AI_MODEL);
+	const [selectedModel, setSelectedModelState] = useState(() => getPreferredAiModel());
 	const [rawApiImageModels, setRawApiImageModels] = useState<AiModelDescriptor[]>([]);
 	const [selectedImageModel, setSelectedImageModel] = useState<string>("");
 	const [autoApply, setAutoApplyState] = useState<boolean>(false);
@@ -367,10 +364,12 @@ export function useAiChatState({
 		useState<CompactContextFeedback | null>(null);
 	const contextPreviewReqIdRef = useRef(0);
 
-	// Load available models on mount
+	const modelRequestId = useRef(0);
 	const loadModels = useCallback(async () => {
 		try {
+			const requestId = ++modelRequestId.current;
 			const result = await aiApi.listAiModels();
+			if (requestId !== modelRequestId.current) return;
 			const models = Array.isArray(result?.models) ? result.models : [];
 			setRawApiModels(models);
 			const imageModels = Array.isArray(result?.imageModels) ? result.imageModels : [];
@@ -380,21 +379,18 @@ export function useAiChatState({
 					imageModels.some((m) => m.name === prev) ? prev : imageModels[0].name,
 				);
 			}
-			const keyMissing = result?.source === "fallback" && models.length === 0;
-			setIsApiKeyMissing(keyMissing);
-			if (models.length > 0 && result) {
-				const preferred = result.defaultModel || models[0].name;
-				setSelectedModelState((prev) =>
-					models.some((m) => m.name === prev) ? prev : preferred,
-				);
-			}
+			setIsApiKeyMissing(Boolean(result?.geminiKeyMissing));
+			setSelectedModelState((prev) => prev || result?.defaultModel || "");
+			if (!models.length) setErrorMessage(lang.t(result?.error || "No models found"));
 		} catch {
-			// Fallback to static model presets silently
+			setErrorMessage(lang.t("Failed to load AI models."));
 		}
 	}, []);
 
 	useEffect(() => {
 		void loadModels();
+		window.addEventListener("prm:ai-model-changed", loadModels);
+		return () => window.removeEventListener("prm:ai-model-changed", loadModels);
 	}, [loadModels]);
 
 	// Load chats when active campaign changes
@@ -655,6 +651,7 @@ export function useAiChatState({
 	const contextAnchor = useMemo<AiContextAnchor>(() => {
 		const activeModelObj = availableModels.find((m) => m.id === selectedModel);
 		const maxTokens =
+			(selectedModel.startsWith("ollama/") && activeModelObj?.inputTokenLimit) ||
 			contextPreview?.maxTokens ||
 			activeSessionRecord?.maxTokens ||
 			activeModelObj?.inputTokenLimit ||
@@ -804,6 +801,7 @@ export function useAiChatState({
 
 	const setSelectedModel = useCallback(
 		(modelId: string) => {
+			rememberAiModel(modelId);
 			setSelectedModelState(modelId);
 			setIsModelPickerOpen(false);
 			setActiveSessionRecord((prev) => (prev ? { ...prev, model: modelId } : prev));
@@ -901,8 +899,7 @@ export function useAiChatState({
 					: "";
 			const isDifferentSessionMutation = Boolean(
 				updatedSessionFileName &&
-					activeSessionFileName &&
-					updatedSessionFileName !== activeSessionFileName,
+					(!activeSessionFileName || updatedSessionFileName !== activeSessionFileName),
 			);
 
 			if (isDifferentSessionMutation) {
@@ -964,7 +961,7 @@ export function useAiChatState({
 				restoreImageMode?: boolean;
 			},
 		) => {
-			if (!campaignSlug || isSending) return;
+			if (!campaignSlug || isSending || !selectedModel) return;
 			const text = (contentToSend ?? inputValue).trim();
 			const pendingAttachments = [...attachments];
 			if (!text && pendingAttachments.length === 0) return;
@@ -1027,18 +1024,10 @@ export function useAiChatState({
 			sendAbortRef.current = controller;
 
 			try {
-				let targetChatId = activeSessionRecord?.id;
-				if (!targetChatId || targetChatId === "draft-new") {
-					const created = await aiApi.createAiChat(campaignSlug, {
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: draftAnchor || liveWorkspaceAnchor,
-						language: currentLanguage,
-					});
-					if (!created?.id) throw new Error(lang.t("Failed to create a new chat."));
-					targetChatId = created.id;
-				}
+				const targetChatId =
+					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
+						? activeSessionRecord.id
+						: "new";
 
 				const attachedImages = pendingAttachments.filter((a) => a.kind === "image");
 				const attachedFiles = pendingAttachments.filter((a) => a.kind !== "image");
@@ -1445,18 +1434,10 @@ export function useAiChatState({
 			}));
 
 			try {
-				let targetChatId = activeSessionRecord?.id;
-				if (!targetChatId || targetChatId === "draft-new") {
-					const created = await aiApi.createAiChat(campaignSlug, {
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: draftAnchor || liveWorkspaceAnchor,
-						language: currentLanguage,
-					});
-					if (!created?.id) throw new Error(lang.t("Failed to create a new chat."));
-					targetChatId = created.id;
-				}
+				const targetChatId =
+					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
+						? activeSessionRecord.id
+						: "new";
 
 				const result = await aiApi.generateAiChatImage(campaignSlug, targetChatId, {
 					prompt: trimmed,
@@ -1806,7 +1787,7 @@ export function useAiChatState({
 					);
 				}
 				if (res.modelSelection.selectedModel) {
-					setSelectedModelState(res.modelSelection.selectedModel);
+					setSelectedModelState((prev) => prev || res.modelSelection?.selectedModel || "");
 				}
 				setIsApiKeyMissing(false);
 				return true;

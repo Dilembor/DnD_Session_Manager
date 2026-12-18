@@ -1,6 +1,12 @@
 {
 	// Registered at runtime from src/main.tsx via navigator.serviceWorker.register.
 	"dynamicallyLoaded": ["public/service-worker.js"],
+	"ignoreExports": [
+		{
+			"file": "server/modules/history/http/historyTrackingMiddleware.ts",
+			"exports": ["__test"]
+		}
+	],
 	"boundaries": {
 		"zones": [
 			{ "name": "app", "patterns": ["src/app/**", "src/App.tsx", "src/main.tsx"] },

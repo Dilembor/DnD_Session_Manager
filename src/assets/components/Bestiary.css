@@ -339,7 +339,8 @@
 }
 
 .Bestiary__ai_action_modal {
-	width: min(520px, calc(100vw - 32px));
+	width: min(460px, calc(100vw - 32px));
+	overflow-wrap: anywhere;
 }
 
 .Bestiary__edit_form {
@@ -371,9 +372,45 @@
 }
 
 .Bestiary__ai_action_buttons {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	gap: var(--space-2);
+}
+
+.Bestiary__ai_action_buttons .Button {
+	justify-content: flex-start;
+	text-align: left;
+	padding: var(--space-3);
 	gap: var(--space-3);
+	line-height: 1.4;
+	font-weight: 700;
+}
+
+.Bestiary__ai_action_buttons .Button:first-child {
+	border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+	background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.Bestiary__ai_action_buttons .Button:is(:hover, :focus-visible) {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.Bestiary__ai_action_buttons .Icon {
+	flex: none;
+	color: var(--accent);
+}
+
+.Bestiary__ai_action_buttons .Button > span {
+	display: block;
+	white-space: normal;
+}
+
+.Bestiary__ai_action_buttons small {
+	display: block;
+	margin-top: 2px;
+	color: var(--muted);
+	font-size: 0.8rem;
+	font-weight: 400;
 }
 
 .Bestiary__ai_edit_prompt {
@@ -612,13 +649,11 @@
 	}
 
 
-	.Bestiary__edit_actions,
-	.Bestiary__ai_action_buttons {
+	.Bestiary__edit_actions {
 		flex-wrap: wrap;
 	}
 
-	.Bestiary__edit_actions .Button,
-	.Bestiary__ai_action_buttons .Button {
+	.Bestiary__edit_actions .Button {
 		flex: 1 1 140px;
 		min-height: 44px;
 	}

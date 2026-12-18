@@ -36,7 +36,7 @@ async function main() {
   let server;
   try {
     if (!await ready()) {
-      server = spawn(process.execPath, ['server/server.js'], {
+      server = spawn(process.execPath, ['server/server.ts'], {
         cwd: __dirname, windowsHide: true, stdio: 'ignore', env: {...process.env, PORT: '5000', DND_TAB_LAUNCH: '1'}
       });
       for (let attempt = 0; attempt < 80 && !await ready(); attempt++) {

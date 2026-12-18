@@ -1,34 +1,31 @@
 # PRM data structures
 
-`data/` is the local runtime store. It is ignored by Git and holds user content as UTF-8 JSON plus image files. This reference describes the file format, not the contents of a particular installation. The bundled D&D reference catalog lives in `database/`, outside this store.
+`data/` is the local runtime store. It is ignored by Git and holds a single SQLite database (`data/prm.sqlite`, WAL mode) for all structured application data plus image asset files under `data/images/`. This reference describes the storage layout and JSON record schemas carried in SQLite columns and interchange archives, not the contents of a particular installation. The bundled D&D reference catalog lives in `database/`, outside this store.
 
-## Directory map
+## Directory and SQLite map
 
 ```text
 data/
-  campaigns/
-    <campaignSlug>/
-      _campaign.json
-      _changeHistory.json
-      _aiResponses.json
-      sessions/<sessionFileName>.json
-      characters/<entitySlug>/info.json
-      npc/<entitySlug>/info.json
-      locations/<entitySlug>/info.json
+  prm.sqlite                    (primary SQLite WAL database + FTS5 search index)
+  prm.sqlite-wal / -shm         (transient SQLite WAL sidecar files)
   images/
     <campaignSlug or shared source>/<category>/[<subcategory>/]<file>
-  custom-bestiary.json
-  favorites.json
-  settings.json
-  _aiResponses-bestiary.json
-  _applicationChangeHistory.json
-  _history-pending/
-  _history-tombstones/
-  _schema.json                  (legacy migration receipt, if present)
-  _migration-backups/           (legacy migration backups, if present)
+  _migration-backups/           (one-time legacy JSON backups archived on first SQLite boot)
 ```
 
-The suffix in the tree is illustrative: in code and API calls, `fileName` means the full name, including `.json`. Empty collections and auxiliary files may be absent on disk. JSON writers may briefly create temporary files beside the destination.
+Structured records live in `data/prm.sqlite` managed via Node's built-in `node:sqlite`:
+- `schema_meta`: schema version (currently `3`) and one-time legacy migration receipt (`json_to_sqlite_v1`, using two-phase `stage: "pending_backup"` crash recovery).
+- `campaigns`: campaign rows (`slug`, `id`, `name`, `sort_order`, `completed`, `completed_at`, `created_at`, `data_json`).
+- `campaign_entities`: PCs, NPCs, and locations (`campaign_slug`, `type`, `slug`, `id`, `sort_order`, `display_name`, `data_json`, `ON DELETE CASCADE`).
+- `sessions`: session records (`campaign_slug`, `file_name`, `id`, `name`, `sort_order`, `created_at`, `data_json`, `ON DELETE CASCADE`).
+- `custom_monsters`: normalized custom Bestiary creatures (`id`, `name`, `name_normalized`, `data_json`).
+- `favorites`: Bestiary favorites (`source`, `name`).
+- `settings`: application settings (`key`, `value_json`).
+- `ai_responses`, `ai_chats`, `ai_chats_meta`, `ai_plan_journals`: scoped AI response history, chat sessions, migration flags, and recovery journals.
+- `history_journals`, `history_pending`, `history_tombstones`: durable undo/redo stacks, pending operation records, and lifecycle snapshots.
+- `search_fts`, `search_fts_docs`: FTS5 virtual full-text search index over Ukrainian/English campaign, entity, and session text plus its O(log N) rowid lookup table.
+
+Logical record paths below (e.g. `_campaign.json`, `sessions/<fileName>`, `characters/<slug>/info.json`) correspond to virtual resource keys used by exports, archives, and AI history snapshots. Existing legacy JSON files under `data/` are imported once into `prm.sqlite` on startup and moved under `_migration-backups/`. In code and API calls, `fileName` means the session key including `.json`. Empty collections may have zero rows.
 
 ## Authoring content outside Gemini
 
@@ -95,7 +92,7 @@ A session lives at `campaigns/<slug>/sessions/<fileName>`. Its outer record has 
 
 For an authored monster participant, include `name`, `source`, `ac`, `hp`, and any stat block fields needed to run it. Track the initial/current combat state with `armor_class`, `hit_points` (maximum), and `currentHp`. Bestiary-derived snapshots can retain `originalBestiaryName` for source matching. Character snapshots use `participantType: "character"` and can reference `originalCharacterId` and `originalCharacterSlug`. Keep existing source/link metadata, `_localOverride`, and instance state when making targeted edits. `scene.encounterId` is null or the ID of an encounter in that session. Give each linked encounter one owning scene because deleting a scene also deletes its linked encounter.
 
-Relevant contracts: [storage](server/storage.js), [campaign entity commands](server/modules/campaign/application/campaignEntityCommands.js), [session view model](src/entities/session/model/SessionViewModel.ts), [scene encounter creation](server/modules/session/application/createSceneEncounter.js), and [participant synchronization](src/features/encounter-editor/model/participantSynchronization.ts).
+Relevant contracts: [storage](server/storage.ts), [campaign entity commands](server/modules/campaign/application/campaignEntityCommands.ts), [session view model](src/entities/session/model/SessionViewModel.ts), [scene encounter creation](server/modules/session/application/createSceneEncounter.ts), and [participant synchronization](src/features/encounter-editor/model/participantSynchronization.ts).
 
 ## Images
 
@@ -111,7 +108,7 @@ Image files are stored under `images/<source>/<category>/[<subcategory>/]<filena
 | Token | `tokens/[<subcategory>/]<file>` |
 | Prop or note image | `props/<file>` or `notes/<file>` |
 
-Save a relative HTTP URL in the record, for example `/api/images/example/characters/npc/guide.png`. Percent-encode each path segment separately, including Ukrainian filenames or spaces. Keep raw names on disk. The gallery recognizes JPG, JPEG, PNG, WebP, GIF, and SVG. The image routes and repository own upload naming, collisions, moves, and reference propagation. See [image routes](server/routes/images.js) and [image gallery presets](src/features/images/model/imageAssetField.ts).
+Save a relative HTTP URL in the record, for example `/api/images/example/characters/npc/guide.png`. Percent-encode each path segment separately, including Ukrainian filenames or spaces. Keep raw names on disk. The gallery recognizes JPG, JPEG, PNG, WebP, GIF, and SVG. The image routes and repository own upload naming, collisions, moves, and reference propagation. See [image routes](server/routes/images.ts) and [image gallery presets](src/features/images/model/imageAssetField.ts).
 
 ## Application data
 
@@ -119,7 +116,7 @@ Save a relative HTTP URL in the record, for example `/api/images/example/charact
 
 `custom-bestiary.json` uses a Bestiary envelope with `_meta.sources[]` and `monster[]`. The source metadata is `{ "json": "CUSTOM", "abbreviation": "CUSTOM", "full": "Custom" }`. A custom monster has a stable `id`, a nonempty `name`, and `source: "CUSTOM"`. Typical stat blocks include `size`, `type`, `ac`, `hp: { average, formula }`, `speed`, `str`, `dex`, `con`, `int`, `wis`, `cha`, `cr`, and action or trait families. For structured actions and traits, use `{ name, entries: ["…"] }`. The writer normalizes supported families, strips app mention brackets, and derives the HP average from a valid formula when one is supplied. Keep one-off encounter stat blocks inline when they are meant to belong only to that encounter.
 
-`favorites.json` is an array of `{ name, source }` references. The source distinguishes monsters with the same name. Use the custom Bestiary rename command to keep favorites synchronized. See [Bestiary commands](server/modules/bestiary/application/bestiaryCommands.js) and [storage](server/storage.js).
+`favorites` stores `{ name, source }` references in SQLite (`favorites` table). The source distinguishes monsters with the same name. Use the custom Bestiary rename command to keep favorites synchronized. See [Bestiary commands](server/modules/bestiary/application/bestiaryCommands.ts) and [storage](server/storage.ts).
 
 ### Settings
 
@@ -145,8 +142,8 @@ Settings storage owns defaults, recovery, and normalization. Individual campaign
 | `_history-pending/<scope>/` | Temporary transaction recovery snapshots. Gzip JSON files are keyed by transaction, with optional directory snapshots in `<transaction>.trees/`. |
 | `_ai-plan-pending/<responseId>.json` | Recovery journal for applying or undoing a typed AI plan. It records source and destination snapshots until AI history confirms the operation. Recovery retains a journal if a resource has a conflicting external edit. |
 | `_history-tombstones/<transaction>/` | Gzip JSON snapshots for lifecycle undo/redo. A tree archive stores version, location, existence, fingerprint, and typed relative entries, with base64 file bytes or a symlink target where applicable. |
-| `_schema.json`, `_migration-backups/` | Optional legacy migration metadata and its recorded backups. The receipt has `version`, `appliedAt`, and `migrations[]` with version, name, backup paths, and timestamp. It does not define the content schema. |
+| `_schema.json`, `_migration-backups/` | Legacy file-based migration metadata and archived JSON backups moved during the one-time SQLite migration (`schema_meta.json_to_sqlite_v1`). |
 
-These files are maintained by storage and recovery code. Leave them out of generated campaign content. See the [history repository](server/modules/history/infrastructure/fileHistoryRepository.js), [journal normalization](server/modules/history/application/historyStack.js), and [Bestiary AI history migration](server/modules/ai/infrastructure/bestiaryAiHistoryMigration.js).
+These records are maintained in SQLite by storage and recovery code (`schema_meta`, `ai_responses`, `ai_chats`, `ai_plan_journals`, `history_journals`, `history_pending`, `history_tombstones`). Leave them out of generated campaign content. See the [history repository](server/modules/history/infrastructure/sqliteHistoryRepository.ts), [journal normalization](server/modules/history/application/historyStack.ts), and [Bestiary AI history migration](server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts).
 
-Downloaded `.prma.gz` backups are gzip UTF-8 JSON interchange files, separate from the live layout. Full and campaign archives use a versioned envelope containing campaign bundles and image records. Full archives can also include application settings, custom Bestiary, favorites, Bestiary AI history, and shared images. Partial archives record the source campaign, selected sections, a bundle, and images. Archive image entries contain `relativePath` and `base64`. Use the [backup commands](server/modules/backups/application/backupCommands.js) for import and export.
+Downloaded `.prma.gz` backups are gzip UTF-8 JSON interchange files, separate from the live SQLite layout. Full and campaign archives use a versioned envelope containing campaign bundles and image records. Full archives can also include application settings, custom Bestiary, favorites, Bestiary AI history, and shared images. Partial archives record the source campaign, selected sections, a bundle, and images. Archive image entries contain `relativePath` and `base64`. Use the [backup commands](server/modules/backups/application/backupCommands.ts) for import and export.

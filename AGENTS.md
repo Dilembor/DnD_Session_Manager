@@ -6,7 +6,7 @@
 
 - Назва з `package.json`: `dnd-session-manager`.
 - Призначення: локальний менеджер кампаній і сесій D&D з кампаніями, сесіями, сценами, нотатками, персонажами, NPC, локаціями, енкаунтерами, бестіарієм, заклинаннями, зображеннями, дайсами й опційною Gemini AI-допомогою.
-- Архітектура: React 18 + Vite frontend, Express backend, локальне файлове сховище. Зовнішньої БД немає.
+- Архітектура: React 18 + Vite frontend, Express backend (ESM TypeScript, Node native type-stripping), локальна БД SQLite (`node:sqlite` + FTS5) у `data/prm.sqlite` + файлові зображення у `data/images/`.
 - Основні залежності:
   - Frontend: `react`, `react-dom`, `react-list`, `react-markdown`.
   - Backend: `express`, `multer`, `dotenv`, `@google/generative-ai`.
@@ -28,21 +28,22 @@
 - `src/features/campaign/index.js` plus `index.d.ts` - minimal runtime/type public entry for campaign feature policies; external slices must not import `campaignStateUtils.ts` directly.
 - `src/features/rules-reference/model.js` plus `model.d.ts` - Node-safe public entry for rules-reference parsing, preview loading, and input resolution; browser consumers use the slice root entry.
 - Compatibility facade `src/api.js` видалено; кожен consumer імпортує API client з domain owner.
-- `server/server.js` - Express entry point, монтує routes, віддає `dist/`.
-- `server/http/requestValidation.js` plus `server/modules/*/http/*RequestSchemas.js` - shared validation mechanics and domain-owned HTTP mutation schemas.
-- `server/storage.js` - основний файловий storage layer, нормалізація шляхів, JSON read/write, кампанії, сесії, entities, image refs, imports/exports, AI history.
+- `server/server.ts` - ESM TypeScript Express entry point, монтує routes, віддає `dist/`.
+- `server/http/requestValidation.ts` plus `server/modules/*/http/*RequestSchemas.ts` - shared validation mechanics and domain-owned HTTP mutation schemas.
+- `server/db/` - SQLite core (`sqliteClient.ts`, `schema.ts`, `searchIndex.ts`, `migrateFromJson.ts`), WAL mode, cascades, nested savepoints, FTS5 search, та автоматична разова міграція legacy JSON у `data/prm.sqlite`.
+- `server/storage.ts` & `server/storage/*.ts` - SQLite storage facade, нормалізація шляхів зображень, кампанії, сесії, entities, image refs, imports/exports, isolated `withCampaignPreview`, AI history.
 - `server/modules/history` - durable campaign/application transaction journals, pending-operation recovery, conflict-aware undo/redo, and lifecycle tombstones. HTTP mutation tracking composes existing commands without moving domain persistence policy into routes.
-- `server/modules/ai/infrastructure/bestiaryAiHistoryMigration.js` - canonical, retryable, non-destructive migration of legacy Bestiary AI history.
-- `server/routes/*.js` - REST API:
-  - `campaigns.js` - campaigns/entities/reorder/move/export.
-  - `sessions.js` - session CRUD/reorder.
-  - `ai.js` - Gemini, parsed AI operations, history, apply/undo.
-  - `bestiary.js` - local bestiary, custom monsters, favorites.
-  - `spells.js` - spells/conditions/diseases/rules/skills/senses.
-  - `images.js` - image upload/list/move/delete/rename.
-  - `backups.js` - full and partial archives/imports.
-  - `settings.js` - app settings.
-  - `assets.js` - static asset serving.
+- `server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts` - canonical, retryable, non-destructive migration of legacy Bestiary AI history.
+- `server/routes/*.ts` - ESM TypeScript REST API (0 `.js` files under `server/`):
+  - `campaigns.ts` - campaigns/entities/reorder/move/export.
+  - `sessions.ts` - session CRUD/reorder.
+  - `ai.ts` - Gemini, parsed AI operations, history, apply/undo.
+  - `bestiary.ts` - local bestiary, custom monsters, favorites.
+  - `spells.ts` - spells/conditions/diseases/rules/skills/senses.
+  - `images.ts` - image upload/list/move/delete/rename.
+  - `backups.ts` - full and partial archives/imports.
+  - `settings.ts` - app settings and storage overview.
+  - `assets.ts` - static asset serving.
 - `database/` - bundled D&D reference data (`bestiary`, `spells`, conditions, skills, senses, etc.).
 - `data/` - local user data. Treat as user-owned runtime data, not source code.
 - [DATA_STRUCTURES.md](DATA_STRUCTURES.md) maps the persisted files, record shapes, and references under `data/`.
@@ -57,7 +58,7 @@
 - Main UI: `src/pages/campaign/ui/CampaignPage.tsx`.
 - Main logic: `src/pages/campaign/model/useCampaignView.ts`, `src/entities/campaign/model/CampaignViewModel.ts`, `src/features/campaign/campaignStateUtils.ts`.
 - App integration: `src/pages/campaign/model/CampaignPageRuntime.tsx` owns the page runtime contract; `src/app/ui/CampaignPageRuntimeHost.tsx` is the only store adapter and scopes it inside `CampaignRoute` after the active-campaign guard.
-- Backend: `server/routes/campaigns.js`, `server/routes/backups.js`, `server/storage.js`.
+- Backend: `server/routes/campaigns.ts`, `server/routes/backups.ts`, `server/storage.ts`.
 - Important files: `src/widgets/campaign-entity-card`, `NoteCard.tsx`, `DraggableList.tsx`, `CampaignNotesGraph.tsx`, `GlobalSearchModal.tsx`, `PartialArchiveModal.tsx`.
 - Campaign character/NPC/location CRUD frontend ownership is `src/features/campaign-entity`; creation payload cleanup and create/update/delete delegation must go through its client. `submitCreateEntity` receives its narrow `onRefreshEntities` command from the widget owner instead of importing the app store: an awaited custom `onCreate` returns without fallback creation or refresh; the default path awaits creation then invokes exactly one refresh; failed creation propagates without refresh. Do not reintroduce `app/model` or `shared/model` access inside the feature.
 - `src/features/campaign-entity/model` is fully TypeScript. Extend entity IDs, payloads, setters, sanitizers, pending saves, reorder/move commands, and scope-modal contracts at this boundary; runtime consumers continue importing through `features/campaign-entity/index.js`.
@@ -401,7 +402,7 @@
 ### Import, Export, Backups
 
 - What: full backup/archive, campaign archive, partial campaign archive, custom bestiary import/export.
-- Backend: `server/routes/backups.js`, `server/storage.js`.
+- Backend: `server/routes/backups.ts`, `server/storage.ts`.
 - UI: `src/features/campaign-create/ui/CreateCampaignModalContent.tsx`, `src/pages/campaign/ui/components/PartialArchiveModal.tsx`, `src/widgets/bestiary-browser`.
 - Partial campaign archive currently covers sessions, NPC, locations, images, AI history. Custom monsters are handled from Bestiary.
 
@@ -409,7 +410,7 @@
 
 - What: theme, language, simplified notes, encounter UI, AI base prompts, auto-apply parsed AI changes.
 - UI: `src/features/settings/ui/SettingsModalContent.tsx`.
-- Backend/data: `server/routes/settings.js`, `data/settings.json`.
+- Backend/data: `server/routes/settings.ts`, `settings` table in `data/prm.sqlite`.
 - Localization: `src/langs/uk.json`; `src/langs/en.json` currently appears empty/minimal.
 
 ## Data Flow
@@ -420,16 +421,16 @@
   - `/campaign/:slug/session/:fileName`
   - `/campaign/:slug/session/:fileName/encounter/:encounterId`
 - Views і slices викликають власні domain API clients. Усі clients використовують `src/shared/api/httpClient.ts` для Express routes під `/api`.
-- `server/storage.js` reads/writes JSON and files under `data/`.
-- Campaign metadata: `data/campaigns/{slug}/_campaign.json`.
-- Entities: `data/campaigns/{slug}/characters|npc|locations/{entitySlug}/info.json`.
-- Sessions: `data/campaigns/{slug}/sessions/{fileName}.json`.
+- `server/storage.ts` reads/writes structured records in `data/prm.sqlite` and image files under `data/images/`.
+- Campaign metadata (logical archive key): `campaigns/{slug}/_campaign.json`.
+- Entities (logical archive key): `campaigns/{slug}/characters|npc|locations/{entitySlug}/info.json`.
+- Sessions (logical archive key): `campaigns/{slug}/sessions/{fileName}`.
 - AI parsed response flow:
   1. `AiAssistantPanel.tsx` sends payload to `/api/ai/generate`.
-  2. `server/aiService.js` builds prompt/context.
-  3. `server/modules/ai/domain/aiPayloadSchemas.js` validates operation schema.
-  4. `server/aiPatchService.js` applies targeted operations.
-  5. `server/storage.js` persists changes and response history.
+  2. `server/aiService.ts` builds prompt/context.
+  3. `server/modules/ai/domain/aiPayloadSchemas.ts` validates operation schema.
+  4. `server/aiPatchService.ts` applies targeted operations.
+  5. `server/storage.ts` persists changes and response history in SQLite.
   6. UI shows draft/enhanced diff in `widgets/ai-response-modal` through its public composition.
 - Image move/rename updates references across campaign metadata, entities and sessions via `storage.updateAllImageReferences`.
 - Service worker caches `/api/bestiary` and `/api/spells` GET responses for reference data. Be careful when debugging stale bestiary/spell data.
@@ -719,7 +720,7 @@ HTTP mutation payloads validate at the route boundary through `server/http/reque
 - Entity mentions should not be parsed inside code/pre blocks.
 - AI modals can stack; confirmation dialogs must remain inside the active modal flow or be reachable.
 - Session encounter data is nested in sessions; do not assume a standalone encounter collection.
-- `package.json` has `"main": "server.js"`, but actual backend entry used by scripts is `server/server.js`.
+- `package.json` uses `"main": "server/server.ts"` (`npm run server` and `npm run start:prod` also launch `server/server.ts`).
 
 ## Do Not Change Without Checking
 

@@ -175,3 +175,5 @@ export {
 	type ThemeDefinition,
 	type ThemePreviewColors,
 } from "./themes.ts";
+
+export { getPreferredAiModel, rememberAiModel } from "./aiModelPreference.ts";

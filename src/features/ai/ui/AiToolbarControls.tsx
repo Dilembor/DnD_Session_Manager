@@ -1,9 +1,9 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 
-import { classNames, lang } from "../../../shared/lib/index.js";
+import { classNames, lang, rememberAiModel } from "../../../shared/lib/index.js";
 import { Button, Checkbox, Select } from "../../../shared/ui/index.js";
 import type { AiModelDescriptor } from "../api/aiApi.ts";
-import renderAiModelOptions from "./AiModelOptions.tsx";
+import renderAiModelOptions, { getAiModelGroups } from "./AiModelOptions.tsx";
 import {
 	getAiEncounterGenerationActionsView,
 	getAiEncounterGenerationTogglePlan,
@@ -79,6 +79,8 @@ export function AiModelPicker({
 	return (
 		<label className="AiAssistantPanel__modelPicker">
 			<Select
+				groups={getAiModelGroups()}
+				dropdownMinWidth={265}
 				className={classNames("AiAssistantPanel__modelSelect", {
 					is_disabled: disabled,
 				})}
@@ -86,7 +88,9 @@ export function AiModelPicker({
 				disabled={disabled}
 				value={selectedModel}
 				onChange={(event) => {
-					if (!disabled) setSelectedModel(event.target.value);
+					if (disabled) return;
+					rememberAiModel(event.target.value);
+					setSelectedModel(event.target.value);
 				}}
 			>
 				{renderAiModelOptions(aiModels)}

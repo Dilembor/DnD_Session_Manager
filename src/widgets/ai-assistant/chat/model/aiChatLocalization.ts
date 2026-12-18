@@ -2,7 +2,6 @@ import { lang } from "../../../../shared/lib/index.js";
 import type {
 	AiActionCardStat,
 	AiActionCardStatKind,
-	AiModelOption,
 	CompactContextFeedback,
 } from "./aiChatTypes.ts";
 
@@ -190,21 +189,6 @@ export function formatActionCardStatValue(stat: AiActionCardStat): string {
 	}
 
 	return raw;
-}
-
-export function localizeAiModelOption(model: AiModelOption): AiModelOption {
-	const rawContextWindow =
-		model.inputTokenLimit !== undefined
-			? formatModelContextWindow(model.inputTokenLimit)
-			: model.contextWindow
-				? lang.t(model.contextWindow)
-				: undefined;
-	return {
-		...model,
-		description: model.description ? lang.t(model.description) : "",
-		...(model.badge ? { badge: lang.t(model.badge) } : {}),
-		...(rawContextWindow ? { contextWindow: rawContextWindow } : {}),
-	};
 }
 
 export function formatCompactContextFeedback(

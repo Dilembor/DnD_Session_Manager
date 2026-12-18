@@ -15,7 +15,9 @@ export interface AiModelListResult {
 	models: AiModelDescriptor[];
 	imageModels?: AiModelDescriptor[];
 	defaultModel: string;
-	source: "gemini" | "fallback" | string;
+	source: string;
+	error?: string;
+	geminiKeyMissing?: boolean;
 }
 
 export interface AiHistoryResource extends Record<string, unknown> {
@@ -362,7 +364,7 @@ const chatPath = (campaign: string, chatId?: string, suffix = "") =>
 	`/ai/chats${chatId === undefined ? "" : `/${encodeURIComponent(String(chatId))}`}${suffix}?campaign=${encodeURIComponent(campaign)}`;
 
 export const aiApi = {
-	listAiModels: () => request<AiModelListResult>("/ai/models"),
+	listAiModels: (signal?: AbortSignal) => request<AiModelListResult>("/ai/models", { signal, cache: "no-store" }),
 	listAiChats: (campaign: string) =>
 		request<AiChatSummary[]>(chatPath(campaign)),
 	getAiChat: (campaign: string, chatId: string) =>

@@ -981,7 +981,8 @@ function mergeEncounterMonsterFromAi(
 		if (bestiaryRefKey(linked) === bestiaryRefKey(nextRef)) {
 			return hydrateBestiaryParticipant(current, next);
 		}
-		const { nameOverride: _droppedOverride, ...retargeted } = current;
+		const retargeted = { ...current };
+		delete retargeted.nameOverride;
 		return hydrateBestiaryParticipant(
 			{
 				...retargeted,
