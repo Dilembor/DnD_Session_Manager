@@ -514,14 +514,14 @@ function SessionView() {
 					}}
 				/>
 
+				<SectionTabs idPrefix={tabsId} label={lang.t("Session sections")} value={activeSection} onChange={setActiveSection} items={[
+					{ id: "scenes", label: lang.t("Preparation") },
+					{ id: "notes", label: lang.t("Notes") },
+					{ id: "entities", label: lang.t("Characters") },
+					{ id: "locations", label: lang.t("Locations/Factions") },
+					{ id: "result", label: lang.t("Summary") },
+				]} />
 				<div className="Panel__body">
-					<SectionTabs idPrefix={tabsId} label={lang.t("Session sections")} value={activeSection} onChange={setActiveSection} items={[
-						{ id: "scenes", label: lang.t("Preparation") },
-						{ id: "notes", label: lang.t("Notes") },
-						{ id: "entities", label: lang.t("Characters") },
-						{ id: "locations", label: lang.t("Locations/Factions") },
-						{ id: "result", label: lang.t("Summary") },
-					]} />
 					<div className="SessionView__todoList">
 						<div role="tabpanel" id={`${tabsId}-panel-notes`} aria-labelledby={`${tabsId}-tab-notes`} hidden={activeSection !== "notes"}>
 						<div
