@@ -1,7 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOllamaPullName, listOllamaModels, pullOllamaModel } from "../modules/ai/infrastructure/ollamaGateway.ts";
+import { getOllamaMemory, isOllamaPullName, listOllamaModels, pullOllamaModel } from "../modules/ai/infrastructure/ollamaGateway.ts";
 import storage from "../storage.ts";
 import { createSettingsCommands } from "../modules/settings/application/settingsCommands.ts";
 import { createSqliteSettingsRepository } from "../modules/settings/infrastructure/sqliteSettingsRepository.ts";
@@ -44,6 +44,20 @@ router.patch("/", async (req, res, next) => {
 
 router.get("/ollama-models", async (_req, res) => {
 	res.json(await listOllamaModels());
+});
+
+router.get("/ollama-memory", async (req, res, next) => {
+	try {
+		const catalog = await listOllamaModels();
+		const model = catalog.models.find((item) => item.name === req.query.model);
+		if (!model) {
+			res.status(404).json({ error: "Ollama model unavailable." });
+			return;
+		}
+		res.json(await getOllamaMemory(model.name));
+	} catch (error) {
+		next(error);
+	}
 });
 
 router.post("/ollama-models", async (req, res) => {

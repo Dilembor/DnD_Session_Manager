@@ -124,7 +124,21 @@ export interface StartDatabaseUpdateResponse {
 	state: DatabaseUpdateState;
 }
 
+export interface OllamaModel {
+	name: string;
+	displayName: string;
+	size: number;
+	maxContext: number;
+}
+
+export interface OllamaMemory {
+	cacheBytesPerToken: number | null;
+	active: { context?: number; ram: number; vram: number } | null;
+}
+
 export const settingsApi = {
+	getOllamaMemory: (model: string) =>
+		request<OllamaMemory>("/settings/ollama-memory?model=" + encodeURIComponent(model)),
 	async downloadOllamaModel(model: string, signal: AbortSignal, onProgress: (percent: number) => void) {
 		const response = await fetch("/api/settings/ollama-models", {
 			method: "POST",
@@ -152,7 +166,7 @@ export const settingsApi = {
 		}
 	},
 	listOllamaModels: () => request<{
-		models: { name: string; displayName: string }[];
+		models: OllamaModel[];
 		error?: string;
 	}>("/settings/ollama-models"),
 	getSettings: (): Promise<SettingsPayload | null> => request("/settings"),

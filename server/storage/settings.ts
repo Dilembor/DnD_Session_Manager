@@ -1,3 +1,4 @@
+import { DEFAULT_OLLAMA_CONTEXT, normalizeOllamaContext } from "../modules/ai/domain/ollamaContext.ts";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
 import { DEFAULT_APP_SETTINGS, DEFAULT_IMAGE_PROMPT_BASE_PROMPT } from "./paths.ts";
 
@@ -70,6 +71,8 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Record<str
 		encounterGridColumns,
 		simplifiedNotes: Boolean(settings.simplifiedNotes),
 		showAllCardNotes: settings.showAllCardNotes !== false,
+		...(normalizeOllamaContext(settings.ollamaContext) !== DEFAULT_OLLAMA_CONTEXT
+			? { ollamaContext: settings.ollamaContext } : {}),
 		...(typeof settings.ollamaModel === "string" && settings.ollamaModel.startsWith("ollama/") && settings.ollamaModel.length > 7
 			? { ollamaModel: settings.ollamaModel }
 			: {}),

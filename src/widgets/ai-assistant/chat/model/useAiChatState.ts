@@ -668,6 +668,7 @@ export function useAiChatState({
 	const contextAnchor = useMemo<AiContextAnchor>(() => {
 		const activeModelObj = availableModels.find((m) => m.id === selectedModel);
 		const maxTokens =
+			(selectedModel.startsWith("ollama/") && activeModelObj?.inputTokenLimit) ||
 			contextPreview?.maxTokens ||
 			activeSessionRecord?.maxTokens ||
 			activeModelObj?.inputTokenLimit ||

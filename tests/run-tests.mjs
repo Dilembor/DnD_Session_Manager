@@ -32930,12 +32930,32 @@ await run("Ollama downloads arbitrary local tags and reports progress and failur
 	}
 });
 
+await run("Ollama scales the FP16 cache estimate with context and full attention layers", () => {
+	const { kvBytesPerToken, normalizeOllamaContext } = require("../server/modules/ai/domain/ollamaContext.ts");
+	const info = {
+		"general.architecture": "qwen3",
+		"qwen3.block_count": 40,
+		"qwen3.attention.head_count_kv": 8,
+		"qwen3.attention.key_length": 128,
+		"qwen3.attention.value_length": 128,
+	};
+	assert.equal(kvBytesPerToken(info) * 8192, 1280 * 1024 ** 2);
+	assert.equal(kvBytesPerToken({ ...info, "qwen3.full_attention_interval": 4 }), 40960);
+	assert.equal(kvBytesPerToken({}), null);
+	assert.equal(kvBytesPerToken({ ...info, "qwen3.ssm.state_size": 128 }), null);
+	for (const invalid of [undefined, null, 0, 8192.1, 9999999, "16384"]) {
+		assert.equal(normalizeOllamaContext(invalid), 8192);
+	}
+	assert.equal(normalizeOllamaContext(16384), 16384);
+});
+
 await run("Ollama settings select local generation without cloud fallback", async () => {
 	const originalFetch = globalThis.fetch;
 	const previous = await storage.readSettings();
 	const modelName = "ollama/qwen3:8b";
 	try {
-		await storage.updateSettings({ ollamaModel: modelName });
+		await storage.updateSettings({ ollamaModel: modelName, ollamaContext: 16384 });
+		assert.equal((await storage.readSettings()).ollamaContext, 16384);
 		assert.equal((await storage.readSettings()).ollamaModel, modelName);
 		const urls = [];
 		globalThis.fetch = async (url) => {
@@ -32944,13 +32964,18 @@ await run("Ollama settings select local generation without cloud fallback", asyn
 				{ name: "embed", capabilities: ["embedding"] },
 				{ name: "cloud-model:cloud" },
 				{ name: "remote", remote_host: "example.com" },
-				{ name: "qwen3:8b", capabilities: ["completion"] },
+				{ name: "qwen3:8b", capabilities: ["completion"], details: { context_length: 40960 } },
 			] });
 		};
 		const catalog = await aiService.listAvailableModels();
 		assert.deepEqual(urls, ["http://127.0.0.1:11434/api/tags"]);
 		assert.deepEqual(catalog.models.map((item) => item.name), [modelName]);
 		assert.equal(selectAiModel(catalog), modelName);
+		assert.equal(catalog.models[0].inputTokenLimit, 16384);
+		await storage.updateSettings({ ollamaContext: 65536 });
+		assert.equal((await aiService.listAvailableModels()).models[0].inputTokenLimit, 40960);
+		await storage.updateSettings({ ollamaContext: 8192 });
+		assert.equal((await aiService.listAvailableModels()).models[0].inputTokenLimit, 8192);
 		assert.throws(() => selectAiModel(catalog, "gemini-test"), /Ollama/);
 		globalThis.fetch = async () => { throw new Error("offline"); };
 		const unavailable = await aiService.listAvailableModels();
@@ -32960,7 +32985,7 @@ await run("Ollama settings select local generation without cloud fallback", asyn
 		assert.equal((await storage.readSettings()).ollamaModel, undefined);
 	} finally {
 		globalThis.fetch = originalFetch;
-		await storage.updateSettings({ ollamaModel: previous.ollamaModel });
+		await storage.updateSettings({ ollamaModel: previous.ollamaModel, ollamaContext: previous.ollamaContext });
 	}
 });
 
@@ -32970,6 +32995,7 @@ await run("Ollama streams split UTF-8 JSON and rejects incomplete replies", asyn
 	const chunks = [];
 	const input = {
 		modelName: "ollama/qwen3:8b",
+		contextLength: 16384,
 		systemInstruction: "system",
 		userPrompt: "Привіт",
 		useJsonResponse: true,
@@ -32980,6 +33006,7 @@ await run("Ollama streams split UTF-8 JSON and rejects incomplete replies", asyn
 			assert.equal(url, "http://127.0.0.1:11434/api/chat");
 			const request = JSON.parse(options.body);
 			assert.equal(request.model, "qwen3:8b");
+			assert.equal(request.options.num_ctx, 16384);
 			assert.equal(request.stream, true);
 			assert.equal(request.format, "json");
 			assert.equal(request.messages[1].content, "Привіт");
@@ -83518,7 +83545,7 @@ async function withLocalChat(callback) {
 			chatRepository: repository,
 			storage,
 			aiService: { listAvailableModels: async () => ({
-				source: "ollama", defaultModel: model, models: [{ name: model }],
+				source: "ollama", defaultModel: model, models: [{ name: model, inputTokenLimit: 16384 }],
 			}) },
 			geminiGateway: gateway,
 			ollamaGateway: gateway,
@@ -83574,6 +83601,7 @@ await run("Local chat repairs missing targets before streaming or saving one lin
 		assert.deepEqual(events.filter((event) => event.type === "delta").map((event) => event.text),
 			[sent.assistantMessage.content]);
 		const saved = (await repository.get(slug, sent.chat.id)).messages.at(-1);
+		assert.ok(attempts.every((attempt) => attempt.contextLength === 16384));
 		assert.match(saved.actionDiagnostics[0], /op=update entity=scene/);
 		assert.doesNotMatch(saved.actionDiagnostics[0], /Private draft/);
 		assert.equal(saved.actionCards.length, 1);

@@ -91,8 +91,8 @@ function toModelDescriptor(model: Record<string, unknown>): ModelDescriptor {
 }
 
 async function listAvailableModels(options: { forceRefresh?: boolean } = {}): Promise<AvailableModelsResult> {
-	const { ollamaModel } = await storage.readSettings();
-	if (typeof ollamaModel === "string" && ollamaModel) return listOllamaModels(ollamaModel);
+	const { ollamaModel, ollamaContext } = await storage.readSettings();
+	if (typeof ollamaModel === "string" && ollamaModel) return listOllamaModels(ollamaModel, ollamaContext);
 	return listGeminiModels(options);
 }
 
@@ -327,14 +327,19 @@ async function generateContent({
 		Array.isArray(attachedFiles) ? attachedFiles : [],
 	);
 	const attachmentParts = [...imageParts, ...fileParts];
-	const generateText = availableModels.source === "ollama" ? generateOllamaText : geminiGateway.generateText;
-	const text = await generateText({
+	const request = {
 		modelName: selectedModel,
 		systemInstruction,
 		useJsonResponse: useKey !== "prompt" && useKey !== "image",
 		userPrompt,
 		attachmentParts,
-	});
+	};
+	const text = availableModels.source === "ollama"
+		? await generateOllamaText({
+			...request,
+			contextLength: Number(availableModels.models.find((item) => item.name === selectedModel)?.inputTokenLimit),
+		})
+		: await geminiGateway.generateText(request);
 
 	return parseAiResponseText({
 		text,

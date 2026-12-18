@@ -1,16 +1,19 @@
+import { DEFAULT_OLLAMA_CONTEXT, MAX_OLLAMA_CONTEXT, kvBytesPerToken, normalizeOllamaContext } from "../domain/ollamaContext.ts";
 import type { GeminiTextStreamRequest } from "./geminiGateway.ts";
 
 const endpoint = "http://127.0.0.1:11434/api";
-const contextLength = 8192;
 
 interface LocalModel {
 	name: string;
+	size?: number;
+	details?: { context_length?: number };
 	remote_model?: string;
 	remote_host?: string;
 	capabilities?: string[];
 }
 
-export async function listOllamaModels(preferred = "") {
+export async function listOllamaModels(preferred = "", context?: unknown) {
+	const requested = normalizeOllamaContext(context);
 	const source = "ollama";
 	const imageModels: never[] = [];
 	try {
@@ -24,11 +27,13 @@ export async function listOllamaModels(preferred = "") {
 			.filter((model) => model.name && !model.remote_model && !model.remote_host &&
 				!/(?:-|:)cloud$/i.test(model.name) &&
 				(!model.capabilities || model.capabilities.includes("completion")))
-			.map(({ name }) => ({
+			.map(({ name, size, details }) => ({
+				size,
+				maxContext: Math.min(details?.context_length || MAX_OLLAMA_CONTEXT, MAX_OLLAMA_CONTEXT),
 				name: `ollama/${name}`,
 				displayName: name,
 				description: "Ollama",
-				inputTokenLimit: contextLength,
+				inputTokenLimit: Math.min(requested, details?.context_length || requested),
 				outputTokenLimit: undefined,
 			}));
 		const defaultModel = preferred || models[0]?.name || "";
@@ -46,10 +51,36 @@ export async function listOllamaModels(preferred = "") {
 	}
 }
 
+export async function getOllamaMemory(model: string) {
+	const name = model.slice("ollama/".length);
+	const read = async <T>(path: string, body?: string): Promise<T> => {
+		const response = await fetch(`${endpoint}/${path}`, {
+			signal: AbortSignal.timeout(4000),
+			redirect: "error",
+			...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body } : {}),
+		});
+		if (!response.ok) throw new Error(response.statusText);
+		return response.json() as Promise<T>;
+	};
+	const [details, running] = await Promise.all([
+		read<{ model_info: Record<string, unknown> }>("show", JSON.stringify({ model: name })).catch(() => null),
+		read<{ models: { name: string; context_length?: number; size: number; size_vram: number }[] }>("ps").catch(() => null),
+	]);
+	const active = running?.models?.find((entry) => entry.name === name);
+	return {
+		cacheBytesPerToken: kvBytesPerToken(details?.model_info || {}),
+		active: active ? {
+			context: active.context_length,
+			vram: active.size_vram,
+			ram: Math.max(0, active.size - active.size_vram),
+		} : null,
+	};
+}
+
 export async function generateOllamaText({
 	modelName, systemInstruction, userPrompt, useJsonResponse,
-	attachmentParts = [], onChunk, signal,
-}: GeminiTextStreamRequest): Promise<string> {
+	attachmentParts = [], onChunk, signal, contextLength = DEFAULT_OLLAMA_CONTEXT,
+}: GeminiTextStreamRequest & { contextLength?: number }): Promise<string> {
 	const text = [userPrompt];
 	const images: string[] = [];
 	for (const part of attachmentParts) {

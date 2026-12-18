@@ -937,6 +937,7 @@ export async function compactChatHistoryIfNeeded(
 		geminiGateway?: {
 			generateText?: (input: {
 				modelName: string;
+				contextLength?: number;
 				systemInstruction?: string;
 				useJsonResponse?: boolean;
 				userPrompt: string;
@@ -946,12 +947,14 @@ export async function compactChatHistoryIfNeeded(
 	{
 		chat,
 		modelName,
+		contextLength,
 		responseLanguage = "uk",
 		force = false,
 		keepRecent = SUMMARY_KEEP_RECENT,
 	}: {
 		chat?: AnyRecord | null;
 		modelName?: string;
+		contextLength?: number;
 		responseLanguage?: unknown;
 		force?: boolean;
 		keepRecent?: number;
@@ -1007,6 +1010,7 @@ export async function compactChatHistoryIfNeeded(
 
 	try {
 		const summaryText = await geminiGateway.generateText({
+			...(contextLength ? { contextLength } : {}),
 			modelName,
 			systemInstruction: `Summarize this D&D campaign assistant conversation concisely in ${targetLang}. Preserve key narrative decisions, created/modified entities, exact IDs/names, and active quest/scene facts.`,
 			useJsonResponse: false,

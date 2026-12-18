@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { lang } from "../../../shared/lib/index.js";
 import { Button, Select, TextInput } from "../../../shared/ui/index.js";
-import { settingsApi } from "../api/settingsApi.ts";
+import OllamaContextSetting from "./OllamaContextSetting.tsx";
+import { settingsApi, type OllamaModel } from "../api/settingsApi.ts";
+
+const defaultContext = 8192;
 
 export default function AiModelSetting() {
 	const [name, setName] = useState("");
@@ -32,7 +35,8 @@ export default function AiModelSetting() {
 	}
 
 	const [revision, setRevision] = useState(0);
-	const [models, setModels] = useState<{ name: string; displayName: string }[]>([]);
+	const [models, setModels] = useState<OllamaModel[]>([]);
+	const [context, setContext] = useState(defaultContext);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [busy, setBusy] = useState(true);
 	const [error, setError] = useState("");
@@ -47,6 +51,7 @@ export default function AiModelSetting() {
 				if (!active) return;
 				if (!settings || !catalog) throw new Error();
 				setSelected(String(settings.ollamaModel || ""));
+				setContext(Number(settings.ollamaContext || defaultContext));
 				setModels(catalog.models);
 				setDiscoveryError(catalog.error || "");
 			})
@@ -59,14 +64,16 @@ export default function AiModelSetting() {
 		return () => { active = false; };
 	}, [revision]);
 
-	async function save(value: string) {
+	async function save(value: string, tokens = context) {
 		setNotice("");
 		setBusy(true);
 		setError("");
 		try {
-			const saved = await settingsApi.updateSettings({ ollamaModel: value });
+			const saved = await settingsApi.updateSettings({ ollamaModel: value, ollamaContext: tokens });
 			if (!saved || (saved.ollamaModel || "") !== value) throw new Error();
+			if ((saved.ollamaContext ?? defaultContext) !== tokens) throw new Error();
 			setSelected(value);
+			setContext(tokens);
 			window.dispatchEvent(new Event("prm:ai-model-changed"));
 		} catch {
 			setError("Failed to save the AI model.");
@@ -75,7 +82,8 @@ export default function AiModelSetting() {
 		}
 	}
 
-	const missing = selected && !models.some((model) => model.name === selected);
+	const current = models.find((model) => model.name === selected);
+	const missing = selected && !current;
 	const message = error || discoveryError || (missing ? "Ollama model unavailable. Select an installed model in settings." : "");
 	return (
 		<div className="SettingsModal__field">
@@ -102,6 +110,15 @@ export default function AiModelSetting() {
 					? "Local text generation for all campaigns and the Bestiary. Image generation is unavailable."
 					: "Gemini uses a Google API key. Choose an Ollama model to run locally."))}
 			</span>
+			{current && (
+				<OllamaContextSetting
+					key={current.name}
+					model={current}
+					context={context}
+					disabled={busy}
+					onChange={(tokens) => void save(current.name, tokens)}
+				/>
+			)}
 			<div className="SettingsModal__modelRow">
 				<TextInput
 					aria-label={lang.t("Ollama model name")}

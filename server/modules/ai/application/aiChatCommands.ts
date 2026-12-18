@@ -1,6 +1,7 @@
 import {
 	askAboutCreature, askAboutSource, createProposalCache, readCreatureChoice, resumeProposal, usesCreatureChoice,
 } from "./bestiaryClarification.ts";
+import { DEFAULT_OLLAMA_CONTEXT } from "../domain/ollamaContext.ts";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -121,15 +122,17 @@ function resolveRequestedModelName(
 function resolveModelMaxTokens(
 	availableModels: {
 		models?: Array<{ name?: string; inputTokenLimit?: unknown }>;
+		defaultModel?: string;
 	} | null | undefined,
 	modelName: string,
 ): number {
 	const models = Array.isArray(availableModels?.models)
 		? availableModels.models
 		: [];
-	const match = models.find((m) => m.name === modelName);
+	const match = models.find((m) => m.name === modelName) ??
+		models.find((m) => m.name === availableModels?.defaultModel);
 	const limit = Number(match?.inputTokenLimit);
-	return Number.isFinite(limit) && limit > 0 ? limit : 1000000;
+	return Number.isFinite(limit) && limit > 0 ? limit : modelName.startsWith("ollama/") ? DEFAULT_OLLAMA_CONTEXT : 1000000;
 }
 
 function parseAssistantJsonOutput({
@@ -662,6 +665,7 @@ export function createAiChatCommands({
 		);
 
 		let modelName = "";
+		let contextLength: number | undefined;
 		if (
 			await isTextProviderConfigured() &&
 			typeof aiService?.listAvailableModels === "function"
@@ -674,6 +678,9 @@ export function createAiChatCommands({
 					availableModels as AnyRecord,
 					payload.model || chat.model,
 				);
+				if (modelName.startsWith("ollama/")) {
+					contextLength = resolveModelMaxTokens(availableModels as AnyRecord, modelName);
+				}
 			} catch {
 				modelName = "";
 			}
@@ -688,6 +695,7 @@ export function createAiChatCommands({
 			{
 				chat,
 				modelName,
+				contextLength,
 				responseLanguage,
 				force: true,
 				keepRecent: 0,
@@ -917,7 +925,10 @@ export function createAiChatCommands({
 					typeof compactChatHistoryIfNeeded
 				>[0]["geminiGateway"],
 			},
-			{ chat: effectiveChat, modelName: selectedModel, responseLanguage },
+			{
+				chat: effectiveChat, modelName: selectedModel, responseLanguage,
+				contextLength: selectedModel.startsWith("ollama/") ? maxTokens : undefined,
+			},
 		);
 
 		const campaignAiBasePrompts = settings?.campaignAiBasePrompts as
@@ -1154,6 +1165,7 @@ export function createAiChatCommands({
 		const generate = async (userPrompt: string) => {
 			const request = {
 				modelName: selectedModel, systemInstruction, useJsonResponse: true,
+				...(isLocal ? { contextLength: maxTokens } : {}),
 				userPrompt, attachmentParts, signal,
 			};
 			if (
