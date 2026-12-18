@@ -119,6 +119,35 @@ export interface SettingsModalViewProps {
 type SettingsAiGroupProps = SettingsAiViewProps & SettingsModalCompositionSlots;
 type SettingsSection = "general" | "campaign" | "ai" | "storage";
 
+function LanguageFlag({ code }: { code: string }) {
+	if (code !== "uk" && code !== "en") return null;
+
+	return (
+		<svg
+			aria-hidden="true"
+			width="21"
+			height="14"
+			viewBox="0 0 60 40"
+			style={{ verticalAlign: "middle", marginInlineEnd: 8 }}
+		>
+			{code === "uk" ? (
+				<>
+					<path fill="#0057b8" d="M0 0h60v20H0z" />
+					<path fill="#ffd700" d="M0 20h60v20H0z" />
+				</>
+			) : (
+				<>
+					<path fill="#012169" d="M0 0h60v40H0z" />
+					<path stroke="white" strokeWidth="8" d="M0 0l60 40M0 40L60 0" />
+					<path fill="#c8102e" d="M0 0l30 20h-6L0 4zM60 40L30 20h6l24 16zM0 40l30-20v4L6 40zM60 0L30 20v-4L54 0z" />
+					<path stroke="white" strokeWidth="13" d="M30 0v40M0 20h60" />
+					<path stroke="#c8102e" strokeWidth="8" d="M30 0v40M0 20h60" />
+				</>
+			)}
+		</svg>
+	);
+}
+
 function SettingsGeneralGroup({
 	currentTheme,
 	currentLanguage,
@@ -140,16 +169,6 @@ function SettingsGeneralGroup({
 			<div className="SettingsModal__sectionHeader">
 				<h3>{lang.t("General settings")}</h3>
 			</div>
-			<div className="SettingsModal__themeSection">
-				<div className="SettingsModal__themeHeader">
-					<span className="SettingsModal__label">{lang.t("Theme")}</span>
-					<span className="SettingsModal__hint">
-						{lang.t(activeTheme.labelKey)}
-					</span>
-				</div>
-				<ColorThemeSwitcher theme={currentTheme} onChange={onThemeChange} />
-			</div>
-
 			<div className="SettingsModal__lang">
 				<label className="SettingsModal__label">{lang.t("Language")}</label>
 				<Select
@@ -159,6 +178,7 @@ function SettingsGeneralGroup({
 				>
 					{availableLanguages.map((languageCode) => (
 						<option key={languageCode} value={languageCode}>
+							<LanguageFlag code={languageCode} />
 							{languageCode === "uk"
 								? lang.t("Ukrainian")
 								: languageCode === "en"
@@ -167,6 +187,16 @@ function SettingsGeneralGroup({
 						</option>
 					))}
 				</Select>
+			</div>
+
+			<div className="SettingsModal__themeSection">
+				<div className="SettingsModal__themeHeader">
+					<span className="SettingsModal__label">{lang.t("Theme")}</span>
+					<span className="SettingsModal__hint">
+						{lang.t(activeTheme.labelKey)}
+					</span>
+				</div>
+				<ColorThemeSwitcher theme={currentTheme} onChange={onThemeChange} />
 			</div>
 
 			<div className="SettingsModal__lang">
