@@ -112,7 +112,7 @@ export default function MonsterAiEditModal({
 						variant="primary"
 						icon="wand"
 						onClick={onSaveEdit}
-						disabled={isAiEditingMonster}
+						disabled={isAiEditingMonster || !aiModels.some((model) => model.name === selectedAiModel)}
 					>
 						{isAiEditingMonster
 							? lang.t("AI is working, please wait...")

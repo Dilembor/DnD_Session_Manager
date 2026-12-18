@@ -1,6 +1,8 @@
+import { lang } from "../../../shared/lib/index.js";
 import { aiApi, type AiModelDescriptor } from "../api/aiApi.ts";
 
 export interface AiModelOptionSetters {
+	signal?: AbortSignal;
 	setAiModels(models: AiModelDescriptor[]): void;
 	setSelectedAiModel(
 		updater: (current: string) => string,
@@ -9,20 +11,32 @@ export interface AiModelOptionSetters {
 }
 
 export async function loadAiModelOptions({
+	signal,
 	setAiModels,
 	setSelectedAiModel,
 	onError,
 }: AiModelOptionSetters): Promise<void> {
+	// A provider change during discovery invalidates even the first, still pending list.
+	let changed = false;
+	const invalidate = () => { changed = true; };
+	globalThis.window?.addEventListener("prm:ai-model-changed", invalidate);
 	try {
-		const result = await aiApi.listAiModels();
+		let result;
+		do {
+			changed = false;
+			result = await aiApi.listAiModels(signal);
+			if (signal?.aborted) return;
+		} while (changed);
 		if (!result) throw new Error("AI model list response was empty.");
-		if (result.source === "ollama" && result.error) throw new Error(result.error);
+		if (result.source === "ollama" && result.error) throw new Error(lang.t(result.error));
 		const models = Array.isArray(result.models) ? result.models : [];
+		if (!models.length) throw new Error(lang.t("No models found"));
+		const selected = models.find((model) => model.name === result.defaultModel) ?? models[0];
 		setAiModels(models);
-		setSelectedAiModel(
-			(current) => current || result.defaultModel || models[0]?.name || "",
-		);
+		setSelectedAiModel(() => selected.name);
 	} catch (error) {
-		onError?.(error);
+		if (!signal?.aborted) onError?.(error);
+	} finally {
+		globalThis.window?.removeEventListener("prm:ai-model-changed", invalidate);
 	}
 }

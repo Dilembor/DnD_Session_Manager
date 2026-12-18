@@ -14,6 +14,8 @@ export function useEncounterMonsterAiEditor() {
 	const [selectedModel, setSelectedModel] = useState("");
 
 	const start = (monster: EncounterViewParticipant, nextMode: MonsterAiEditMode) => {
+		setModels([]);
+		setSelectedModel("");
 		setMode(nextMode);
 		setEditingMonster(monster);
 		setInstructions("");

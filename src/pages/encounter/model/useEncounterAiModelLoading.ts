@@ -23,8 +23,21 @@ export function useEncounterAiModelLoading({
 	onError,
 }: UseEncounterAiModelLoadingOptions) {
 	useEffect(() => {
+		if (!aiEditingMonster) return;
+		function resetModels() {
+			onModels([]);
+			onSelectedModel(() => "");
+			onError("");
+		}
+		window.addEventListener("prm:ai-model-changed", resetModels);
+		return () => window.removeEventListener("prm:ai-model-changed", resetModels);
+	}, [aiEditingMonster, onModels, onSelectedModel, onError]);
+
+	useEffect(() => {
 		if (!aiEditingMonster || aiModelCount > 0) return;
-		loadAiModelOptions({
+		const controller = new AbortController();
+		void loadAiModelOptions({
+			signal: controller.signal,
 			setAiModels: onModels,
 			setSelectedAiModel: onSelectedModel,
 			onError: (error) => {
@@ -32,5 +45,6 @@ export function useEncounterAiModelLoading({
 				onError(error instanceof Error ? error.message : fallbackError);
 			},
 		});
+		return () => controller.abort();
 	}, [aiEditingMonster, aiModelCount]);
 }

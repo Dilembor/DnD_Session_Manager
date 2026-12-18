@@ -32902,6 +32902,52 @@ await run(
 	},
 );
 
+await run("Monster AI model discovery discards stale Gemini results and uses the configured Ollama model", async () => {
+	const { loadAiModelOptions } = await import("../src/features/ai/model/aiModels.ts");
+	const { aiApi } = await import("../src/features/ai/api/aiApi.ts");
+	const originalList = aiApi.listAiModels;
+	const originalWindow = globalThis.window;
+	globalThis.window = new EventTarget();
+	const local = "ollama/qwen3.6:27b";
+	let selected = "gemini-pro-latest";
+	const catalogs = [];
+	const errors = [];
+	const setters = {
+		setAiModels: (models) => catalogs.push(models.map(({ name }) => name)),
+		setSelectedAiModel: (update) => { selected = update(selected); },
+		onError: (error) => errors.push(error.message),
+	};
+	try {
+		const gemini = { models: [{ name: selected }], defaultModel: selected };
+		const ollama = {
+			source: "ollama", models: [{ name: "ollama/qwen3:8b" }, { name: local }], defaultModel: local,
+		};
+		aiApi.listAiModels = async () => gemini;
+		const pending = loadAiModelOptions(setters);
+		globalThis.window.dispatchEvent(new Event("prm:ai-model-changed"));
+		aiApi.listAiModels = async () => ollama;
+		await pending;
+		assert.deepEqual(catalogs, [["ollama/qwen3:8b", local]]);
+		assert.equal(selected, local);
+		const controller = new AbortController();
+		aiApi.listAiModels = async () => gemini;
+		const closed = loadAiModelOptions({ ...setters, signal: controller.signal });
+		controller.abort();
+		await closed;
+		assert.equal(catalogs.length, 1);
+		assert.equal(selected, local);
+		assert.deepEqual(errors, []);
+		aiApi.listAiModels = async () => ({ ...ollama, error: "Offline" });
+		await loadAiModelOptions(setters);
+		assert.deepEqual(errors, ["Offline"]);
+		assert.equal(catalogs.length, 1);
+	} finally {
+		aiApi.listAiModels = originalList;
+		if (originalWindow === undefined) delete globalThis.window;
+		else globalThis.window = originalWindow;
+	}
+});
+
 await run("Ollama downloads arbitrary local tags and reports progress and failures", async () => {
 	const { isOllamaPullName, pullOllamaModel } = require("../server/modules/ai/infrastructure/ollamaGateway.ts");
 	const name = "team/novel-llm:7b-instruct-q4_K_M";
