@@ -1,4 +1,4 @@
-# D&D Session Manager
+# DnD Session Manager
 
 A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional Gemini AI assistance.
 
