@@ -87,7 +87,7 @@ route("post","disconnect",async(req,res)=>{
 });
 route("post","status",async(req,res)=>{
   const {email,auto,last,folder}=await load("account.json");
-  res.json({email,auto,last,folder,message,conflict,busy:!!running});
+  res.json({engine:"sqlite-sync-3",email,auto,last,folder,message,conflict,busy:!!running});
 });
 route("post","auto",async(req,res)=>{
   const account=await load("account.json");
@@ -109,6 +109,34 @@ async function snapshot() {
     return {imageDigest:digest};
   });
   return {buffer,json,images,digest:hash(json)};
+}
+
+// Match archive images by their full path. Missing entries represent deletions.
+function mergeLibrary(base, local, remote, choice) {
+  const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+  function merge(old, here, there, field) {
+    if (same(here,there) || same(old,there)) return here;
+    if (same(old,here)) return there;
+    const values = [old,here,there];
+    if (values.every(Array.isArray) && ["campaigns","images"].includes(field)) {
+      const key = item => field === "images" ? item.relativePath : item.bundle?.meta?.id;
+      const maps = values.map(list => new Map(list.map(item => [key(item),item])));
+      if (maps.every((map,i) => !map.has(undefined) && map.size === values[i].length)) {
+        const keys = new Set(maps.flatMap(map => [...map.keys()]));
+        return [...keys].map(id => merge(maps[0].get(id),maps[1].get(id),maps[2].get(id),id))
+          .filter(item => item !== undefined);
+      }
+    }
+    if (values.every(item => item && typeof item === "object" && !Array.isArray(item))) {
+      const keys = new Set(values.flatMap(item => Object.keys(item)));
+      return Object.fromEntries([...keys].map(key => [key,merge(old[key],here[key],there[key],key)])
+        .filter(([,value]) => value !== undefined));
+    }
+    if (choice === "local") return here;
+    if (choice === "drive") return there;
+    throw Error("Conflicting changes to "+field+". Select the version to keep for conflicts.");
+  }
+  return JSON.stringify(merge(JSON.parse(base),JSON.parse(local),JSON.parse(remote),"library"));
 }
 
 async function sync(mode,choice) {
@@ -154,14 +182,29 @@ async function sync(mode,choice) {
   const local = await snapshot();
   const fingerprint = hash(JSON.stringify([local.digest,remote.digest]));
   if (choice && conflict !== fingerprint) throw Error("Files changed. Check again.");
-  const differs = local.digest !== remote.digest;
-  if (index && differs && local.digest !== previous.digest && remote.digest !== previous.digest && !choice) {
-    conflict = fingerprint;
-    throw Error("Local and Drive libraries differ. Choose which complete library to keep. This replaces the other copy.");
+  if (index && hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
+  const localChanged = local.digest !== (previous.localDigest || previous.digest);
+  const driveChanged = remote.digest !== previous.digest;
+  let target = local.json;
+  if (index && local.digest !== remote.digest) {
+    if (!localChanged) target = remote.json;
+    else if (driveChanged) {
+      conflict = fingerprint;
+      if (previous.json && previous.localDigest === previous.digest) {
+        target = mergeLibrary(previous.json,local.json,remote.json,choice);
+      } else if (choice === "drive") target = remote.json;
+      else if (choice !== "local") throw Error("No shared baseline. Choose which complete library to keep.");
+    }
   }
   conflict = "";
-  const pull = index && differs && (choice === "drive" || local.digest === previous.digest);
-  const push = differs && !pull;
+  const digest = hash(target);
+  const pull = target !== local.json && (localChanged || driveChanged);
+  const push = digest !== remote.digest;
+  const needed = new Set();
+  JSON.parse(target,(key,value)=>{
+    if (key === "base64" && value?.imageDigest) needed.add(value.imageDigest);
+    return value;
+  });
   async function verifyIndex() {
     if (await find(indexQuery) !== index) throw Error("Drive index changed. Retry.");
     if (index) {
@@ -172,14 +215,15 @@ async function sync(mode,choice) {
   if (pull) {
     if (hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
     const images = new Map();
-    for (const [digest,id] of Object.entries(remote.images)) {
-      if (!/^[\w-]+$/.test(id)) throw Error("Invalid file ID.");
+    for (const digest of needed) {
+      const id = remote.images[digest];
+      if (!local.images.has(digest) && (!id || !/^[\w-]+$/.test(id))) throw Error("Invalid file ID.");
       let bytes = local.images.get(digest);
       if (!bytes) bytes = Buffer.from(await (await drive(api+"/"+id+"?alt=media")).arrayBuffer());
       if (hash(bytes) !== digest) throw Error("Image checksum failed.");
       images.set(digest,bytes.toString("base64"));
     }
-    const payload = JSON.parse(remote.json,(key,value)=>{
+    const payload = JSON.parse(target,(key,value)=>{
       if (key !== "base64" || !value?.imageDigest) return value;
       if (!images.has(value.imageDigest)) throw Error("Missing Drive image.");
       return images.get(value.imageDigest);
@@ -194,15 +238,16 @@ async function sync(mode,choice) {
   }
   if (push) {
     const images = {};
-    for (const [digest,bytes] of local.images) {
+    for (const digest of needed) {
+      const bytes = local.images.get(digest);
       const name = digest+".image";
       images[digest] = remote.images?.[digest] || await find(inside+"name='"+name+"'") || await put(name,bytes);
     }
-    const body = Buffer.from(JSON.stringify({digest:local.digest,json:local.json,images}));
+    const body = Buffer.from(JSON.stringify({digest,json:target,images}));
     await verifyIndex();
     index = await put("sync-sqlite.json",body,index,response?.headers.get("etag"));
   }
-  const state = {index,digest:pull ? remote.digest : local.digest};
+  const state = {index,digest,json:target,localDigest:pull ? (await snapshot()).digest : local.digest};
   await save(hash(account.id)+".json",state);
   const day=new Date().toISOString().slice(0,10);
   if(account.day!==day && (push||pull||!account.day)) {
@@ -211,7 +256,7 @@ async function sync(mode,choice) {
     account.day=day;
   }
   await save("account.json",{...account,folder,last:Date.now()});
-  message = pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
+  message = push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
 }
 async function saveLocalBackup(bytes) {
   const file=path.join(home,"before-sync.prma.gz");
@@ -219,7 +264,10 @@ async function saveLocalBackup(bytes) {
   await fs.rename(file+".tmp",file);
 }
 function start(mode="automatic",choice) {
-  if(running) return running;
+  if(running) {
+    if(mode === "manual") return running.then(()=>start(mode,choice));
+    return running;
+  }
   changed=false;
   running=sync(mode,choice).catch(error=>{message=error.message;}).finally(()=>{running=null;});
   return running;

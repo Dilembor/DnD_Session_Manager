@@ -25,7 +25,7 @@ export default function DriveSync() {
   try {
    const result=await request(action,body);
    if(result.url){window.location.assign(result.url);return;}
-   if(result.changed){window.location.reload();return;}
+   if(result.changed){if(dialog.current?.open) sessionStorage.setItem("showDriveStatus", "1");window.location.reload();return;}
    const state=action==="status"?result:await request("status");
    setStatus(state);
    if(state.conflict && !dialog.current?.open) dialog.current?.showModal();
@@ -34,7 +34,8 @@ export default function DriveSync() {
  }
  useEffect(()=>{
   if(location.hostname!=="localhost" || location.port!=="5000") return;
-  if(new URLSearchParams(location.search).get("drive")==="connected"){
+  if(sessionStorage.getItem("showDriveStatus") || new URLSearchParams(location.search).get("drive")==="connected"){
+   sessionStorage.removeItem("showDriveStatus");
    history.replaceState(null,"",location.pathname);
    dialog.current?.showModal();
   }
@@ -53,7 +54,7 @@ export default function DriveSync() {
   <span className="Sidebar__buttonLabel">↻　{lang.t("Sync data")}</span>
  </Button>
  <dialog ref={dialog} className="DriveSync">
- <h2>Google Drive</h2>
+ <h2>Google Drive · SQLite</h2>
  {status.email ? <>
   <div>{status.email}</div>
   {status.folder && <a target="_blank" rel="noreferrer" href={"https://drive.google.com/drive/folders/"+status.folder}>Open Drive folder ↗</a>}
@@ -62,7 +63,7 @@ export default function DriveSync() {
    onChange={e=>void perform("auto",{enabled:e.target.checked})}/> Automatic sync on startup, reconnect and exit</label>
   <Button disabled={busy} onClick={()=>void perform("sync",{manual:true})}>Sync now</Button>
   {status.conflict && ["local","drive"].map(choice=><Button key={choice} disabled={busy} onClick={()=>{
-   if(confirm("Use "+choice+" as the complete library? This replaces the other library, including deletions.")) void perform("sync",{manual:true,choice});
+   if(confirm("Use "+choice+" for conflicts? Without a shared baseline this replaces the other library, including deletions.")) void perform("sync",{manual:true,choice});
   }}>Use {choice} library</Button>)}
   <Button variant="ghost" disabled={busy} onClick={()=>void perform("disconnect")}>Sign out</Button>
  </> : <>

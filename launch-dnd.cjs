@@ -24,8 +24,8 @@ async function ready() {
   if (drive.status === 404) {
     throw Object.assign(Error('Running server lacks Google Drive support.'), { exitCode: 42 });
   }
-  if (!drive.ok || typeof (await drive.json()).busy !== 'boolean') {
-    throw Error('Could not verify Google Drive API on localhost:5000.');
+  if (!drive.ok || (await drive.json()).engine !== "sqlite-sync-3") {
+    throw Object.assign(Error('Different DnD server is running.'), {exitCode:42});
   }
   return true;
 }

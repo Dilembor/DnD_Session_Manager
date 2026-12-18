@@ -141,7 +141,7 @@ Keep campaigns, sessions, custom monsters, images, and supported settings in syn
 
 1. Enable Google Drive API in your Google Cloud project. Create a **Web application** OAuth client and add `http://localhost:5000/api/drive/callback` under **Authorized redirect URIs**.
 2. Open **Sync data** next to **Export data** and **Import data**. Enter the Client ID and Client Secret on each computer, then sign in with the same Google account. Keep the secret out of Git.
-3. On the computer with your current data, click **Sync now** first. Then sync the second computer. If the two libraries differ on first connection, or both devices have edits, choose which complete library to keep. Export both before resolving a conflict.
+3. On the computer with your current data, click **Sync now** first. Then sync the second computer. On first connection, choose the authoritative library if the copies differ. After a common baseline is established, sync merges independent changes and asks about conflicts. Image paths and deletions are included.
 
 With **Automatic sync** enabled, the app tries to sync on startup, when the browser reconnects, and after the last tab closes during normal shutdown. You can also click **Sync now** before switching computers and check the last successful sync time.
 
