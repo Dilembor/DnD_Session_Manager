@@ -47,6 +47,12 @@ function handleClientFrame(socket, clientId, chunk) {
 }
 
 function setupRealtime(server) {
+	const tabs = new Set();
+	const managed = process.env.DND_TAB_LAUNCH === "1";
+	function stopWhenIdle() {
+		if (tabs.size === 0) server.close();
+	}
+	let idleTimer = managed ? setTimeout(stopWhenIdle, 90000) : null;
 	server.on("upgrade", (req, socket) => {
 		const parsedUrl = new URL(req.url, "http://localhost");
 		if (parsedUrl.pathname !== "/api/sync") {
@@ -78,6 +84,14 @@ function setupRealtime(server) {
 			].join("\r\n"),
 		);
 
+		if (managed) {
+			clearTimeout(idleTimer);
+			tabs.add(socket);
+			socket.once("close", () => {
+				tabs.delete(socket);
+				if (tabs.size === 0) idleTimer = setTimeout(stopWhenIdle, 8000);
+			});
+		}
 		clients.set(clientId, socket);
 		socket.on("data", (chunk) => handleClientFrame(socket, clientId, chunk));
 		socket.on("close", () => clients.delete(clientId));
