@@ -15,6 +15,18 @@ async function ready() {
   if (!response.ok || !(await response.text()).includes('DnD Session Manager')) {
     throw Error('Port 5000 is busy.');
   }
+  const drive = await fetch(url + 'api/drive/status', {
+    method: 'POST',
+    headers: { Origin: new URL(url).origin, 'X-DnD': '1' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000)
+  });
+  if (drive.status === 404) {
+    throw Object.assign(Error('Running server lacks Google Drive support.'), { exitCode: 42 });
+  }
+  if (!drive.ok || typeof (await drive.json()).busy !== 'boolean') {
+    throw Error('Could not verify Google Drive API on localhost:5000.');
+  }
   return true;
 }
 async function main() {
@@ -42,4 +54,4 @@ async function main() {
     throw error;
   }
 }
-main().catch(error => { require('node:fs').writeFileSync(path.join(require('node:os').tmpdir(), 'dnd-launch-error.log'), String(error.stack)); console.error(error.message); process.exitCode = 1; });
+main().catch(error => { require('node:fs').writeFileSync(path.join(require('node:os').tmpdir(), 'dnd-launch-error.log'), String(error.stack)); console.error(error.message); process.exitCode = error.exitCode || 1; });
