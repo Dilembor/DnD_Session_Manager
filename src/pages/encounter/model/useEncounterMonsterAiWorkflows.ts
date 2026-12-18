@@ -79,6 +79,8 @@ export function useEncounterMonsterAiWorkflows(options: Options) {
 		monster: options.aiEditor.editingMonster,
 		mode: options.aiEditor.mode,
 		instructions: options.aiEditor.instructions,
+		attachedImages: options.aiEditor.attachedImages,
+		attachedFiles: options.aiEditor.attachedFiles,
 		selectedModel: options.aiEditor.selectedModel,
 		translate: lang.t,
 		onDraftMode: aiDraft.setMode,

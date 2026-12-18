@@ -1,4 +1,5 @@
 import type { MutableRefObject } from "react";
+import type { AiUiAttachment } from "../../../features/ai/ui/index.js";
 import type { aiApi, AiHistoryEntry } from "../../../features/ai/index.js";
 import {
 	buildMonsterAiRequestPayload,
@@ -22,6 +23,8 @@ interface Options {
 	monster: EncounterViewParticipant | null;
 	mode: MonsterAiEditMode;
 	instructions: string;
+	attachedImages: AiUiAttachment[];
+	attachedFiles: AiUiAttachment[];
 	selectedModel: string;
 	translate(value: string): string;
 	onDraftMode(mode: "local" | "global"): void;
@@ -59,6 +62,8 @@ export function useEncounterMonsterAiGeneration(options: Options) {
 				buildMonsterAiRequestPayload({
 					plan,
 					modelName: options.selectedModel,
+					attachedImages: options.attachedImages,
+					attachedFiles: options.attachedFiles,
 					campaignSlug: options.campaignSlug,
 					sessionId: options.sessionId,
 					encounterId: options.encounterId,

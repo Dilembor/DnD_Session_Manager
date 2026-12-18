@@ -28655,6 +28655,30 @@ await run("AI monster encounter workflows preserve identity and persistence owne
 	assert.equal(payload.historyMode, "encounter");
 	assert.equal(payload.targetInstanceId, "вовк-1");
 	assert.equal(payload.customMonsterMode, "create-based");
+	assert.equal("attachedImages" in payload, false);
+	assert.equal("attachedFiles" in payload, false);
+});
+
+await run("Encounter monster creation sends selected images and files without duplicating preview data", () => {
+	const monster = { instanceId: "wolf-1", name: "Wolf #1" };
+	const image = { name: "Вовк.png", mimeType: "image/png", data: "YWJj" };
+	const gallery = { name: "Туман", url: "/api/images/general/attachments/mist.jpg" };
+	const file = { name: "Опис.md", mimeType: "text/markdown", data: "d29sZg==" };
+	const input = {
+		plan: getMonsterAiGenerationPlan("create-based", "", monster, (text) => text),
+		modelName: "ollama/qwen3.6:27b",
+		campaignSlug: "campaign", sessionId: "session.json", encounterId: "fight",
+		monster, targetInstanceId: null, language: "uk",
+		attachedImages: [{ ...image, previewUrl: "data:image/png;base64,YWJj" }, { ...gallery, previewUrl: gallery.url }],
+		attachedFiles: [file],
+	};
+	const payload = buildMonsterAiRequestPayload(input);
+	assert.deepEqual(payload.attachedImages, [image, gallery]);
+	assert.deepEqual(payload.attachedFiles, [file]);
+	assert.ok(input.attachedImages[0].previewUrl);
+	const cleared = buildMonsterAiRequestPayload({ ...input, attachedImages: [], attachedFiles: [] });
+	assert.equal("attachedImages" in cleared, false);
+	assert.equal("attachedFiles" in cleared, false);
 });
 
 await run("encounter AI result lifecycles preserve callback order, failures, and UTF-8", async () => {

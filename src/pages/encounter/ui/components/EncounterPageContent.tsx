@@ -244,6 +244,10 @@ export default function EncounterPageContent({ controller }: Props) {
 				aiDraftResponseEntry={aiDraft.entry}
 				aiDraftResponseRef={aiDraftResponseRef}
 				aiEditingMonster={aiEditor.editingMonster as BestiaryMonster | null}
+				aiEditAttachedImages={aiEditor.attachedImages}
+				aiEditAttachedFiles={aiEditor.attachedFiles}
+				setAiEditAttachedImages={aiEditor.setAttachedImages}
+				setAiEditAttachedFiles={aiEditor.setAttachedFiles}
 				aiEditError={aiEditor.error}
 				aiEditInstructions={aiEditor.instructions}
 				aiEditMode={aiEditor.mode}

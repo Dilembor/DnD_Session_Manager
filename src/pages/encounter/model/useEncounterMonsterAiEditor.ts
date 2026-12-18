@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { AiUiAttachment } from "../../../features/ai/ui/index.js";
 import type { AiModelDescriptor } from "../../../features/ai/index.js";
 import type { MonsterAiEditMode } from "../../../features/ai-edit-monster/index.js";
 import type { EncounterViewParticipant } from "./contracts.ts";
@@ -10,8 +11,15 @@ export function useEncounterMonsterAiEditor() {
 	const [instructions, setInstructions] = useState("");
 	const [error, setError] = useState("");
 	const [isEditing, setIsEditing] = useState(false);
+	const [attachedImages, setAttachedImages] = useState<AiUiAttachment[]>([]);
+	const [attachedFiles, setAttachedFiles] = useState<AiUiAttachment[]>([]);
 	const [models, setModels] = useState<AiModelDescriptor[]>([]);
 	const [selectedModel, setSelectedModel] = useState("");
+
+	const clearAttachments = () => {
+		setAttachedImages([]);
+		setAttachedFiles([]);
+	};
 
 	const start = (monster: EncounterViewParticipant, nextMode: MonsterAiEditMode) => {
 		setModels([]);
@@ -19,6 +27,7 @@ export function useEncounterMonsterAiEditor() {
 		setMode(nextMode);
 		setEditingMonster(monster);
 		setInstructions("");
+		clearAttachments();
 		setError("");
 	};
 
@@ -27,6 +36,7 @@ export function useEncounterMonsterAiEditor() {
 		setEditingMonster(null);
 		setMode("edit");
 		setInstructions("");
+		clearAttachments();
 		setError("");
 	};
 
@@ -34,12 +44,17 @@ export function useEncounterMonsterAiEditor() {
 		setEditingMonster(null);
 		setMode("edit");
 		setInstructions("");
+		clearAttachments();
 	};
 
 	return {
 		editingMonster,
 		mode,
 		instructions,
+		attachedImages,
+		attachedFiles,
+		setAttachedImages,
+		setAttachedFiles,
 		error,
 		isEditing,
 		models,
