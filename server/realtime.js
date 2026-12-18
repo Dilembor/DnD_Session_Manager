@@ -49,7 +49,14 @@ function handleClientFrame(socket, clientId, chunk) {
 function setupRealtime(server) {
 	const tabs = new Set();
 	const managed = process.env.DND_TAB_LAUNCH === "1";
-	function stopWhenIdle() {
+	async function stopWhenIdle() {
+		if (tabs.size > 0) return;
+		const drive = require("./driveSync");
+		if (drive.awaitingGoogle()) {
+			idleTimer = setTimeout(stopWhenIdle, 8000);
+			return;
+		}
+		await drive.start();
 		if (tabs.size === 0) server.close();
 	}
 	let idleTimer = managed ? setTimeout(stopWhenIdle, 90000) : null;
@@ -87,6 +94,7 @@ function setupRealtime(server) {
 		if (managed) {
 			clearTimeout(idleTimer);
 			tabs.add(socket);
+			socket.once("end", () => socket.destroy());
 			socket.once("close", () => {
 				tabs.delete(socket);
 				if (tabs.size === 0) idleTimer = setTimeout(stopWhenIdle, 8000);

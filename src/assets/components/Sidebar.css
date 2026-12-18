@@ -797,3 +797,66 @@
         min-height: 44px;
     }
 }
+
+.DriveSync {
+    width: min(420px, 92vw);
+    max-height: 92vh;
+    overflow: auto;
+    margin: auto;
+    padding: var(--space-5);
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow-wrap: anywhere;
+}
+
+.DriveSync[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+}
+
+.DriveSync::backdrop {
+    background: var(--overlay);
+    backdrop-filter: blur(8px);
+}
+
+.DriveSync h2 {
+    margin: 0;
+    color: var(--text);
+}
+
+.DriveSync a {
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 3px;
+    width: fit-content;
+}
+
+.DriveSync a:hover {
+    text-decoration-thickness: 2px;
+}
+
+.DriveSync input:not([type="checkbox"]) {
+    display: block;
+    margin-top: var(--space-2);
+    width: 100%;
+    padding: var(--space-3);
+    color: var(--text);
+    background: var(--input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.DriveSync [role="status"]:empty {
+    display: none;
+}
+
+.DriveSync [role="status"]:not(:empty) {
+    background: var(--panel-soft);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+}

@@ -1,3 +1,4 @@
+import DriveSync from "./DriveSync";
 import type { ChangeEvent, RefObject } from "react";
 
 import { lang } from "../../../shared/lib/index.js";
@@ -58,6 +59,7 @@ export default function SidebarArchiveControls({
 						</span>
 					</Button>
 				</Tooltip>
+				<DriveSync />
 			</div>
 		</div>
 	);

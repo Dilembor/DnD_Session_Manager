@@ -1,4 +1,4 @@
-﻿require("dotenv").config({
+require("dotenv").config({
 	path: require("path").join(__dirname, "..", ".env"),
 });
 
@@ -16,6 +16,7 @@ const DIST_DIR = path.join(__dirname, "..", "dist");
 
 app.use(express.json({ limit: "64mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use("/api/drive", require("./driveSync").router);
 app.use(realtimeMiddleware);
 app.use(require("./modules/history/http/historyTrackingMiddleware").historyTrackingMiddleware);
 
