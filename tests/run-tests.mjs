@@ -47000,6 +47000,21 @@ await run("entity link modal helper resolves scoped identity and avoids recursio
 	assert.equal(resolverCalled, false);
 });
 
+await run("MonsterStatBlockModel formats mixed tags and respects hidden prefixes", () => {
+	const model = new MonsterStatBlockModel({
+		type: {
+			type: "humanoid",
+			tags: [
+				{ tag: "elf", prefix: "Dusk", prefixHidden: true },
+				"shapechanger",
+				{ tag: "dwarf", prefix: "Shield" },
+				{},
+			],
+		},
+	});
+	assert.equal(model.typeLabel, "humanoid (elf, shapechanger, Shield dwarf)");
+});
+
 await run("MonsterStatBlockModel formats combat data", () => {
 	const model = new MonsterStatBlockModel({
 		name: "Orc",

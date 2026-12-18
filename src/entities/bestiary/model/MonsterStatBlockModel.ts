@@ -145,6 +145,16 @@ export interface MonsterData extends Record<string, unknown> {
 	conditionImmune?: string | Array<string | MonsterDamageDescriptor>;
 }
 
+function formatMonsterTag(value: unknown): string {
+	if (typeof value === "string") return value.trim();
+	if (!value || typeof value !== "object") return "";
+	const { tag, prefix, prefixHidden } = value as Record<string, unknown>;
+	if (typeof tag !== "string" || !tag.trim()) return "";
+	return !prefixHidden && typeof prefix === "string"
+		? `${prefix.trim()} ${tag.trim()}`.trim()
+		: tag.trim();
+}
+
 function formatMonsterType(monsterType: unknown): string {
 	if (!monsterType) return "";
 	if (typeof monsterType === "string") return monsterType;
@@ -215,7 +225,7 @@ function formatDamagePropertyItem(
  * @property {string} source
  * @property {number|string} [page]
  * @property {Array<"T"|"S"|"M"|"L"|"H"|"G">|string} [size]
- * @property {string|{type: string, tags?: string[]}} [type]
+ * @property {string|MonsterTypeDescriptor} [type]
  * @property {Array<"L"|"C"|"G"|"E"|"N"|"U"|string>|string} [alignment]
  * @property {Array<number|{ac?: number|string, special?: string, from?: string[]}>} [ac]
  * @property {{average?: number, formula?: string, special?: string|number}} [hp]
@@ -362,10 +372,10 @@ export default class MonsterStatBlockModel {
 			this.monster.type && typeof this.monster.type === "object"
 				? this.monster.type
 				: null;
-		const tags = descriptor?.tags?.length
-			? ` (${descriptor.tags.join(", ")})`
+		const tags = Array.isArray(descriptor?.tags)
+			? descriptor.tags.map(formatMonsterTag).filter(Boolean).join(", ")
 			: "";
-		return `${baseType}${tags}`.trim();
+		return tags ? `${baseType} (${tags})`.trim() : baseType.trim();
 	}
 
 	get abilityScores() {
