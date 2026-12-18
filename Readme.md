@@ -133,6 +133,19 @@ AI features require a `GEMINI_API_KEY`.
 - Choose import strategies when importing full data.
 - Campaign image assets can be moved to General or deleted when campaigns are removed, depending on settings.
 
+### Google Drive Sync
+
+Keep campaigns, sessions, custom monsters, images, and supported settings in sync across computers. The app saves changes locally so you can keep working offline.
+
+1. Enable Google Drive API in your Google Cloud project. Create a **Web application** OAuth client and add `http://localhost:5000/api/drive/callback` under **Authorized redirect URIs**.
+2. Open **Sync data** next to **Export data** and **Import data**. Enter the Client ID and Client Secret on each computer, then sign in with the same Google account. Keep the secret out of Git.
+3. On the computer with your current data, click **Sync now** first. Then sync the second computer. If both computers changed the same file, the app asks which version to keep.
+
+With **Automatic sync** enabled, the app tries to sync on startup, when the browser reconnects, and after the last tab closes during normal shutdown. You can also click **Sync now** before switching computers and check the last successful sync time.
+
+Drive stores changed files individually and keeps one full backup in the visible **DnD Session Manager** folder. Google authorization stays local to each computer. If your OAuth project is in **Testing**, Google may ask you to reconnect after seven days.
+
+
 ### Settings
 
 - Light and dark theme switching.
