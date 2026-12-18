@@ -289,6 +289,7 @@ function SettingsSourcesGroup({
 						value={selectedSources}
 						onChange={onSelectedSourcesChange}
 						optionClickMode="toggle"
+						searchPlaceholder={lang.t("Search by name or code...")}
 						placeholder={lang.t("Sources")}
 						allSelectedLabel={lang.t("All sources")}
 						noneSelectedLabel={lang.t("No sources")}

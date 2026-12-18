@@ -16,6 +16,8 @@ import Icon from "./Icon.tsx";
 import MultiSelectDropdown from "./MultiSelectDropdown.tsx";
 import {
 	calculateMultiSelectDropdownStyle,
+	filterMultiSelectOptions,
+	setMatchingOptionsSelected,
 	getMultiSelectActiveScrollTarget,
 	getMultiSelectLabel,
 	getMultiSelectOptionAction,
@@ -41,6 +43,7 @@ export interface MultiSelectProps<
 	labelOverride?: ReactNode;
 	className?: string;
 	ariaLabel?: string;
+	searchPlaceholder?: string;
 	placeholder?: ReactNode;
 	allSelectedLabel?: ReactNode;
 	noneSelectedLabel?: ReactNode;
@@ -64,6 +67,7 @@ export default function MultiSelect<
 	labelOverride = "",
 	className = "",
 	ariaLabel,
+	searchPlaceholder,
 	placeholder = "",
 	allSelectedLabel = "",
 	noneSelectedLabel = "",
@@ -72,6 +76,9 @@ export default function MultiSelect<
 	disabled = false,
 	dropdownMinWidth = 240,
 }: MultiSelectProps<Value>) {
+	const [query, setQuery] = useState("");
+	const matches = useMemo(() => filterMultiSelectOptions(options, query), [options, query]);
+	const listRef = useRef<HTMLDivElement>(null);
 	const [isOpen, setIsOpen] = useState(false);
 	const [dropdownStyle, setDropdownStyle] =
 		useState<DropdownPortalStyle>();
@@ -116,14 +123,17 @@ export default function MultiSelect<
 	});
 
 	useEffect(() => {
-		if (!isOpen) return;
+		if (!isOpen) {
+			setQuery("");
+			return;
+		}
 		const frame = requestAnimationFrame(() => {
-			if (focusDropdownRef.current) {
+			if (focusDropdownRef.current || searchPlaceholder) {
 				focusDropdownRef.current = false;
-				dropdownRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+				dropdownRef.current?.querySelector<HTMLElement>(searchPlaceholder ? "input[type=search]" : "button:not([disabled])")?.focus({ preventScroll: true });
 			}
 			if (getMultiSelectActiveScrollTarget(activeValue) === "top") {
-				if (dropdownRef.current) dropdownRef.current.scrollTop = 0;
+				if (listRef.current) listRef.current.scrollTop = 0;
 				return;
 			}
 			activeOptionRef.current?.scrollIntoView({
@@ -132,7 +142,11 @@ export default function MultiSelect<
 			});
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [activeValue, isOpen]);
+	}, [activeValue, isOpen, searchPlaceholder]);
+
+	useEffect(() => {
+		if (listRef.current) listRef.current.scrollTop = 0;
+	}, [query]);
 
 	const emitChange = (nextValues: Value[]) => {
 		if (disabled || typeof onChange !== "function") return;
@@ -172,7 +186,11 @@ export default function MultiSelect<
 				onEscape={() => { setIsOpen(false); triggerRef.current?.focus(); }}
 				activeOptionRef={activeOptionRef}
 				dropdownStyle={dropdownStyle}
-				options={options}
+				listRef={listRef}
+				searchPlaceholder={searchPlaceholder}
+				query={query}
+				onQueryChange={setQuery}
+				options={matches}
 				selection={selection}
 				activeValue={activeValue}
 				allOptionLabel={allOptionLabel}
@@ -182,8 +200,7 @@ export default function MultiSelect<
 					onAllOptionClick?.();
 					setIsOpen(false);
 				}}
-				onSelectAll={() => emitChange(options.map((option) => option.value))}
-				onClear={() => emitChange([])}
+				onSetSelected={(selected) => emitChange(setMatchingOptionsSelected(options, matches, selection, selected))}
 				onOptionClick={handleOptionClick}
 				onOptionToggle={toggleOption}
 			/>,
@@ -216,7 +233,7 @@ export default function MultiSelect<
 							updateDropdownPosition();
 							setIsOpen(true);
 						} else if (event.key === "ArrowDown") {
-							dropdownRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+							dropdownRef.current?.querySelector<HTMLElement>(searchPlaceholder ? "input[type=search]" : "button:not([disabled])")?.focus({ preventScroll: true });
 						} else setIsOpen(false);
 					}}
 					onClick={() => {

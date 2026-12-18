@@ -856,6 +856,8 @@ import {
 import {
 	calculateMultiSelectDropdownStyle,
 	getMultiSelectActiveScrollTarget,
+	filterMultiSelectOptions,
+	setMatchingOptionsSelected,
 	getMultiSelectLabel,
 	getMultiSelectOptionAction,
 	getMultiSelectOptionPresentation,
@@ -27896,6 +27898,23 @@ await run("select model preserves fallback, event, placement, and scrolling", ()
 		}),
 		80,
 	);
+});
+
+await run("Source search matches titles and codes and keeps selections outside results", () => {
+	const options = [
+		{ value: "CUSTOM", label: "Кастомні істоти" },
+		{ value: "bestiary-mm", label: "Monster Manual (MM)" },
+		{ value: "MPMM", label: "Monsters of the Multiverse (MPMM)" },
+		{ value: "PHB", label: "Player's Handbook (PHB)" },
+	];
+	assert.equal(filterMultiSelectOptions(options, "   "), options);
+	assert.deepEqual(filterMultiSelectOptions(options, "ІСТОТИ"), [options[0]]);
+	assert.deepEqual(filterMultiSelectOptions(options, "  mpmm  monster "), [options[2]]);
+	const matches = filterMultiSelectOptions(options, "monster");
+	const selection = getMultiSelectSelectionState(options, ["CUSTOM", "MPMM", "PHB"]);
+	assert.deepEqual(setMatchingOptionsSelected(options, matches, selection, true), options.map(({ value }) => value));
+	assert.deepEqual(setMatchingOptionsSelected(options, matches, selection, false), ["CUSTOM", "PHB"]);
+	assert.deepEqual(filterMultiSelectOptions(options, "missing"), []);
 });
 
 await run("multi-select model preserves normalized selection and click modes", () => {

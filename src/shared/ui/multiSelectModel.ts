@@ -50,6 +50,30 @@ export function getMultiSelectSelectionState<
 	return { normalizedValues, selectedCount };
 }
 
+export function filterMultiSelectOptions<Value extends MultiSelectValue, Label>(
+	options: readonly MultiSelectOption<Value, Label>[],
+	query: string,
+) {
+	const terms = query.trim().toLowerCase().split(/\s+/);
+	if (!terms[0]) return options;
+	return options.filter(({ label, value }) => {
+		const text = (String(label) + " " + value).toLowerCase();
+		return terms.every((term) => text.includes(term));
+	});
+}
+
+export function setMatchingOptionsSelected<Value extends MultiSelectValue>(
+	options: readonly MultiSelectOption<Value>[],
+	matches: readonly MultiSelectOption<Value>[],
+	selection: MultiSelectSelectionState,
+	selected: boolean,
+): Value[] {
+	const keys = new Set(matches.map(({ value }) => String(value)));
+	return options
+		.filter(({ value }) => keys.has(String(value)) ? selected : selection.normalizedValues.has(String(value)))
+		.map(({ value }) => value);
+}
+
 export function getMultiSelectLabel<Label>({
 	selectedCount,
 	optionCount,
