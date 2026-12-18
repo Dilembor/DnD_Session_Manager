@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { lang } from "../../../../../shared/lib/index.js";
 import {
 	formatCompactContextWindow,
-	localizeAiModelOption,
 } from "../../model/aiChatLocalization.ts";
-import { AI_MODELS } from "../../model/aiModels.ts";
+import { SelectTabs } from "../../../../../shared/ui/index.js";
+import { getAiModelGroups } from "../../../../../features/ai/ui/index.js";
 import type { AiModelOption } from "../../model/aiChatTypes.ts";
 import { useDismissablePopover } from "./useDismissablePopover.ts";
 
@@ -17,7 +17,7 @@ interface AiModelSelectorDropdownV2Props {
 	title?: string;
 	ariaLabel?: string;
 	triggerSelector?: string;
-	useFallbackModels?: boolean;
+	imageOnly?: boolean;
 }
 
 function shouldShowModelDescription(model: AiModelOption): boolean {
@@ -35,12 +35,15 @@ export default function AiModelSelectorDropdownV2({
 	title,
 	ariaLabel,
 	triggerSelector = ".AiChatComposerV2__modelPill",
-	useFallbackModels = true,
+	imageOnly = false,
 }: AiModelSelectorDropdownV2Props) {
 	const ref = useRef<HTMLDivElement>(null);
 	const selectedItemRef = useRef<HTMLButtonElement>(null);
 	const [searchQuery, setSearchQuery] = useState("");
-	const currentLanguage = lang.getLanguage();
+	const [tab, setTab] = useState<number | null>(null);
+	const groups = getAiModelGroups();
+	const active = tab ?? groups.findIndex((group) => group.matches(selectedModel));
+	const group = groups[active];
 
 	useDismissablePopover({
 		isOpen,
@@ -51,17 +54,14 @@ export default function AiModelSelectorDropdownV2({
 
 	useEffect(() => {
 		if (!isOpen) {
+			setTab(null);
 			setSearchQuery("");
 			return;
 		}
 		selectedItemRef.current?.scrollIntoView({ block: "nearest" });
 	}, [isOpen]);
 
-	const fallbackModels = useMemo(
-		() => (useFallbackModels ? AI_MODELS.map(localizeAiModelOption) : []),
-		[useFallbackModels, currentLanguage],
-	);
-	const modelList = models.length > 0 ? models : fallbackModels;
+	const modelList = imageOnly ? models : models.filter((model) => group.matches(model.id));
 	const showSearch = modelList.length > 6;
 
 	const filteredModels = useMemo(() => {
@@ -101,6 +101,14 @@ export default function AiModelSelectorDropdownV2({
 				</button>
 			</div>
 
+			{!imageOnly && (
+				<SelectTabs
+					groups={groups}
+					active={active}
+					label={lang.t("AI model")}
+					onChange={(index) => { setTab(index); setSearchQuery(""); }}
+				/>
+			)}
 			{showSearch && (
 				<div className="AiModelSelectorDropdownV2__searchWrap">
 					<input
@@ -116,7 +124,7 @@ export default function AiModelSelectorDropdownV2({
 
 			<div className="AiModelSelectorDropdownV2__list">
 				{filteredModels.length === 0 ? (
-					<div className="AiModelSelectorDropdownV2__empty">{lang.t("No models found")}</div>
+					<div className="AiModelSelectorDropdownV2__empty">{imageOnly || modelList.length ? lang.t("No models found") : group.empty}</div>
 				) : (
 					filteredModels.map((model: AiModelOption) => {
 						const isSelected = model.id === selectedModel;

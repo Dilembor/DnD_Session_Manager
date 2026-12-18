@@ -451,7 +451,7 @@ export function createAiChatCommands({
 	} | null;
 	storage: SqliteStorage;
 	aiService: {
-		listAvailableModels?: () => Promise<{
+		listAvailableModels?: (options: { modelName?: unknown; catalog?: "gemini" }) => Promise<{
 			models?: unknown[];
 			imageModels?: unknown[];
 			defaultModel?: unknown;
@@ -486,7 +486,7 @@ export function createAiChatCommands({
 	buildImageParts: (images: unknown[]) => Promise<unknown[]>;
 	buildFileParts: (files: unknown[]) => unknown[];
 	isApiKeyConfigured?: () => boolean;
-	isTextProviderConfigured?: () => boolean | Promise<boolean>;
+	isTextProviderConfigured?: (model?: unknown) => boolean | Promise<boolean>;
 }) {
 	const proposals = createProposalCache();
 	function textGateway(model: string) {
@@ -613,7 +613,7 @@ export function createAiChatCommands({
 		const [settingsRaw, availableModels] = await Promise.all([
 			storage.readSettings().catch(() => ({})),
 			typeof aiService?.listAvailableModels === "function"
-				? aiService.listAvailableModels().catch(() => ({ models: [] }))
+				? aiService.listAvailableModels({ modelName: payload.model || chat?.model }).catch(() => ({ models: [] }))
 				: Promise.resolve({ models: [] }),
 		]);
 		const settings = settingsRaw as AnyRecord;
@@ -667,11 +667,11 @@ export function createAiChatCommands({
 		let modelName = "";
 		let contextLength: number | undefined;
 		if (
-			await isTextProviderConfigured() &&
+			await isTextProviderConfigured(payload.model || chat.model) &&
 			typeof aiService?.listAvailableModels === "function"
 		) {
 			const availableModels = await aiService
-				.listAvailableModels()
+				.listAvailableModels({ modelName: payload.model || chat.model })
 				.catch(() => ({ models: [] }));
 			try {
 				modelName = resolveRequestedModelName(
@@ -742,7 +742,7 @@ export function createAiChatCommands({
 		signal?: AbortSignal | null;
 	}) {
 		signal?.throwIfAborted();
-		if (!(await isTextProviderConfigured())) {
+		if (!(await isTextProviderConfigured(payload.model))) {
 			throw createHttpError(
 				"Gemini API key is required.",
 				400,
@@ -856,7 +856,7 @@ export function createAiChatCommands({
 		const responseLanguage = asText(
 			payload.language || settings?.language || "uk",
 		);
-		const availableModels = await aiService!.listAvailableModels!();
+		const availableModels = await aiService!.listAvailableModels!({ modelName: payload.model || effectiveChat.model });
 		const selectedModel = resolveRequestedModelName(
 			availableModels as AnyRecord,
 			payload.model || effectiveChat.model,
@@ -1449,7 +1449,7 @@ export function createAiChatCommands({
 			);
 		}
 
-		const availableModels = (await aiService!.listAvailableModels!()) as AnyRecord;
+		const availableModels = (await aiService!.listAvailableModels!({ catalog: "gemini" })) as AnyRecord;
 		const imageModels = Array.isArray(availableModels?.imageModels)
 			? (availableModels.imageModels as AnyRecord[])
 			: [];

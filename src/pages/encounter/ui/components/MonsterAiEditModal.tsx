@@ -1,11 +1,12 @@
 import { getMonsterAiEditPresentation } from "../../../../features/ai-edit-monster/index.js";
 import {
 	createAiAttachmentControlsComponent,
+	getAiModelGroups,
 	renderAiModelOptions,
 } from "../../../../features/ai/ui/index.js";
 import { EditableField } from "../../../../features/editor/ui/index.js";
 import { ImageGallery } from "../../../../features/images/index.js";
-import { lang } from "../../../../shared/lib/index.js";
+import { lang, rememberAiModel } from "../../../../shared/lib/index.js";
 import { Button, Modal, Select } from "../../../../shared/ui/index.js";
 import type { BestiaryAiModalsSlotProps } from "../../../../widgets/bestiary-browser/index.js";
 
@@ -71,10 +72,14 @@ export default function MonsterAiEditModal({
 					{aiEditingMonster.name}
 				</div>
 				<Select
+					groups={getAiModelGroups()}
 					className="Bestiary__ai_edit_model"
 					aria-label={lang.t("AI model")}
 					value={selectedAiModel}
-					onChange={(event) => onModelChange(event.target.value)}
+					onChange={(event) => {
+						rememberAiModel(event.target.value);
+						onModelChange(event.target.value);
+					}}
 					disabled={isAiEditingMonster || aiModels.length === 0}
 				>
 					{renderAiModelOptions(aiModels)}

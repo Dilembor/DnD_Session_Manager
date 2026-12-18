@@ -33019,6 +33019,50 @@ await run("Ollama scales the FP16 cache estimate with context and full attention
 	assert.equal(normalizeOllamaContext(16384), 16384);
 });
 
+await run("AI selector lists both providers and routes explicit choices independently of legacy settings", async () => {
+	const originalFetch = globalThis.fetch;
+	const key = process.env.GEMINI_API_KEY;
+	const previous = await storage.readSettings();
+	const local = "ollama/qwen3:14b";
+	const cloud = "gemini-test";
+	const calls = [];
+	try {
+		await storage.updateSettings({ ollamaModel: local });
+		process.env.GEMINI_API_KEY = "test-key";
+		aiService.clearModelCache();
+		globalThis.fetch = async (url) => {
+			const localRequest = String(url).startsWith("http://127.0.0.1:11434/");
+			calls.push(localRequest ? "local" : "cloud");
+			return Response.json({ models: localRequest ? [{ name: "qwen3:14b" }] : [
+				{ name: "models/gemini-test", supportedGenerationMethods: ["generateContent"] },
+			] });
+		};
+		const catalog = await aiService.listAvailableModels({ catalog: "all" });
+		assert.deepEqual(catalog.models.map((item) => item.name), [cloud, local]);
+		assert.equal(catalog.defaultModel, local);
+		calls.length = 0;
+		const remote = await aiService.listAvailableModels({ modelName: cloud, forceRefresh: true });
+		assert.equal(selectAiModel(remote, cloud), cloud);
+		assert.deepEqual(calls, ["cloud"]);
+		await storage.updateSettings({ ollamaModel: "" });
+		delete process.env.GEMINI_API_KEY;
+		aiService.clearModelCache();
+		calls.length = 0;
+		const installed = await aiService.listAvailableModels({ modelName: local });
+		assert.equal(selectAiModel(installed, local), local);
+		assert.deepEqual(calls, ["local"]);
+		const offline = await aiService.listAvailableModels({ catalog: "all" });
+		assert.equal(offline.defaultModel, local);
+		assert.equal(offline.geminiKeyMissing, true);
+	} finally {
+		globalThis.fetch = originalFetch;
+		if (key === undefined) delete process.env.GEMINI_API_KEY;
+		else process.env.GEMINI_API_KEY = key;
+		aiService.clearModelCache();
+		await storage.updateSettings({ ollamaModel: previous.ollamaModel });
+	}
+});
+
 await run("Ollama settings select local generation without cloud fallback", async () => {
 	const originalFetch = globalThis.fetch;
 	const previous = await storage.readSettings();

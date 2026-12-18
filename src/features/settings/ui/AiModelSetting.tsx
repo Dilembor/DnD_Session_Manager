@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { lang } from "../../../shared/lib/index.js";
-import { Button, Select, TextInput } from "../../../shared/ui/index.js";
+import { getPreferredAiModel, lang } from "../../../shared/lib/index.js";
+import { Button, TextInput } from "../../../shared/ui/index.js";
 import OllamaContextSetting from "./OllamaContextSetting.tsx";
 import { settingsApi, type OllamaModel } from "../api/settingsApi.ts";
 
@@ -21,7 +21,8 @@ export default function AiModelSetting() {
 		try {
 			await settingsApi.downloadOllamaModel(name.trim(), controller.signal, setProgress);
 			setName("");
-			setNotice("Download complete. Choose a compatible text model above.");
+			window.dispatchEvent(new Event("prm:ai-model-changed"));
+			setNotice("Download complete. Choose the model in the Local models tab.");
 			setRevision((value) => value + 1);
 		} catch (reason) {
 			if (!controller.signal.aborted) {
@@ -50,7 +51,7 @@ export default function AiModelSetting() {
 			.then(([settings, catalog]) => {
 				if (!active) return;
 				if (!settings || !catalog) throw new Error();
-				setSelected(String(settings.ollamaModel || ""));
+				setSelected(getPreferredAiModel(true) || String(settings.ollamaModel || ""));
 				setContext(Number(settings.ollamaContext || defaultContext));
 				setModels(catalog.models);
 				setDiscoveryError(catalog.error || "");
@@ -64,15 +65,14 @@ export default function AiModelSetting() {
 		return () => { active = false; };
 	}, [revision]);
 
-	async function save(value: string, tokens = context) {
+	async function save(tokens: number) {
 		setNotice("");
 		setBusy(true);
 		setError("");
 		try {
-			const saved = await settingsApi.updateSettings({ ollamaModel: value, ollamaContext: tokens });
-			if (!saved || (saved.ollamaModel || "") !== value) throw new Error();
+			const saved = await settingsApi.updateSettings({ ollamaContext: tokens });
+			if (!saved) throw new Error();
 			if ((saved.ollamaContext ?? defaultContext) !== tokens) throw new Error();
-			setSelected(value);
 			setContext(tokens);
 			window.dispatchEvent(new Event("prm:ai-model-changed"));
 		} catch {
@@ -82,33 +82,17 @@ export default function AiModelSetting() {
 		}
 	}
 
-	const current = models.find((model) => model.name === selected);
-	const missing = selected && !current;
-	const message = error || discoveryError || (missing ? "Ollama model unavailable. Select an installed model in settings." : "");
+	const current = models.find((model) => model.name === selected) ?? models[0];
 	return (
 		<div className="SettingsModal__field">
-			<span className="SettingsModal__label">{lang.t("AI model")}</span>
 			<div className="SettingsModal__modelRow">
-				<Select
-					aria-label={lang.t("AI model")}
-					disabled={busy || selected === null}
-					value={selected ?? ""}
-					onChange={(event) => void save(event.target.value)}
-				>
-					<option value="">{selected === null ? lang.t("Loading models...") : "Gemini"}</option>
-					{missing && <option value={selected} disabled>Ollama · {selected.slice(7)}</option>}
-					{models.map((model) => (
-						<option key={model.name} value={model.name}>Ollama · {model.displayName}</option>
-					))}
-				</Select>
+				<span className="SettingsModal__label">Ollama{current && " · " + current.displayName}</span>
 				<Button variant="ghost" disabled={busy} onClick={() => setRevision((value) => value + 1)}>
 					{lang.t("Refresh")}
 				</Button>
 			</div>
 			<span className="SettingsModal__hint" role="status">
-				{lang.t(message || (selected
-					? "Local text generation for all campaigns and the Bestiary. Image generation is unavailable."
-					: "Gemini uses a Google API key. Choose an Ollama model to run locally."))}
+				{lang.t(error || discoveryError || "Choose a model in the chat or creature editor.")}
 			</span>
 			{current && (
 				<OllamaContextSetting
@@ -116,7 +100,7 @@ export default function AiModelSetting() {
 					model={current}
 					context={context}
 					disabled={busy}
-					onChange={(tokens) => void save(current.name, tokens)}
+					onChange={(tokens) => void save(tokens)}
 				/>
 			)}
 			<div className="SettingsModal__modelRow">

@@ -25,5 +25,3 @@ export const AI_MODELS: readonly AiModelOption[] = [
 		inputTokenLimit: 1000000,
 	},
 ];
-
-export const DEFAULT_AI_MODEL = "gemini-2.5-flash";

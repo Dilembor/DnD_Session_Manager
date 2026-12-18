@@ -11,12 +11,12 @@ async function prepareGenerateRequest(
 		apiKeyConfigured: boolean;
 		readSettings: () => Promise<AnyRecord>;
 	}) => Promise<AnyRecord> | AnyRecord,
-	isApiKeyConfigured: () => boolean | Promise<boolean>,
+	isApiKeyConfigured: (model?: unknown) => boolean | Promise<boolean>,
 	readSettings: () => Promise<AnyRecord>,
 ) {
 	return prepareRequest({
 		payload,
-		apiKeyConfigured: await isApiKeyConfigured(),
+		apiKeyConfigured: await isApiKeyConfigured(payload.modelName),
 		readSettings,
 	});
 }
@@ -147,7 +147,7 @@ export function createGenerateAiRequest({
 			status: number,
 		): Promise<unknown>;
 	};
-	isApiKeyConfigured: () => boolean | Promise<boolean>;
+	isApiKeyConfigured: (model?: unknown) => boolean | Promise<boolean>;
 	readSettings: () => Promise<AnyRecord>;
 	onHistoryError?: (...args: unknown[]) => void;
 }) {

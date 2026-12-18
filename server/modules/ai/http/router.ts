@@ -83,7 +83,10 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	storage,
 	chatRepository: aiChatRepository,
 });
-async function isTextProviderConfigured() {
+async function isTextProviderConfigured(model?: unknown) {
+	if (typeof model === "string" && model.trim()) {
+		return model.trim().startsWith("ollama/") || Boolean(process.env.GEMINI_API_KEY);
+	}
 	return Boolean(process.env.GEMINI_API_KEY || (await storage.readSettings()).ollamaModel);
 }
 const aiChatCommands = createAiChatCommands({
@@ -212,7 +215,7 @@ async function handleAiHistoryRequest(
 
 router.get("/models", async (_req, res, next) => {
 	try {
-		const result = await aiService.listAvailableModels();
+		const result = await aiService.listAvailableModels({ catalog: "all" });
 		res.json(result);
 	} catch (error) {
 		next(error);
@@ -282,7 +285,7 @@ router.post("/generate-image", async (req, res, next) => {
 			await sendImageFailure(400, "Gemini API key is required.");
 			return;
 		}
-		const available = await aiService.listAvailableModels();
+		const available = await aiService.listAvailableModels({ catalog: "gemini" });
 		const model = available.imageModels?.find((item) => item.name === modelName);
 		if (!model) {
 			await sendImageFailure(400, "Select an available image model.");

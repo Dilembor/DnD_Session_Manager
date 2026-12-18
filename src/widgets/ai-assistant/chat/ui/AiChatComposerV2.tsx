@@ -21,14 +21,12 @@ import type {
 	AiContextAnchor,
 	AiModelOption,
 } from "../model/aiChatTypes.ts";
-import { localizeAiModelOption } from "../model/aiChatLocalization.ts";
 import {
 	applyCommandAutocomplete,
 	extractUsedCommands,
 	findActiveCommandTrigger,
 	getSuggestedAiCommands,
 } from "../model/aiCommandAutocomplete.ts";
-import { AI_MODELS } from "../model/aiModels.ts";
 import AiCommandAutocompleteV2 from "./popovers/AiCommandAutocompleteV2.tsx";
 import AiAttachMenuPopoverV2 from "./popovers/AiAttachMenuPopoverV2.tsx";
 
@@ -448,22 +446,14 @@ export default function AiChatComposerV2({
 		e.target.value = "";
 	};
 
-	const fallbackModels = useMemo(
-		() => AI_MODELS.map(localizeAiModelOption),
-		[currentLanguage],
-	);
-	const modelList = models.length > 0 ? models : fallbackModels;
-	const currentModelInfo =
-		modelList.find((m) => m.id === selectedModel) ||
-		fallbackModels.find((m) => m.id === selectedModel) ||
-		modelList[0];
+	const currentModelInfo = models.find((model) => model.id === selectedModel);
 	const currentImageModelInfo =
 		imageModels.find((m) => m.id === selectedImageModel) || imageModels[0];
 	const isGenerateImageAction = isImageMode && imageModeAction === "generate";
 	const hasImageModels = imageModels.length > 0;
 	const canSend = isGenerateImageAction
 		? Boolean(value.trim()) && hasImageModels && !disabled && !isSending
-		: (Boolean(value.trim()) || attachments.length > 0) && !disabled && !isSending;
+		: Boolean(currentModelInfo) && (Boolean(value.trim()) || attachments.length > 0) && !disabled && !isSending;
 
 	const handlePaste = useCallback(
 		(e: ClipboardEvent<HTMLElement>) => {
@@ -513,7 +503,7 @@ export default function AiChatComposerV2({
 
 	const modelPillLabel = isGenerateImageAction
 		? currentImageModelInfo?.name || selectedImageModel || lang.t("No models found")
-		: currentModelInfo?.name || selectedModel;
+		: currentModelInfo?.name || selectedModel || lang.t("AI model");
 
 	return (
 		<div className={`AiChatComposerV2 ${isImageMode ? "is-image-mode" : ""}`}>

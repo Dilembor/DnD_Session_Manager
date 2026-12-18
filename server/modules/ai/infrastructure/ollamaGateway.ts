@@ -40,7 +40,7 @@ export async function listOllamaModels(preferred = "", context?: unknown) {
 		return {
 			source, imageModels, models, defaultModel,
 			...(!models.some((model) => model.name === defaultModel)
-				? { error: preferred ? "Ollama model unavailable. Select an installed model in settings." : "No local models found. Install a model in Ollama and refresh." }
+				? { error: preferred ? "Ollama model unavailable. Select an installed local model." : "No local models found. Install a model in Ollama and refresh." }
 				: {}),
 		};
 	} catch {

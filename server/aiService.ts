@@ -40,6 +40,7 @@ interface AvailableModelsResult {
 	defaultModel: string;
 	source: string;
 	error?: string;
+	geminiKeyMissing?: boolean;
 }
 
 let modelCache: {
@@ -90,9 +91,33 @@ function toModelDescriptor(model: Record<string, unknown>): ModelDescriptor {
 	};
 }
 
-async function listAvailableModels(options: { forceRefresh?: boolean } = {}): Promise<AvailableModelsResult> {
+async function listAvailableModels(options: {
+	forceRefresh?: boolean;
+	modelName?: unknown;
+	catalog?: "all" | "gemini";
+} = {}): Promise<AvailableModelsResult> {
+	const requested = normalizeModelName(options.modelName);
+	if (options.catalog === "gemini" || (requested && !requested.startsWith("ollama/"))) {
+		return listGeminiModels(options);
+	}
 	const { ollamaModel, ollamaContext } = await storage.readSettings();
-	if (typeof ollamaModel === "string" && ollamaModel) return listOllamaModels(ollamaModel, ollamaContext);
+	const preferred = typeof ollamaModel === "string" ? ollamaModel : "";
+	if (options.catalog === "all") {
+		const [cloud, local] = await Promise.all([
+			listGeminiModels(options),
+			listOllamaModels("", ollamaContext),
+		]);
+		const localDefault = local.models.find((item) => item.name === preferred)?.name || local.defaultModel;
+		return {
+			models: [...cloud.models, ...local.models],
+			imageModels: cloud.imageModels,
+			defaultModel: preferred ? localDefault || preferred : cloud.defaultModel || localDefault,
+			source: "combined",
+			geminiKeyMissing: !process.env.GEMINI_API_KEY,
+			error: local.error || cloud.error,
+		};
+	}
+	if (requested || preferred) return listOllamaModels(requested || preferred, ollamaContext);
 	return listGeminiModels(options);
 }
 
@@ -124,7 +149,7 @@ async function listGeminiModels({
 				key: process.env.GEMINI_API_KEY,
 			});
 			if (pageToken) params.set("pageToken", pageToken);
-			const response = await fetch(`${GEMINI_MODELS_ENDPOINT}?${params}`);
+			const response = await fetch(`${GEMINI_MODELS_ENDPOINT}?${params}`, { signal: AbortSignal.timeout(6000) });
 			if (!response.ok) {
 				throw new Error(
 					`Gemini models request failed: ${response.status}`,
@@ -249,7 +274,7 @@ async function generateContent({
 		simplifiedNotes,
 	});
 
-	const availableModels = await listAvailableModels();
+	const availableModels = await listAvailableModels({ modelName });
 	const selectedModel = selectAiModel(availableModels, String(modelName || ""));
 	const systemInstruction = buildSystemInstruction({
 		useKey,

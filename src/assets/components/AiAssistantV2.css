@@ -1807,6 +1807,10 @@ button.AiActionCardV2__statPill { cursor: pointer; }
 }
 
 /* Model Selector Dropdown */
+.AiModelSelectorDropdownV2 .Select__tabs {
+	margin: var(--space-2) var(--space-3);
+}
+
 .AiModelSelectorDropdownV2 {
 	bottom: calc(100% + 8px);
 	left: 28px;

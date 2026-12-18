@@ -377,7 +377,7 @@ export default function AiAssistantPanelV2({
 			{isApiKeyMissing && (
 				<form className="AiAssistantPanelV2__apiKeyBanner" onSubmit={(e) => void handleApiKeySubmit(e)}>
 					<div className="AiAssistantPanelV2__apiKeyText">
-						{lang.t("A Gemini API key is required to use the chat.")}
+						{lang.t("Add a Gemini API key to use cloud models.")}
 					</div>
 					<div className="AiAssistantPanelV2__apiKeyRow">
 						<input
@@ -512,7 +512,7 @@ export default function AiAssistantPanelV2({
 							ariaLabel={
 								isImageModelSelectionActive ? lang.t("Select image model") : undefined
 							}
-							useFallbackModels={!isImageModelSelectionActive && !selectedModel.startsWith("ollama/")}
+							imageOnly={isImageModelSelectionActive}
 						/>
 					}
 				/>

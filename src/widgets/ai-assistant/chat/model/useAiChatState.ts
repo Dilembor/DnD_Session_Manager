@@ -18,10 +18,10 @@ import {
 	type AiHistoryResource,
 	type AiModelDescriptor,
 } from "../../../../features/ai/index.js";
-import { lang, makeDomId } from "../../../../shared/lib/index.js";
+import { getPreferredAiModel, lang, makeDomId, rememberAiModel } from "../../../../shared/lib/index.js";
 import { useAiAssistantRuntime } from "../../ui/AiAssistantRuntime.tsx";
 import { useAiAssistantUpdatedData } from "../../model/useAiAssistantUpdatedData.ts";
-import { formatModelContextWindow, localizeAiModelOption } from "./aiChatLocalization.ts";
+import { formatModelContextWindow } from "./aiChatLocalization.ts";
 import type {
 	AiActionCard,
 	AiChatAnchorData,
@@ -37,7 +37,7 @@ import type {
 	CompactContextFeedback,
 } from "./aiChatTypes.ts";
 import { calculateLiveContextTokens } from "./aiContextSelection.ts";
-import { AI_MODELS, DEFAULT_AI_MODEL } from "./aiModels.ts";
+import { AI_MODELS } from "./aiModels.ts";
 
 const INITIAL_CONTEXT_SETTINGS: AiContextSettings = {
 	includeCurrentScene: true,
@@ -118,9 +118,6 @@ interface EncounterShape {
 }
 
 function mapApiModelsToOptions(models: AiModelDescriptor[]): AiModelOption[] {
-	if (!Array.isArray(models) || models.length === 0) {
-		return AI_MODELS.map(localizeAiModelOption);
-	}
 	return models.map((descriptor) => {
 		const preset = AI_MODELS.find((m) => m.id === descriptor.name);
 		const presetDesc = preset?.description ? lang.t(preset.description) : "";
@@ -157,7 +154,7 @@ function toFrontendSession(record: AiChatRecord): AiChatSession {
 		...(record.isLegacyArchive ? { isLegacyArchive: true } : {}),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
-		model: record.model || DEFAULT_AI_MODEL,
+		model: record.model || "",
 		messages: Array.isArray(record.messages) ? (record.messages as ChatMessage[]) : [],
 		autoApply: Boolean(record.autoApply),
 		contextSettings: normalizeClientContextSettings(record.contextSettings),
@@ -317,11 +314,7 @@ export function useAiChatState({
 	// Composer & model states
 	const [inputValue, setInputValue] = useState("");
 	const [rawApiModels, setRawApiModels] = useState<AiModelDescriptor[]>([]);
-	const [requestedModel, setSelectedModelState] = useState<string>(DEFAULT_AI_MODEL);
-	const [localModel, setLocalModel] = useState("");
-	const selectedModel = localModel
-		? (rawApiModels.some((item) => item.name === requestedModel) ? requestedModel : localModel)
-		: requestedModel.startsWith("ollama/") ? rawApiModels[0]?.name || DEFAULT_AI_MODEL : requestedModel;
+	const [selectedModel, setSelectedModelState] = useState(() => getPreferredAiModel());
 	const [rawApiImageModels, setRawApiImageModels] = useState<AiModelDescriptor[]>([]);
 	const [selectedImageModel, setSelectedImageModel] = useState<string>("");
 	const [autoApply, setAutoApplyState] = useState<boolean>(false);
@@ -332,8 +325,8 @@ export function useAiChatState({
 	const currentLanguage = runtime.currentLanguage || lang.getLanguage() || "en";
 
 	const availableModels = useMemo(
-		() => localModel && !rawApiModels.length ? [] : mapApiModelsToOptions(rawApiModels),
-		[rawApiModels, localModel, currentLanguage],
+		() => mapApiModelsToOptions(rawApiModels),
+		[rawApiModels, currentLanguage],
 	);
 	const availableImageModels = useMemo(
 		() => mapImageModelsToOptions(rawApiImageModels),
@@ -379,11 +372,6 @@ export function useAiChatState({
 			if (requestId !== modelRequestId.current) return;
 			const models = Array.isArray(result?.models) ? result.models : [];
 			setRawApiModels(models);
-			setLocalModel(result?.source === "ollama" ? result.defaultModel : "");
-			if (result?.source === "ollama") {
-				setSelectedModelState(result.defaultModel);
-				setErrorMessage(result.error ? lang.t(result.error) : null);
-			}
 			const imageModels = Array.isArray(result?.imageModels) ? result.imageModels : [];
 			setRawApiImageModels(imageModels);
 			if (imageModels.length > 0) {
@@ -391,16 +379,11 @@ export function useAiChatState({
 					imageModels.some((m) => m.name === prev) ? prev : imageModels[0].name,
 				);
 			}
-			const keyMissing = result?.source === "fallback" && models.length === 0;
-			setIsApiKeyMissing(keyMissing);
-			if (models.length > 0 && result && result.source !== "ollama") {
-				const preferred = result.defaultModel || models[0].name;
-				setSelectedModelState((prev) =>
-					models.some((m) => m.name === prev) ? prev : preferred,
-				);
-			}
+			setIsApiKeyMissing(Boolean(result?.geminiKeyMissing));
+			setSelectedModelState((prev) => prev || result?.defaultModel || "");
+			if (!models.length) setErrorMessage(lang.t(result?.error || "No models found"));
 		} catch {
-			// Fallback to static model presets silently
+			setErrorMessage(lang.t("Failed to load AI models."));
 		}
 	}, []);
 
@@ -456,7 +439,7 @@ export function useAiChatState({
 					if (cancelled || !latest) return;
 					const converted = toFrontendSession(latest);
 					setActiveSessionRecord(converted);
-					if (converted.model && !converted.model.startsWith("ollama/")) setSelectedModelState(converted.model);
+					if (converted.model) setSelectedModelState(converted.model);
 					setAutoApplyState(Boolean(converted.autoApply));
 					if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 				} else {
@@ -772,7 +755,7 @@ export function useAiChatState({
 				if (!fetched) throw new Error(lang.t("Failed to load chat data."));
 				const session = toFrontendSession(fetched);
 				setActiveSessionRecord(session);
-				if (session.model && !session.model.startsWith("ollama/")) setSelectedModelState(session.model);
+				if (session.model) setSelectedModelState(session.model);
 				setAutoApplyState(Boolean(session.autoApply));
 				if (session.contextSettings) setContextSettingsState(session.contextSettings);
 				setIsHistoryOpen(false);
@@ -802,7 +785,7 @@ export function useAiChatState({
 						}
 						const converted = toFrontendSession(nextChat);
 						setActiveSessionRecord(converted);
-						if (converted.model && !converted.model.startsWith("ollama/")) setSelectedModelState(converted.model);
+						if (converted.model) setSelectedModelState(converted.model);
 						setAutoApplyState(Boolean(converted.autoApply));
 						if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 					} else {
@@ -818,6 +801,7 @@ export function useAiChatState({
 
 	const setSelectedModel = useCallback(
 		(modelId: string) => {
+			rememberAiModel(modelId);
 			setSelectedModelState(modelId);
 			setIsModelPickerOpen(false);
 			setActiveSessionRecord((prev) => (prev ? { ...prev, model: modelId } : prev));
@@ -977,7 +961,7 @@ export function useAiChatState({
 				restoreImageMode?: boolean;
 			},
 		) => {
-			if (!campaignSlug || isSending) return;
+			if (!campaignSlug || isSending || !selectedModel) return;
 			const text = (contentToSend ?? inputValue).trim();
 			const pendingAttachments = [...attachments];
 			if (!text && pendingAttachments.length === 0) return;
@@ -1803,7 +1787,7 @@ export function useAiChatState({
 					);
 				}
 				if (res.modelSelection.selectedModel) {
-					setSelectedModelState(res.modelSelection.selectedModel);
+					setSelectedModelState((prev) => prev || res.modelSelection?.selectedModel || "");
 				}
 				setIsApiKeyMissing(false);
 				return true;

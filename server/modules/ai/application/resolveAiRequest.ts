@@ -45,7 +45,7 @@ export function selectAiModel(
 	if (availableModels.source === "ollama") {
 		const selected = requestedModel || availableModels.defaultModel;
 		if (selected && availableModels.models.some((item) => item.name === selected)) return selected;
-		throw new Error(availableModels.error || "Ollama model unavailable. Select an installed model in settings.");
+		throw new Error(availableModels.error || "Ollama model unavailable. Select an installed local model.");
 	}
 	if (
 		requestedModel &&

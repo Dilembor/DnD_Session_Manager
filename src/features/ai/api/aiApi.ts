@@ -17,6 +17,7 @@ export interface AiModelListResult {
 	defaultModel: string;
 	source: string;
 	error?: string;
+	geminiKeyMissing?: boolean;
 }
 
 export interface AiHistoryResource extends Record<string, unknown> {

@@ -1,4 +1,4 @@
-import { lang } from "../../../shared/lib/index.js";
+import { getPreferredAiModel, lang } from "../../../shared/lib/index.js";
 import { aiApi, type AiModelDescriptor } from "../api/aiApi.ts";
 
 export interface AiModelOptionSetters {
@@ -30,10 +30,12 @@ export async function loadAiModelOptions({
 		if (!result) throw new Error("AI model list response was empty.");
 		if (result.source === "ollama" && result.error) throw new Error(lang.t(result.error));
 		const models = Array.isArray(result.models) ? result.models : [];
-		if (!models.length) throw new Error(lang.t("No models found"));
-		const selected = models.find((model) => model.name === result.defaultModel) ?? models[0];
+		if (!models.length) throw new Error(lang.t(result.error || "No models found"));
+		const preferred = getPreferredAiModel() || result.defaultModel || models[0].name;
+		const selected = models.find((model) => model.name === preferred)
+			?? models.find((model) => model.name.startsWith("ollama/") === preferred.startsWith("ollama/"));
 		setAiModels(models);
-		setSelectedAiModel(() => selected.name);
+		setSelectedAiModel(() => selected?.name || "");
 	} catch (error) {
 		if (!signal?.aborted) onError?.(error);
 	} finally {
