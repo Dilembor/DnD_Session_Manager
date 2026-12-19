@@ -256,3 +256,57 @@ export function formatDatabaseUpdateStepPhase(
 			return null;
 	}
 }
+
+type DatabaseResultRow = {
+	label: string;
+	count?: number;
+	isNew?: boolean;
+};
+
+export function formatDatabaseResult(line: string): DatabaseResultRow[] {
+	const files = /^Downloaded: (\d+) bestiary JSON files, (\d+) spell JSON files,/.exec(line);
+	if (files) return [
+		{ label: lang.t("Bestiary files downloaded"), count: Number(files[1]) },
+		{ label: lang.t("Spell files downloaded"), count: Number(files[2]) },
+	];
+
+	const copies = /^Done: materialized (\d+) monsters in (\d+) files\.$/.exec(line);
+	if (copies) return [
+		{ label: lang.t("Monster copies resolved"), count: Number(copies[1]) },
+		{ label: lang.t("Files with copies"), count: Number(copies[2]) },
+	];
+
+	const bundle = /^Done: bundled (\d+) monsters and (\d+) spells\.$/.exec(line);
+	if (bundle) return [
+		{ label: lang.t("Bundled monsters"), count: Number(bundle[1]) },
+		{ label: lang.t("Bundled spells"), count: Number(bundle[2]) },
+	];
+
+	const deleted = /^Done: deleted (\d+) merged source files\.$/.exec(line);
+	if (deleted) return [
+		{ label: lang.t("Merged files deleted"), count: Number(deleted[1]) },
+	];
+
+	const update = /^Done: 5etools data updated\. Wrote (\d+) sources\. New monsters: (\d+); existing tokens: (\d+); tokens downloaded: (\d+); missing: (\d+); skipped: (\d+)\.$/.exec(line);
+	const tokens = /^Done: checked (\d+) monsters; existing tokens: (\d+); downloaded: (\d+); missing remotely or failed: (\d+); skipped: (\d+)\.$/.exec(line);
+	if (!update && !tokens) return [{ label: line }];
+
+	const rows: DatabaseResultRow[] = [];
+	if (update) {
+		const count = Number(update[2]);
+		rows.push(
+			{ label: lang.t("Sources written"), count: Number(update[1]) },
+			{ label: lang.t("New monsters"), count, isNew: count > 0 },
+		);
+	} else if (tokens) {
+		rows.push({ label: lang.t("Monsters checked"), count: Number(tokens[1]) });
+	}
+	const [existing, downloaded, missing, skipped] = (update ?? tokens!).slice(-4).map(Number);
+	return [
+		...rows,
+		{ label: lang.t("Existing tokens"), count: existing },
+		{ label: lang.t("Tokens downloaded"), count: downloaded, isNew: downloaded > 0 },
+		{ label: lang.t("Tokens unavailable or failed"), count: missing },
+		{ label: lang.t("Skipped"), count: skipped },
+	];
+}

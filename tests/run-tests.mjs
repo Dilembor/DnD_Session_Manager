@@ -202,6 +202,7 @@ import {
 } from "../src/features/settings/model/settingsModal.ts";
 import {
 	clearApplicationCaches,
+	formatDatabaseResult,
 	normalizeDatabaseUpdateState,
 } from "../src/features/settings/model/databaseUpdate.ts";
 import {
@@ -78816,6 +78817,22 @@ await run(
 		}
 	},
 );
+
+await run("settings databaseUpdate highlights only new monsters and downloads", () => {
+	const update = formatDatabaseResult(
+		"Done: 5etools data updated. Wrote 173 sources. New monsters: 3; existing tokens: 1; tokens downloaded: 2; missing: 0; skipped: 0.",
+	);
+	assert.deepEqual(update.map(row => row.count), [173, 3, 1, 2, 0, 0]);
+	assert.deepEqual(update.filter(row => row.isNew).map(row => row.count), [3, 2]);
+	for (const count of [0, 5]) {
+		const tokens = formatDatabaseResult(
+			"Done: checked 10 monsters; existing tokens: 3; downloaded: " + count + "; missing remotely or failed: 1; skipped: 1.",
+		);
+		assert.deepEqual(tokens.map(row => row.count), [10, 3, count, 1, 1]);
+		assert.equal(tokens.filter(row => row.isNew).length, count ? 1 : 0);
+	}
+	assert.deepEqual(formatDatabaseResult("Unknown output"), [{ label: "Unknown output" }]);
+});
 
 await run(
 	"settings databaseUpdate model normalizes state and clears application caches",

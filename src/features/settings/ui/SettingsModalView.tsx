@@ -5,7 +5,7 @@ import type {
 	DatabaseUpdateStepState,
 	DatabaseUpdateStepStatus,
 } from "../api/settingsApi.ts";
-import { formatDatabaseUpdateStepPhase } from "../model/databaseUpdate.ts";
+import { formatDatabaseResult, formatDatabaseUpdateStepPhase } from "../model/databaseUpdate.ts";
 import type {
 	ScopedSettingsStorageSummary,
 	SettingsCampaign,
@@ -1005,7 +1005,7 @@ function SettingsDatabaseUpdateGroup({
 									step.status === "running"
 										? formatDatabaseUpdateStepPhase(step)
 										: null;
-								const highlights = getStepHighlights(step);
+								const highlights = getStepHighlights(step).flatMap(formatDatabaseResult);
 								return (
 									<div key={step.id} className="SettingsModal__dbStep">
 										<div className="SettingsModal__dbStepHeader">
@@ -1030,12 +1030,14 @@ function SettingsDatabaseUpdateGroup({
 
 										{highlights.length > 0 && (
 											<div className="SettingsModal__dbHighlights">
-												{highlights.map((line, lineIndex) => (
+												{highlights.map(({ label, count, isNew }, lineIndex) => (
 													<div
 														key={`${step.id}-hl-${lineIndex}`}
 														className="SettingsModal__dbHighlightLine"
+														data-new={isNew || undefined}
 													>
-														{line}
+														<span>{label}</span>
+														{count !== undefined && <strong>{count}</strong>}
 													</div>
 												))}
 											</div>
