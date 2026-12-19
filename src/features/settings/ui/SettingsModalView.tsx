@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
 import type {
 	DatabaseUpdateState,
 	DatabaseUpdateStepState,
@@ -164,6 +165,12 @@ function SettingsGeneralGroup({
 	onUseSearchDebounceChange,
 }: SettingsGeneralViewProps) {
 	const activeTheme = getThemeDefinition(currentTheme);
+	const [sounds, setSounds] = useState(getSoundPreferences);
+	function updateSounds(patch: Partial<typeof sounds>) {
+		const next = { ...sounds, ...patch };
+		setSoundPreferences(next);
+		setSounds(next);
+	}
 	return (
 		<div className="SettingsModal__group">
 			<div className="SettingsModal__sectionHeader">
@@ -220,6 +227,27 @@ function SettingsGeneralGroup({
 				</Select>
 			</div>
 
+			<Switch
+				data-sound="none"
+				checked={sounds.enabled}
+				onChange={(enabled) => updateSounds({ enabled })}
+				label={lang.t("Interface sounds")}
+			/>
+			<label className="SettingsModal__lang">
+				<span className="SettingsModal__label">{lang.t("Click volume")} · {sounds.volume}%</span>
+				<input
+					type="range"
+					min={0}
+					max={100}
+					disabled={!sounds.enabled}
+					value={sounds.volume}
+					onChange={(event) => updateSounds({ volume: event.target.valueAsNumber })}
+					onPointerUp={() => previewClick()}
+					onKeyUp={(event) => {
+						if (/^(Arrow|Home|End|Page)/.test(event.key)) previewClick();
+					}}
+				/>
+			</label>
 			<Switch checked={showAllCardNotes} onChange={onCardNotesChange} label={lang.t("Show all notes in cards and scenes")} />
 			<Switch
 				checked={useSearchDebounce}

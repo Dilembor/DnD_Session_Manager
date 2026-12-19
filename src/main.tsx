@@ -1,12 +1,15 @@
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import App from "./App.tsx";
+import { installInterfaceSounds } from "./shared/audio/index.ts";
 import { lang } from "./shared/lib/index.js";
 import { openModalRequest } from "./app/model/index.js";
 import "./assets/scss/main.scss"; // Importing BEM styles
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Application root element was not found");
+const removeInterfaceSounds = installInterfaceSounds();
+if (import.meta.hot) import.meta.hot.dispose(removeInterfaceSounds);
 
 ReactDOM.createRoot(root).render(
 	<BrowserRouter>

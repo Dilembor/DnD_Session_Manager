@@ -136,6 +136,7 @@ function ModalFooter({
 			)}
 			<Button
 				ref={controller.confirmButtonRef}
+				data-sound="confirm"
 				variant={plan.confirmVariant}
 				onClick={controller.handleConfirm}
 			>

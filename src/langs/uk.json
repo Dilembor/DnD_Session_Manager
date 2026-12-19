@@ -474,6 +474,8 @@
 	"Generate visual prompt for this item": "Згенерувати візуальний промпт для цього елемента",
 	"General settings": "Загальні налаштування",
 	"Interface animations": "Анімації інтерфейсу",
+	"Interface sounds": "Звуки інтерфейсу",
+	"Click volume": "Гучність кліків",
 	"Automatic (adapts to power saving and OS)": "Автоматично (з урахуванням заряду та ОС)",
 	"Always enabled": "Завжди увімкнено",
 	"Disabled (power saving)": "Вимкнено (енергозбереження)",
