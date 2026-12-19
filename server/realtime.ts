@@ -65,7 +65,10 @@ function handleClientFrame(
 	}
 }
 
-export function setupRealtime(server: http.Server, drive: { start(): Promise<void>; awaitingGoogle(): boolean }): void {
+let markDirty = () => {};
+
+export function setupRealtime(server: http.Server, drive: { start(mode: "exit"): Promise<void>; markDirty(): void; awaitingGoogle(): boolean }): void {
+	markDirty = drive.markDirty;
 	const tabs = new Set();
 	const managed = process.env.DND_TAB_LAUNCH === "1";
 	async function stopWhenIdle() {
@@ -74,7 +77,7 @@ export function setupRealtime(server: http.Server, drive: { start(): Promise<voi
 			idleTimer = setTimeout(stopWhenIdle, 8000);
 			return;
 		}
-		await drive.start();
+		await drive.start("exit");
 		if (tabs.size === 0) server.close();
 	}
 	let idleTimer = managed ? setTimeout(stopWhenIdle, 90000) : null;
@@ -312,7 +315,10 @@ export function realtimeMiddleware(
 	next: NextFunction,
 ): void {
 	res.on("finish", () => {
-		if (shouldNotifyRealtimeChange(req, res)) notifyChange(req);
+		if (shouldNotifyRealtimeChange(req, res)) {
+			markDirty();
+			notifyChange(req);
+		}
 	});
 	next();
 }

@@ -143,7 +143,7 @@ Keep campaigns, sessions, custom monsters, images, and supported settings in syn
 2. Open **Sync data** next to **Export data** and **Import data**. Enter the Client ID and Client Secret on each computer, then sign in with the same Google account. Keep the secret out of Git.
 3. On the computer with your current data, click **Sync now** first. Then sync the second computer. On first connection, choose the authoritative library if the copies differ. After a common baseline is established, sync merges independent changes and asks about conflicts. Image paths and deletions are included.
 
-With **Automatic sync** enabled, the app tries to sync on startup, when the browser reconnects, and after the last tab closes during normal shutdown. You can also click **Sync now** before switching computers and check the last successful sync time.
+With **Automatic sync** enabled, the app tries to sync once when the server starts and eight seconds after the last tab closes when using the Windows launcher. Reloading or reconnecting does not trigger sync. The sidebar shows local changes and sync failures. If shutdown sync fails, the next launch shows the error. You can also click **Sync now** before switching computers and check the last successful sync time.
 
 This SQLite version uses a separate sync-sqlite.json index. Upgrade both computers before switching between them. Drive stores each unique image separately, transfers the remaining library as one snapshot, and keeps a daily backup-sqlite.prma.gz in the visible **DnD Session Manager** folder. Google authorization stays local to each computer. If your OAuth project is in **Testing**, Google may ask you to reconnect after seven days.
 

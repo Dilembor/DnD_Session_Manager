@@ -40,6 +40,7 @@ app.use(express.urlencoded({ extended: true }));
 const drive = createRequire(import.meta.url)("./driveSync.js");
 drive.configure(createBackupCommands(createSqliteBackupRepository(storage)));
 app.use("/api/drive", drive.router);
+app.use("/api", drive.waitForSync);
 app.use(realtimeMiddleware);
 // Acquire before history tracking so the before/after snapshots see the same image tree.
 function guardArchiveMutation(_req: Request, res: Response, next: NextFunction): void {
@@ -142,6 +143,7 @@ storage
 		const server = http.createServer(app);
 		setupRealtime(server, drive);
 		server.listen(PORT, "0.0.0.0", () => {
+			if (PORT === 5000) void drive.start("startup");
 			const networkInterfaces = os.networkInterfaces();
 			let localIp = "localhost";
 

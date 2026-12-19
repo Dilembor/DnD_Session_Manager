@@ -22,6 +22,7 @@ async function save(name,value) {
   await fs.writeFile(file+".tmp",JSON.stringify(value),{mode:0o600});
   await fs.rename(file+".tmp",file);
 }
+let dirty=false, failed=false, exitError="";
 let pending, running, message="", conflict="", changed=false;
 async function exchange(params) {
   const response = await fetch("https://oauth2.googleapis.com/token",{
@@ -74,6 +75,8 @@ route("get","callback",async(req,res)=>{
   const drive=driveClient(tokens.access_token);
   const {user}=await (await drive("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)")).json();
   await save("account.json",{client_id,client_secret,refresh_token:tokens.refresh_token,email:user.emailAddress,id:user.permissionId,auto:false});
+  dirty=failed=false;
+  exitError="";
   message="Connected. Select Sync now to compare files.";
   conflict="";
   res.redirect("/?drive=connected");
@@ -82,12 +85,13 @@ route("post","disconnect",async(req,res)=>{
   if(running) throw Error("Sync in progress.");
   pending=null;
   await save("account.json",{});
-  message=conflict="";
+  dirty=failed=false;
+  message=conflict=exitError="";
   res.json({});
 });
 route("post","status",async(req,res)=>{
   const {email,auto,last,folder}=await load("account.json");
-  res.json({engine:"sqlite-sync-3",email,auto,last,folder,message,conflict,busy:!!running});
+  res.json({engine:"sqlite-sync-3",email,auto,last,folder,message,conflict,dirty,failed,exitError,busy:!!running});
 });
 route("post","auto",async(req,res)=>{
   const account=await load("account.json");
@@ -141,7 +145,17 @@ function mergeLibrary(base, local, remote, choice) {
 
 async function sync(mode,choice) {
   const account=await load("account.json");
-  if(!account.id || (mode==="automatic"&&!account.auto)) return;
+  if(!account.id) return;
+  if(mode!=="manual" && !account.auto) {
+    if(mode==="startup" && account.last) {
+      const previous=await load(hash(account.id)+".json");
+      dirty=(await snapshot()).digest !== (previous.localDigest || previous.digest);
+    }
+    return;
+  }
+  failed=false;
+  conflict=choice ? conflict : "";
+  if(mode==="manual") exitError="";
   const {client_id,client_secret,refresh_token}=account;
   const {access_token}=await exchange({client_id,client_secret,refresh_token,grant_type:"refresh_token"});
   const drive=driveClient(access_token);
@@ -205,6 +219,7 @@ async function sync(mode,choice) {
       await backups.importArchive({payload:backup,mode:"all",strategy:"wipe_and_replace"});
       changed = true;
       conflict = "";
+      dirty=true;
       message = "Backup restored. Select Sync now and Use local library to rebuild the index.";
       return;
     }
@@ -283,6 +298,7 @@ async function sync(mode,choice) {
     account.day=day;
   }
   await save("account.json",{...account,folder,last:Date.now()});
+  dirty=false;
   message = push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
 }
 async function saveLocalBackup(bytes) {
@@ -291,20 +307,39 @@ async function saveLocalBackup(bytes) {
   await fs.writeFile(file+".tmp",bytes);
   await fs.rename(file+".tmp",file);
 }
-function start(mode="automatic",choice) {
-  if(running) {
-    if(mode === "manual") return running.then(()=>start(mode,choice));
-    return running;
+async function run(mode,choice) {
+  try {
+    if(mode==="startup") {
+      exitError=(await load("exit.json")).error || "";
+      if(exitError) await save("exit.json",{});
+    }
+    await sync(mode,choice);
+  } catch(error) {
+    failed=true;
+    message=error.message;
+    if(mode==="exit") {
+      await save("exit.json",{error:message}).catch(err=>console.error(err.message));
+    }
   }
+}
+function start(mode,choice) {
+  if(running) return running.then(()=>start(mode,choice));
   changed=false;
-  running=sync(mode,choice).catch(error=>{message=error.message;}).finally(()=>{running=null;});
+  running=run(mode,choice).finally(()=>{running=null;});
   return running;
 }
+// Hold library requests until a possible SQLite replacement has finished.
+async function waitForSync(req,res,next) {
+  while(running) await running;
+  if(!res.destroyed) next();
+}
+function markDirty() { dirty=true; }
 route("post","sync",async(req,res)=>{
-  await start(req.body.manual?"manual":"automatic",req.body.choice);
+  if(!req.body.manual || running) throw Error("Wait for sync to finish.");
+  await start("manual",req.body.choice);
   res.json({changed});
 });
 function awaitingGoogle() {
   return Boolean(pending && pending.expires > Date.now());
 }
-module.exports={configure,router,start,awaitingGoogle};
+module.exports={configure,router,start,markDirty,waitForSync,awaitingGoogle};
