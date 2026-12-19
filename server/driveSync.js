@@ -154,7 +154,7 @@ async function sync(mode,choice) {
   }
   const folderQuery="mimeType='application/vnd.google-apps.folder' and appProperties has { key='dndSync' and value='v1' }";
   let folder=await find(folderQuery);
-  if(!folder && previous.index) throw Error("Original Drive folder missing.");
+
   if(!folder) {
     folder=(await (await drive(api,{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({name:"DnD Session Manager",mimeType:"application/vnd.google-apps.folder",appProperties:{dndSync:"v1"}})})).json()).id;
@@ -176,21 +176,47 @@ async function sync(mode,choice) {
   }
   const indexQuery=inside+"name='sync-sqlite.json'";
   let index=await find(indexQuery);
-  if(previous.index && previous.index!==index) throw Error("Drive index changed or missing.");
+  const newLibrary = !index;
+  const replaced = Boolean(index && previous.index && previous.index !== index);
+  const backupId = await find(inside+"name='backup-sqlite.prma.gz'");
   const response=index && await drive(api+"/"+index+"?alt=media");
   const remote = response ? await response.json() : {};
   const local = await snapshot();
-  const fingerprint = hash(JSON.stringify([local.digest,remote.digest]));
+  const payloadInfo = JSON.parse(local.json);
+  const app = payloadInfo.applicationData || {};
+  const empty = !payloadInfo.campaigns.length && !local.images.size &&
+    !app.customBestiary?.length && !app.favorites?.length;
+  const fingerprint = hash(JSON.stringify([folder,index,backupId,local.digest,remote.digest]));
   if (choice && conflict !== fingerprint) throw Error("Files changed. Check again.");
   if (index && hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
   const localChanged = local.digest !== (previous.localDigest || previous.digest);
-  const driveChanged = remote.digest !== previous.digest;
+  const driveChanged = replaced || remote.digest !== previous.digest;
   let target = local.json;
+  if (!index && backupId) {
+    conflict = fingerprint;
+    if (choice === "drive") {
+      const archive = Buffer.from(await (await drive(api+"/"+backupId+"?alt=media")).arrayBuffer());
+      const backup = JSON.parse(gunzipSync(archive).toString());
+      if (backup.scope !== "all" || !Array.isArray(backup.campaigns) || !backup.applicationData)
+        throw Error("Invalid Drive backup.");
+      if (await find(indexQuery) || (await snapshot()).digest !== local.digest)
+        throw Error("Files changed. Retry.");
+      await saveLocalBackup(local.buffer);
+      await backups.importArchive({payload:backup,mode:"all",strategy:"wipe_and_replace"});
+      changed = true;
+      conflict = "";
+      message = "Backup restored. Select Sync now and Use local library to rebuild the index.";
+      return;
+    }
+    if (choice !== "local") throw Error("Missing sync index. Use Drive to restore the backup or local to rebuild from this computer.");
+  }
+  if (!index && !backupId && empty && !previous.index)
+    throw Error("No Drive library yet. Sync the computer containing your campaigns first.");
   if (index && local.digest !== remote.digest) {
-    if (!localChanged) target = remote.json;
+    if (!localChanged || (empty && !previous.index)) target = remote.json;
     else if (driveChanged) {
       conflict = fingerprint;
-      if (previous.json && previous.localDigest === previous.digest) {
+      if (!replaced && previous.json && previous.localDigest === previous.digest) {
         target = mergeLibrary(previous.json,local.json,remote.json,choice);
       } else if (choice === "drive") target = remote.json;
       else if (choice !== "local") throw Error("No shared baseline. Choose which complete library to keep.");
@@ -245,12 +271,13 @@ async function sync(mode,choice) {
     }
     const body = Buffer.from(JSON.stringify({digest,json:target,images}));
     await verifyIndex();
+    if (await find(folderQuery) !== folder) throw Error("Drive folder changed. Retry.");
     index = await put("sync-sqlite.json",body,index,response?.headers.get("etag"));
   }
   const state = {index,digest,json:target,localDigest:pull ? (await snapshot()).digest : local.digest};
   await save(hash(account.id)+".json",state);
   const day=new Date().toISOString().slice(0,10);
-  if(account.day!==day && (push||pull||!account.day)) {
+  if(newLibrary || !backupId || (account.day!==day && (push||pull||!account.day))) {
     const archive=await backups.exportAllArchive();
     await put("backup-sqlite.prma.gz",archive.buffer,await find(inside+"name='backup-sqlite.prma.gz'"));
     account.day=day;
@@ -259,6 +286,7 @@ async function sync(mode,choice) {
   message = push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
 }
 async function saveLocalBackup(bytes) {
+  await fs.mkdir(home,{recursive:true,mode:0o700});
   const file=path.join(home,"before-sync.prma.gz");
   await fs.writeFile(file+".tmp",bytes);
   await fs.rename(file+".tmp",file);
