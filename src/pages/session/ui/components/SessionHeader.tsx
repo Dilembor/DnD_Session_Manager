@@ -8,6 +8,7 @@ import type { SessionEncounterLink } from "../../model/sessionPagePresentation.t
 import SessionHeaderActions from "./SessionHeaderActions.tsx";
 
 interface SessionHeaderProps {
+	campaignSlug: string;
 	sessionName?: string;
 	encounters: readonly SessionEncounterLink[];
 	isActionsOpen: boolean;
@@ -32,6 +33,7 @@ interface SessionHeaderProps {
 }
 
 export default function SessionHeader({
+	campaignSlug,
 	sessionName,
 	encounters,
 	isActionsOpen,
@@ -97,6 +99,7 @@ export default function SessionHeader({
 				</div>
 			</div>
 			<SessionHeaderActions
+				campaignSlug={campaignSlug}
 				actionsRef={actionsRef}
 				canRedo={canRedo}
 				canUndo={canUndo}

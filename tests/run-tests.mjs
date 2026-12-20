@@ -3838,7 +3838,7 @@ await run(
 		);
 		assert.match(
 			responseModalSource,
-			/jsonDiff=\{\s*<AiResponseJsonDiff\s+resources=\{selectedResponseDiffResources\}\s+getDiffResourceState=\{getDiffResourceState\}\s*\/>\s*\}/,
+			/jsonDiff=\{\s*<AiResponseJsonDiff\s+resources=\{displayResources\}\s+getDiffResourceState=\{getDiffResourceState\}\s*\/>\s*\}/,
 		);
 		assert.doesNotMatch(responseModalSource, /const renderJsonDiff =/);
 		assert.doesNotMatch(
@@ -3947,7 +3947,7 @@ await run(
 				"<AiResponseSingleSnapshotFields resource={resource} />",
 				"fieldKeys.map((field) =>",
 				"key={`${resource.id}-${field}`}",
-				"{getAiResponseFieldLabel(field)}",
+				"{fieldLabel(field)}",
 				"<AiResponseChangedField",
 				"field={field}",
 				"renderNoteArrayDiff={renderNoteArrayDiff}",
@@ -5710,7 +5710,7 @@ await run(
 				'className="SessionWorkspace__outline"',
 				"<DraggableList items={scenes} onReorder={onReorder}",
 				"onOpenScene(scene);",
-				"renderMentionText(",
+				"<ScenePlanItem scene={scene} index={index} renderMentionText={renderMentionText} />",
 				'className="SessionWorkspace__editor SessionWorkspace__editor_stream"',
 				"renderScene(scene)",
 			],
@@ -5941,7 +5941,7 @@ await run(
 			await Promise.all([
 				fs.readFile("src/pages/session/ui/SessionPage.tsx", "utf8"),
 				fs.readFile(
-					"src/pages/session/ui/components/SessionResultSection.tsx",
+					"src/features/session-editor/ui/SessionResultSection.tsx",
 					"utf8",
 				),
 				fs.readFile("src/pages/session/index.js", "utf8"),
@@ -5950,7 +5950,7 @@ await run(
 
 		assert.match(
 			sessionSource,
-			/import SessionResultSection from "\.\/components\/SessionResultSection\.tsx";/,
+			/import \{ SessionResultSection \} from "\.\.\/\.\.\/\.\.\/features\/session-editor\/ui\/index\.js";/,
 		);
 		assertSourceTokensInOrder(
 			sessionSource,
@@ -5977,24 +5977,26 @@ await run(
 		assertSourceTokensInOrder(
 			sectionSource,
 			[
-				'import { EditableField } from "../../../../features/editor/ui/index.js";',
-				'import { lang } from "../../../../shared/lib/index.js";',
+				'import type { ComponentType } from "react";',
+				'import { lang } from "../../../shared/lib/index.js";',
 				'import TodoSection from "./TodoSection.tsx";',
 				"interface SessionResultSectionProps {",
+				"EditableField: ComponentType<",
 				"value: string;",
-				"onChange: (value: string) => void;",
+				"onChange?: (value: string) => void;",
 				"export default function SessionResultSection({",
 				"<TodoSection",
 				'title={lang.t("Session result")}',
 				"<EditableField",
+				"readOnly={!onChange}",
 				'type="textarea"',
 				'className="SessionResultSection__field"',
 				"enableHistory={false}",
-				'placeholder={lang.t("Summary of what actually happened...")}',
+				'placeholder={onChange ? lang.t("Summary of what actually happened...") : ""}',
 				"value={value}",
-				"onChange={(event) => onChange(event.target.value)}",
+				"onChange={(event) => onChange?.(event.target.value)}",
 			],
-			"Session private result-section presentation",
+			"Shared session result-section presentation",
 		);
 		assert.doesNotMatch(
 			sectionSource,
@@ -6205,17 +6207,17 @@ await run(
 			[
 				'import type { MouseEvent, ReactNode } from "react";',
 				'import "../../../../assets/components/SessionSceneCard.css";',
-				'import type { SessionScene } from "../../../../entities/session/index.js";',
+				'import type { SessionScene, SessionSceneField } from "../../../../entities/session/index.js";',
 				'import { lang, type SharedNote } from "../../../../shared/lib/index.js";',
-				'import SceneCardFields, {',
-				"type SceneCardFieldDefinition,",
+				'import { SceneCardFields } from "../../../../features/session-editor/ui/index.js";',
+				'import { EditableField } from "../../../../features/editor/ui/index.js";',
 				'import SceneCardHeader from "./SceneCardHeader.tsx";',
 				'import SceneCardMedia from "./SceneCardMedia.tsx";',
 				'import SceneNotes from "./SceneNotes.tsx";',
 				"interface SessionSceneCardProps {",
 				"number: number;",
 				"scene: SessionScene;",
-				"fields: readonly SceneCardFieldDefinition[];",
+				"fields: readonly SessionSceneField[];",
 				"onRemove: () => void;",
 				"onOpenEncounter: (event: MouseEvent<HTMLButtonElement>) => void;",
 				"imageUrl?: string | null;",
@@ -6263,7 +6265,7 @@ await run(
 		);
 		assert.doesNotMatch(
 			sceneCardSource,
-			/createNoteCardComponent|SessionNoteCard|EditableField|renderMentionText|useState|useRef|useEffect|useLayoutEffect|useMemo|useCallback|useContext|useSessionView|useSessionPageRuntime|SessionController|SessionViewModel|makeDomId|updateData|handleScene|toggleSceneCollapse|removeScene|getEncounterName|navigate|app\/model|shared\/model|\.\.\/model/,
+			/createNoteCardComponent|SessionNoteCard|<EditableField|renderMentionText|useState|useRef|useEffect|useLayoutEffect|useMemo|useCallback|useContext|useSessionView|useSessionPageRuntime|SessionController|SessionViewModel|makeDomId|updateData|handleScene|toggleSceneCollapse|removeScene|getEncounterName|navigate|app\/model|shared\/model|\.\.\/model/,
 		);
 	},
 );
@@ -10081,6 +10083,7 @@ await run(
 				"src/pages/session/ui/components/SessionScenesSection.tsx",
 				"src/pages/session/ui/components/SessionScopeImportOverlay.tsx",
 				"src/widgets/ai-assistant/chat/ui/renderChatMentionText.tsx",
+				"src/widgets/ai-response-modal/ui/AiResponseGenericDiff.tsx",
 				"src/widgets/ai-response-modal/ui/AiResponseModal.tsx",
 				"src/widgets/campaign-entity-card/ui/CampaignEntityCardNotes.tsx",
 				"src/widgets/campaign-entity-card/ui/CharacterCard.tsx",
@@ -40912,6 +40915,15 @@ await run("AI diff expands session resources and preserves line metadata", () =>
 		),
 	);
 
+	const scenes = [{ id: 0, texts: { summary: "Брама" } }, { id: 1, texts: { summary: "Ліс" } }];
+	const reordered = buildDiffResources({ id: "history-order", changes: { resources: [{
+		id: "session:order", kind: "session",
+		before: { data: { scenes } }, after: { data: { scenes: [...scenes].reverse() } },
+	}] } });
+	assert.equal(reordered[0].id, "session:order:scene-order");
+	assert.equal(reordered[0].before[0].id, 0);
+	assert.equal(reordered[0].after[0].id, 1);
+
 	const orderedResources = buildDiffResources(
 		{
 			id: "history-ordered",
@@ -66598,7 +66610,7 @@ await run(
 			"utf8",
 		);
 		const sceneFieldsSource = await fs.readFile(
-			"src/pages/session/ui/components/SceneCardFields.tsx",
+			"src/features/session-editor/ui/SceneCardFields.tsx",
 			"utf8",
 		);
 		const mainContentCss = await fs.readFile(

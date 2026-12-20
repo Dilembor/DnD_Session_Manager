@@ -46,6 +46,7 @@ export default function CampaignHeader({
 			<div className="CampaignHeader__actions">
 			<Button variant="primary" size={Button.SIZES.SMALL} icon="plus" onClick={onCreateSession}>{lang.t("New session")}</Button>
 			<CampaignHeaderActions
+				slug={viewModel.campaign.slug || ""}
 				canRedo={view.canRedo}
 				canUndo={view.canUndo}
 				disabled={view.isSaving || view.isHistoryRestoring}

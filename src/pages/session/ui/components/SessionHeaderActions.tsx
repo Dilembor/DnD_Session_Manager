@@ -4,7 +4,14 @@ import "../../../../assets/components/SessionHeaderActions.css";
 import { classNames, lang } from "../../../../shared/lib/index.js";
 import { Button, UndoRedoButtons } from "../../../../shared/ui/index.js";
 
+import { createCampaignJournalButton } from "../../../../widgets/ai-response-modal/index.js";
+import { CharacterCard, LocationCard } from "../../../../widgets/campaign-entity-card/index.js";
+import { MonsterStatBlock } from "../../../../widgets/monster-stat-block/index.js";
+
+const CampaignJournalButton = createCampaignJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
+
 interface SessionHeaderActionsProps {
+	campaignSlug: string;
 	actionsRef: RefObject<HTMLDivElement>;
 	canRedo: boolean;
 	canUndo: boolean;
@@ -21,6 +28,7 @@ interface SessionHeaderActionsProps {
 }
 
 export default function SessionHeaderActions({
+	campaignSlug,
 	actionsRef,
 	canRedo,
 	canUndo,
@@ -64,6 +72,11 @@ export default function SessionHeaderActions({
 					{lang.t("Search")}
 				</Button>
 				<div className="SessionHeaderActions__history" role="group" aria-label={lang.t("Campaign history")}>
+				<CampaignJournalButton
+					slug={campaignSlug}
+					disabled={isSaving || isHistoryRestoring}
+					onOpen={isOpen ? onToggle : undefined}
+				/>
 				<UndoRedoButtons
 					canRedo={canRedo}
 					canUndo={canUndo}

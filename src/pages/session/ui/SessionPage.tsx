@@ -22,7 +22,8 @@ import SessionChecklistOverlay from "./components/SessionChecklistOverlay.tsx";
 import SessionEntitySection from "./components/SessionEntitySection.tsx";
 import SessionFloatingActions from "./components/SessionFloatingActions.tsx";
 import SessionNotesSection from "./components/SessionNotesSection.tsx";
-import SessionResultSection from "./components/SessionResultSection.tsx";
+import { EditableField } from "../../../features/editor/ui/index.js";
+import { SessionResultSection } from "../../../features/session-editor/ui/index.js";
 import SessionScenesSection from "./components/SessionScenesSection.tsx";
 import SessionNoteCard from "./components/SessionNoteCard.tsx";
 import SessionSceneItem from "./components/SessionSceneItem.tsx";
@@ -482,6 +483,7 @@ function SessionView() {
 				data-history-focus-id={makeHistoryTargetId("session", "summary")}
 			>
 				<SessionHeader
+					campaignSlug={view.campaignSlug}
 					sessionName={session.name}
 					encounters={sessionEncounters}
 					isActionsOpen={isHeaderActionsOpen}
@@ -731,6 +733,7 @@ function SessionView() {
 
 						<div role="tabpanel" id={`${tabsId}-panel-result`} aria-labelledby={`${tabsId}-tab-result`} hidden={activeSection !== "result"}>
 						<SessionResultSection
+							EditableField={EditableField}
 							value={String(sessionData.result_text || "")}
 							onChange={(value) => view.updateData("result_text", value)}
 						/>

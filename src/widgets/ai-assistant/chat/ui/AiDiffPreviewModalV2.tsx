@@ -166,7 +166,7 @@ export default function AiDiffPreviewModalV2({
 				selectedResponseDiffResources={diffResources}
 				selectedResponseEntry={selectedResponseEntry}
 				selectedResponseHasChanges={true}
-				getDiffResourceState={(resource) => getLocalizedDiffResourceState(resource)}
+				getDiffResourceState={(resource) => getLocalizedDiffResourceState(resource, key => lang.t(key))}
 				getHistoryChangeSummary={(entry) =>
 					getHistoryChangeSummary(entry) || formatActionCardTitle(card.title)
 				}

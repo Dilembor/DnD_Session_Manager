@@ -7,7 +7,7 @@ import {
 import { DraggableList, useHashItemSelection } from "../../../../shared/ui/index.js";
 import { lang, makeDomId } from "../../../../shared/lib/index.js";
 import { matchesHistoryTargetId } from "../../../../entities/history/index.js";
-import TodoSection from "./TodoSection.tsx";
+import { TodoSection } from "../../../../features/session-editor/ui/index.js";
 
 interface SessionEntityListItem {
 	collapsed?: boolean;
