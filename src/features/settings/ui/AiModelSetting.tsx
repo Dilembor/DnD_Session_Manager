@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPreferredAiModel, lang, rememberAiModel } from "../../../shared/lib/index.js";
-import { Button, Select, TextInput } from "../../../shared/ui/index.js";
+import { Button, Icon, Select, TextInput } from "../../../shared/ui/index.js";
 import { connectionsApi as api, type Connection, type ListedModel, type ModelOptions } from "../api/connectionsApi.ts";
 import ConnectionEditor, { type Execute } from "./ConnectionEditor.tsx";
 import OllamaContextSetting from "./OllamaContextSetting.tsx";
@@ -78,29 +78,37 @@ function ConnectionCard({ item, execute, onEdit, error, count, selected }: {
 	count: number;
 	selected: string;
 }) {
+	const [more, setMore] = useState(false);
 	const [remote, setRemote] = useState("");
 	return (
 		<div className="AiManager__card">
 			<div className="AiManager__row">
 				<strong>{item.name}</strong>
-				<small>{!item.enabled ? lang.t("Disabled") : lang.t("{count} models", { count })}</small>
+				<small className="AiManager__status" data-state={!item.enabled ? "off" : error ? "error" : "on"}>
+					{lang.t(!item.enabled ? "Disabled" : error ? "Connection error" : "Enabled")}
+					{item.enabled && " · " + lang.t("{count} models", { count })}
+				</small>
 			</div>
-			<small>{item.baseUrl || "Gemini"} · {lang.t(item.category === "cloud" ? "Cloud models" : "Local models")}</small>
+			<small>{item.baseUrl && item.baseUrl + " · "}{lang.t(item.category === "cloud" ? "Cloud models" : "Local models")}</small>
 			{item.enabled && error && <div role="alert">{lang.t(error)}</div>}
 			<div className="AiManager__actions">
 				<Button variant="ghost" onClick={onEdit}>{lang.t("Edit")}</Button>
-				<Button variant="ghost" onClick={() => execute(() => api.save({ ...item, enabled: !item.enabled }))}>
-					{lang.t(item.enabled ? "Disable" : "Enable")}
-				</Button>
 				{item.enabled && <Button variant="ghost" onClick={() => execute(async () => {
 					const result = await api.check(item.id);
 					if (result.error || !result.models.length) throw new Error(result.error || "No models found");
 				}, "Connection successful.")}>{lang.t("Test connection")}</Button>}
-				{item.type !== "gemini" && <Button variant="ghost" onClick={() => {
-					const active = item.models.some(model => model.id === selected);
-					if (window.confirm(lang.t(active ? "Remove this connection? Select another model before continuing."
-						: "Remove this connection from PRM?"))) execute(() => api.remove(item.id));
-				}}>{lang.t("Delete")}</Button>}
+				<Button variant="ghost" aria-expanded={more} aria-label={lang.t("More actions")}
+					onClick={() => setMore(!more)}>•••</Button>
+				{more && <>
+					<Button variant="ghost" onClick={() => execute(() => api.save({ ...item, enabled: !item.enabled }))}>
+						{lang.t(item.enabled ? "Disable" : "Enable")}
+					</Button>
+					{item.type !== "gemini" && <Button variant="ghost" onClick={() => {
+						const active = item.models.some(model => model.id === selected);
+						if (window.confirm(lang.t(active ? "Remove this connection? Select another model before continuing."
+							: "Remove this connection from PRM?"))) execute(() => api.remove(item.id));
+					}}>{lang.t("Delete")}</Button>}
+				</>}
 			</div>
 			{item.enabled && item.type === "openai" && <div className="SettingsModal__modelRow">
 				<TextInput placeholder={lang.t("Model ID")} aria-label={lang.t("Model ID")}
@@ -110,12 +118,22 @@ function ConnectionCard({ item, execute, onEdit, error, count, selected }: {
 					setRemote("");
 				}, "Model added. Open My models to test it.")}>{lang.t("Add model")}</Button>
 			</div>}
-			{item.enabled && item.type === "ollama" && <OllamaDownload connectionId={item.id} />}
+			{item.enabled && !error && item.type === "ollama" && <OllamaDownload connectionId={item.id} />}
 		</div>
 	);
 }
 
-export default function AiModelSetting() {
+export default function AiModelSetting({ children }: { children: React.ReactNode }) {
+	const [query, setQuery] = useState("");
+	const [openLibrary, setOpenLibrary] = useState(false);
+	const toolbar = useRef<HTMLDivElement>(null);
+	function switchTab(title: string, library = false) {
+		toolbar.current?.closest(".SettingsModal__content")?.scrollTo(0, 0);
+		setOpenLibrary(library);
+		setTab(title);
+		edit(null);
+		setMessage("");
+	}
 	const [tab, setTab] = useState("My models");
 	const [connections, setConnections] = useState<Connection[]>([]);
 	const [models, setModels] = useState<ListedModel[]>([]);
@@ -163,27 +181,29 @@ export default function AiModelSetting() {
 			setBusy(false);
 		}
 	};
+	const filter = query.trim().toLowerCase();
+	const visible = models.filter(model =>
+		[model.displayName, model.remoteId, model.connectionName].some(value => value?.toLowerCase().includes(filter)));
 	return (
 		<fieldset className="AiManager" disabled={busy} aria-busy={busy}>
-			<div className="AiManager__row AiManager__toolbar">
+			<div ref={toolbar} className="AiManager__row AiManager__toolbar">
 				<div className="AiManager__actions">
-					{["My models", "AI connections", "Catalog"].map(title => (
+					{["My models", "AI connections", "Catalog", "Prompts"].map(title => (
 						<Button key={title} aria-pressed={title === tab} variant={title === tab ? "primary" : "ghost"}
-							onClick={() => { setTab(title); edit(null); setMessage(""); }}>{lang.t(title)}</Button>
+							onClick={() => switchTab(title)}>{lang.t(title)}</Button>
 					))}
 				</div>
-				<Button variant="ghost" aria-label={lang.t("Refresh")} title={lang.t("Refresh")} onClick={() => { setMessage(""); void refresh(); }}>
+				{tab !== "Prompts" && <Button variant="ghost" aria-label={lang.t("Refresh")} title={lang.t("Refresh")} onClick={() => { setMessage(""); void refresh(); }}>
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 						<path d="M20 10a8.5 8.5 0 1 0 0 5M20 4v6h-6" />
 					</svg>
-					<span>{lang.t("Refresh")}</span>
-				</Button>
+				</Button>}
 			</div>
 			{(busy || message) && <small role="status">{lang.t(busy ? "Loading..." : message)}</small>}
-			{tab === "Catalog" ? <ModelLibrary key="catalog" connections={connections} models={models} /> : tab === "AI connections" ? <>
+			{tab === "Prompts" ? children : tab === "Catalog" ? <ModelLibrary initialLibrary={openLibrary} key="catalog" connections={connections} models={models} /> : tab === "AI connections" ? <>
 				{editing !== null ? <ConnectionEditor initial={connections.find(item => item.id === editing)}
 					execute={execute} close={() => edit(null)} /> : <>
-					<Button onClick={() => edit("")}>{lang.t("Add connection")}</Button>
+					<Button className="AiManager__add" onClick={() => edit("")}>+ {lang.t("Add connection")}</Button>
 					{connections.map(item => (
 						<ConnectionCard key={item.id} item={item} onEdit={() => edit(item.id)} execute={execute}
 							error={errors.get(item.id)} count={models.filter(model => model.connectionId === item.id).length}
@@ -194,14 +214,21 @@ export default function AiModelSetting() {
 				{!busy && selected && !models.some(item => item.name === selected) &&
 					<div role="alert">{lang.t("Selected model unavailable. Refresh the model list.")}</div>}
 				{!busy && !models.length && <small>{lang.t("No models found. Add or check a connection.")}</small>}
+				<TextInput type="search" aria-label={lang.t("Search models")} placeholder={lang.t("Search models")}
+					value={query} onChange={event => setQuery(event.target.value)} />
+				{filter && !visible.length && <small role="status">{lang.t("No matching models")}</small>}
+				<ModelLibrary key="library" connections={connections} models={models} onOpen={() => switchTab("Catalog", true)} />
 				{connections.map(item => {
-					const group = models.filter(model => model.connectionId === item.id);
-					if (!group.length) return null;
-					return <div className="AiManager__card" key={item.id}>
-						<strong>{item.name}</strong>
+					const group = visible.filter(model => model.connectionId === item.id);
+					if (!group.length) return !filter && item.enabled && errors.get(item.id) ?
+						<Button key={item.id} variant="ghost" onClick={() => switchTab("AI connections")}>
+							{item.name} · {lang.t("Connection error")} →
+						</Button> : null;
+					return <details className="AiManager__models" key={item.id} open>
+						<summary>{item.name} · {group.length}</summary>
 						{group.map(model => (
 							<div key={model.name}>
-								<div className="AiManager__row">
+								<div className="AiManager__row AiManager__model" data-selected={selected === model.name}>
 									<label className="AiManager__choice">
 										<input type="radio" name="preferred-ai-model" checked={selected === model.name}
 											onChange={() => {
@@ -210,17 +237,18 @@ export default function AiModelSetting() {
 												window.dispatchEvent(new CustomEvent("prm:ai-model-changed", { detail: model.name }));
 											}} />
 										{model.displayName}
+										{selected === model.name && <small>{lang.t("Active")}</small>}
 									</label>
-									<Button variant="ghost" onClick={() => edit(editing === model.name ? null : model.name)}>
-										{lang.t("Configure")}
+									<Button variant="ghost" title={lang.t("Configure")} aria-label={lang.t("Configure") + " · " + model.displayName}
+										aria-expanded={editing === model.name} onClick={() => edit(editing === model.name ? null : model.name)}>
+										<Icon name="settings" size={16} />
 									</Button>
 								</div>
 								{editing === model.name && <ModelEditor model={model} connection={item} execute={execute} close={() => edit(null)} />}
 							</div>
 						))}
-					</div>;
+					</details>;
 				})}
-				<ModelLibrary key="library" connections={connections} models={models} libraryOnly />
 			</>}
 		</fieldset>
 	);

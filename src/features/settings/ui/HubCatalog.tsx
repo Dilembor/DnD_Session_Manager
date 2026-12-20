@@ -133,6 +133,10 @@ export default function HubCatalog({ folders, start }: {
 			<Button onClick={() => void search(query)}>{lang.t("Search")}</Button>
 		</div>
 		{busy && <Button variant="ghost" onClick={() => { controller.current?.abort(); setBusy(false); }}>{lang.t("Cancel")}</Button>}
+		{!busy && !error && !page && !info && <div className="AiLibrary__empty">
+			<strong>{lang.t("Find a GGUF model")}</strong>
+			<small>{lang.t("Enter a model name, repository or Hugging Face URL.")}</small>
+		</div>}
 		{error && <div role="alert">{lang.t(error)}</div>}
 		{info ? <>
 			{page && <Button variant="ghost" onClick={() => setInfo(undefined)}>{lang.t("Back to results")}</Button>}

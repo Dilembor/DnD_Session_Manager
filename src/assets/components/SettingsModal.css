@@ -183,6 +183,92 @@
 	overflow-wrap: anywhere;
 }
 
+.AiManager__toolbar {
+	position: sticky;
+	top: 0;
+	z-index: 3;
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+}
+
+.AiManager__toolbar .AiManager__actions { gap: var(--space-4); }
+.AiManager__toolbar > .Button { border: none; padding: 6px; min-width: 32px; }
+.AiManager__add { justify-self: end; }
+.AiManager__status::before { content: "● "; }
+.AiManager__status[data-state="on"]::before { color: #62bc89; }
+
+.AiManager [role="alert"],
+.AiManager small.AiLibrary__warning,
+.AiManager small[data-state="error"] {
+	color: var(--text-bright);
+}
+
+.AiManager [role="alert"] {
+	border-inline-start: 3px solid var(--accent);
+	background: color-mix(in srgb, var(--accent) 10%, transparent);
+	border-radius: var(--radius-sm);
+	padding: var(--space-2) var(--space-3);
+}
+
+.AiManager small[data-state="error"]::before,
+.AiLibrary__warning::before,
+.AiManager [role="alert"]::before {
+	content: "⚠ ";
+	color: var(--accent);
+}
+
+.AiManager__models,
+.AiLibrary__item {
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--border);
+}
+
+.AiManager__models > summary {
+	font-weight: 600;
+	cursor: pointer;
+	padding-block: 6px;
+}
+
+.AiManager__models > summary::marker { color: var(--accent); }
+.AiManager__model { flex-wrap: nowrap; border-radius: var(--radius-sm); }
+.AiManager__model:hover { background: var(--panel-soft); }
+.AiManager__model[data-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.AiManager__model .AiManager__choice { min-height: 38px; min-width: 0; padding-left: 6px; }
+.AiManager__model .AiManager__choice small { margin-left: auto; color: var(--text-bright); }
+.AiManager__model .Button {
+	min-height: 32px;
+	min-width: 32px;
+	padding: 6px;
+	border: none;
+	color: var(--muted);
+}
+.AiManager__model .Button:is(:hover, [aria-expanded="true"]) { color: var(--accent); }
+
+.AiLibrary__link,
+.AiManager__expand {
+	background: none;
+	border: none;
+	color: var(--text-bright);
+	cursor: pointer;
+	padding: 0;
+	justify-self: start;
+	font-size: .84rem;
+}
+.AiLibrary__link:hover,
+.AiManager__expand:hover { text-decoration: underline; }
+.AiLibrary__empty {
+	display: grid;
+	text-align: center;
+	gap: var(--space-2);
+	padding-block: 4rem;
+}
+
+.AiLibrary__item > summary .AiLibrary__heading { display: inline-flex; }
+.AiLibrary__item > summary small { margin-top: 4px; font-weight: 400; }
+.SettingsModal__field[data-expanded="true"] .SettingsModal__promptField,
+.SettingsModal__field[data-expanded="true"] .MarkdownView { min-height: 40vh; }
+
 .AiManager__card {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -237,6 +323,7 @@
 	gap: var(--space-4);
 }
 
+.AiManager__toolbar .AiManager__actions .Button,
 .AiLibrary__tabs .Button {
 	padding: 0 0 var(--space-2);
 	background: none;
@@ -246,6 +333,7 @@
 	color: var(--muted);
 }
 
+.AiManager__toolbar .AiManager__actions .Button:is([aria-pressed="true"], :hover),
 .AiLibrary__tabs .Button[aria-pressed="true"],
 .AiLibrary__tabs .Button:hover {
 	color: var(--text-bright);
@@ -780,7 +868,6 @@
 	.AiManager__toolbar,
 	.AiManager__toolbar .AiManager__actions { gap: 4px; }
 	.AiManager__toolbar .Button { padding-inline: 7px; }
-	.AiManager__toolbar .Button svg + span { display: none; }
 	.AiManager__toolbar .Button:has(svg) { min-width: 36px; }
 	.SettingsModal__modal .SettingsModal__layout { height: min(75dvh, calc(100dvh - 140px)); }
 	.SettingsModal__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); }

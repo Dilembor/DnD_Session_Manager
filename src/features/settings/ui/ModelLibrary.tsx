@@ -27,9 +27,14 @@ function LibraryItem({ file, act, models, connections }: Sources & { file: Libra
 	const provider = connections.find(item => item.id === target && item.enabled);
 	const candidates = models.filter(item => item.connectionId === target);
 	const linked = file.links.map(link => models.find(item => item.name === link.modelId));
-	return <div className="AiManager__card AiLibrary__item">
-		<ModelHeading file={file} />
-		<small>{bytes(file.size)} · {lang.t("Files")} · {file.files.length} · {lang.t(file.managed ? "Managed download" : "External file")}</small>
+	return <details className="AiLibrary__item">
+		<summary>
+			<ModelHeading file={file} />
+			<small>{bytes(file.size)} · {lang.t("Files")} · {file.files.length} · {lang.t(file.managed ? "Managed download" : "External file")}</small>
+			{linked.map((item, i) => <small className={item ? undefined : "AiLibrary__warning"} key={file.links[i].modelId}>
+				{item ? item.connectionName + " · " + item.displayName : lang.t("Linked model unavailable")}
+			</small>)}
+		</summary>
 		<details>
 			<summary>{lang.t("File details")}</summary>
 			<small>{file.location}</small>
@@ -39,9 +44,6 @@ function LibraryItem({ file, act, models, connections }: Sources & { file: Libra
 				<small> SHA-256 · {file.hashes[i]}</small>
 			</div>)}
 		</details>
-		{linked.map((item, i) => <small key={file.links[i].modelId}>
-			{item ? item.connectionName + " · " + item.displayName : lang.t("Linked model unavailable")}
-		</small>)}
 		{!file.available ? <>
 			<div role="alert">{lang.t("File not found.")}</div>
 			<div className="SettingsModal__modelRow">
@@ -98,11 +100,11 @@ function LibraryItem({ file, act, models, connections }: Sources & { file: Libra
 				}
 			}}>{lang.t("Delete from disk")}</Button>}
 		</div>
-	</div>;
+	</details>;
 }
 
-export default function ModelLibrary({ models, connections, libraryOnly = false }: Sources & { libraryOnly?: boolean }) {
-	const [catalog, setCatalog] = useState(!libraryOnly);
+export default function ModelLibrary({ models, connections, initialLibrary, onOpen }: Sources & { initialLibrary?: boolean; onOpen?: () => void }) {
+	const [catalog, setCatalog] = useState(!initialLibrary);
 	const [data, setData] = useState<LibraryState>({ jobs: [], folders: [], files: [] });
 	const [path, setPath] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -143,7 +145,9 @@ export default function ModelLibrary({ models, connections, libraryOnly = false 
 		} finally { setBusy(false); }
 	};
 	return <fieldset ref={library} className="AiManager AiLibrary" disabled={busy} aria-busy={busy}>
-		{libraryOnly ? <strong>{lang.t("GGUF library")} · {data.files.length}</strong> : <div className="AiManager__actions AiLibrary__tabs">
+		{onOpen ? <button type="button" className="AiLibrary__link" onClick={onOpen}>
+			{lang.t("GGUF library")} · {data.files.length} →
+		</button> : <div className="AiManager__actions AiLibrary__tabs">
 			<Button aria-pressed={catalog} variant={catalog ? "primary" : "ghost"} onClick={() => setCatalog(true)}>Hugging Face</Button>
 			<Button aria-pressed={!catalog} variant={catalog ? "ghost" : "primary"} onClick={() => setCatalog(false)}>
 				{lang.t("GGUF library")} · {data.files.length}
@@ -171,7 +175,7 @@ export default function ModelLibrary({ models, connections, libraryOnly = false 
 				<Button variant="ghost" onClick={() => act(() => api.control(job.file.id, "cancel"))}>{lang.t("Cancel")}</Button>
 			</div>
 		</div>)}
-		{catalog ? <HubCatalog folders={data.folders} start={(info, name, folder) => act(async () => {
+		{onOpen ? null : catalog ? <HubCatalog folders={data.folders} start={(info, name, folder) => act(async () => {
 			await api.download(info, name, folder);
 			setCatalog(false);
 		})} /> : <>
