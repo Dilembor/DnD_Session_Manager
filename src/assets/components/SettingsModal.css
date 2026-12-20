@@ -192,7 +192,11 @@
 }
 
 .AiManager__toolbar .AiManager__actions { gap: var(--space-4); }
-.AiManager__toolbar > .Button { border: none; padding: 6px; min-width: 32px; }
+.AiManager__refresh.Button {
+	width: var(--control-h-sm);
+	padding: 0;
+	margin-bottom: var(--space-2);
+}
 .AiManager__add { justify-self: end; }
 .AiManager__status::before { content: "● "; }
 .AiManager__status[data-state="on"]::before { color: #62bc89; }
@@ -896,4 +900,62 @@
 	.SettingsModal__inlineActions .Button {
 		width: 100%;
 	}
+}
+
+.SettingsModal__layout[hidden] { display: none; }
+
+.SettingsModal__modal .Modal__header_actions > .Modal__close { order: 1; }
+
+.SettingsModal__helpButton.Button {
+	width: var(--control-h-sm);
+	padding: 0;
+	color: var(--muted);
+}
+
+.SettingsModal__helpButton.Button:is(:hover, [aria-expanded="true"]) {
+	color: var(--accent);
+	border-color: color-mix(in srgb, var(--accent), var(--border) 55%);
+	background: color-mix(in srgb, var(--accent), transparent 90%);
+}
+
+.SettingsModal__help {
+	display: grid;
+	gap: var(--space-4);
+	height: min(68vh, 640px);
+	overflow-y: auto;
+	padding-right: var(--space-2);
+	line-height: 1.5;
+}
+
+.SettingsModal__help :is(header, section) {
+	padding: var(--space-4);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-2);
+}
+
+.SettingsModal__help header {
+	border-color: color-mix(in srgb, var(--accent), var(--border) 55%);
+	background: color-mix(in srgb, var(--accent), transparent 94%);
+}
+
+.SettingsModal__help :is(h4, h5, dl, p, dd) { margin: 0; }
+.SettingsModal__help h4 { font-size: 1.08rem; margin-bottom: var(--space-2); }
+.SettingsModal__help h5 { font-size: .96rem; }
+.SettingsModal__help dt { color: var(--accent); font-weight: 600; }
+.SettingsModal__help dl > div {
+	display: grid;
+	grid-template-columns: 25% minmax(0, 1fr);
+	gap: var(--space-3);
+	padding-top: var(--space-3);
+	overflow-wrap: anywhere;
+}
+.SettingsModal__help dl > div + div {
+	border-top: 1px solid var(--border);
+	margin-top: var(--space-3);
+}
+.SettingsModal__help + .SettingsModal__footer { justify-content: flex-end; }
+
+@media (max-width: 640px) {
+	.SettingsModal__help dl > div { grid-template-columns: 1fr; gap: var(--space-1); }
 }

@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useCallback, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import AiSettingsHelp from "./AiSettingsHelp.tsx";
 import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
 import type {
 	DatabaseUpdateState,
@@ -1204,6 +1206,13 @@ export default function SettingsModalView({
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
 	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
+	const helpId = useId();
+	const [helpOpen, setHelpOpen] = useState(false);
+	const [header, setHeader] = useState<Element | null>(null);
+	const findHeader = useCallback((node: HTMLDivElement | null) => {
+		setHeader(node?.closest(".SettingsModal__modal")?.querySelector(".Modal__header_actions") ?? null);
+	}, []);
+	const helpLabel = lang.t(helpOpen ? "Hide AI settings help" : "Show AI settings help");
 	const sections: Array<{ id: SettingsSection; label: string }> = [
 		{ id: "general", label: "General" },
 		{ id: "campaign", label: "Campaign" },
@@ -1211,7 +1220,19 @@ export default function SettingsModalView({
 		{ id: "storage", label: "Data & history" },
 	];
 	return (
-		<div className="SettingsModal">
+		<div className="SettingsModal" ref={findHeader}>
+			{activeSection === "ai" && header && createPortal(
+				<Button variant="ghost" size={Button.SIZES.SMALL} icon="help"
+					className="SettingsModal__helpButton" title={helpLabel} aria-label={helpLabel}
+					aria-controls={helpId} aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)} />,
+				header,
+			)}
+			{helpOpen && <>
+				<AiSettingsHelp id={helpId} />
+				<div className="SettingsModal__footer">
+					<Button variant="primary" onClick={() => setHelpOpen(false)}>{lang.t("Back to AI settings")}</Button>
+				</div>
+			</>}
 			{notification && (
 				<Notification message={notification} onClose={onNotificationClose} />
 			)}
@@ -1227,7 +1248,7 @@ export default function SettingsModalView({
 					onCancel={databaseUpdate.onDismissReloadPrompt}
 				/>
 			)}
-			<div className="SettingsModal__layout">
+			<div className="SettingsModal__layout" hidden={helpOpen}>
 				<nav className="SettingsModal__navigation" aria-label={lang.t("Settings")}>
 					{sections.map((section) => (
 						<Button key={section.id} variant={activeSection === section.id ? "primary" : "ghost"} onClick={() => setActiveSection(section.id)} aria-pressed={activeSection === section.id}>
@@ -1251,9 +1272,9 @@ export default function SettingsModalView({
 			</div>
 				</div>
 			</div>
-			<div className="SettingsModal__footer">
+			{!helpOpen && <div className="SettingsModal__footer">
 				<span>{lang.t("Changes save automatically")}</span>
-			</div>
+			</div>}
 		</div>
 	);
 }

@@ -193,7 +193,8 @@ export default function AiModelSetting({ children }: { children: React.ReactNode
 							onClick={() => switchTab(title)}>{lang.t(title)}</Button>
 					))}
 				</div>
-				{tab !== "Prompts" && <Button variant="ghost" aria-label={lang.t("Refresh")} title={lang.t("Refresh")} onClick={() => { setMessage(""); void refresh(); }}>
+				{tab !== "Prompts" && <Button variant="ghost" size={Button.SIZES.SMALL} className="AiManager__refresh"
+					aria-label={lang.t("Refresh")} title={lang.t("Refresh")} onClick={() => { setMessage(""); void refresh(); }}>
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 						<path d="M20 10a8.5 8.5 0 1 0 0 5M20 4v6h-6" />
 					</svg>
