@@ -241,7 +241,7 @@ export default function Sidebar({
 		});
 	};
 
-	const handleOpenSettings = () => {
+	const handleOpenSettingsModal = (initialAi = false) => {
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		void openModal({
@@ -252,10 +252,18 @@ export default function Sidebar({
 			children: (
 				<SidebarSettingsModalContent
 					onCancel={() => closeModal()}
+					initialAi={initialAi}
 				/>
 			),
 		});
 	};
+
+	const handleOpenSettings = () => handleOpenSettingsModal();
+	useEffect(() => {
+		const open = () => handleOpenSettingsModal(true);
+		window.addEventListener("prm:manage-ai", open);
+		return () => window.removeEventListener("prm:manage-ai", open);
+	}, [handleOpenSettingsModal]);
 
 	const handleCampaignClick = (campaignSlug: string) => {
 		setIsSidebarPinnedOpen(false);

@@ -80,10 +80,12 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 }
 
 export function SidebarSettingsModalContent({
+	initialAi,
 	onCancel,
 }: Omit<SettingsModalContentProps, "runtime">) {
 	const runtime = useSidebarSettingsModalRuntime();
 	return createElement(SidebarConfiguredSettingsModalContent, {
+		initialAi,
 		onCancel,
 		runtime,
 	});

@@ -38,6 +38,7 @@ export interface SettingsModalRuntime {
 }
 
 export interface SettingsModalContentProps {
+	initialAi?: boolean;
 	onCancel: () => void;
 	runtime: SettingsModalRuntime;
 }

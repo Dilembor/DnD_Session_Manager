@@ -503,7 +503,7 @@ export default function AiChatComposerV2({
 
 	const modelPillLabel = isGenerateImageAction
 		? currentImageModelInfo?.name || selectedImageModel || lang.t("No models found")
-		: currentModelInfo?.name || selectedModel || lang.t("AI model");
+		: currentModelInfo?.name || lang.t(selectedModel ? "Model unavailable" : "AI model");
 
 	return (
 		<div className={`AiChatComposerV2 ${isImageMode ? "is-image-mode" : ""}`}>

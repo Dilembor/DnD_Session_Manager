@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useCallback, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import AiSettingsHelp from "./AiSettingsHelp.tsx";
 import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
 import type {
 	DatabaseUpdateState,
@@ -105,6 +107,7 @@ export interface SettingsDatabaseUpdateViewProps {
 }
 
 export interface SettingsModalViewProps {
+	initialAi?: boolean;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
 	scope: SettingsScopeViewProps;
@@ -358,6 +361,13 @@ function SettingsAiGroup({
 	onImagePromptChange,
 	EditableField,
 }: SettingsAiGroupProps) {
+	const [expanded, setExpanded] = useState("");
+	const toggle = (field: string) => (
+		<button type="button" className="AiManager__expand" aria-expanded={expanded === field}
+			onClick={() => setExpanded(expanded === field ? "" : field)}>
+			{lang.t(expanded === field ? "Collapse editor" : "Expand editor")}
+		</button>
+	);
 	return (
 		<div className="SettingsModal__group SettingsModal__subsection SettingsModal__section_ai">
 			{status === "saving" && (
@@ -366,8 +376,11 @@ function SettingsAiGroup({
 					</span>
 			)}
 			<div className="SettingsModal__promptGrid">
-				<label className="SettingsModal__field">
-					<span className="SettingsModal__label">{lang.t("AI base prompt")}</span>
+				<div className="SettingsModal__field" data-expanded={expanded === "base"}>
+					<div className="AiManager__row">
+						<span className="SettingsModal__label">{lang.t("AI base prompt")}</span>
+						{toggle("base")}
+					</div>
 					<div className="SettingsModal__hint">
 						{isGlobalScope
 							? lang.t("These instructions are added to every future AI request.")
@@ -390,12 +403,13 @@ function SettingsAiGroup({
 						}
 						disabled={false}
 					/>
-				</label>
+				</div>
 
-				<label className="SettingsModal__field">
-					<span className="SettingsModal__label">
-						{lang.t("Image prompt base style")}
-					</span>
+				<div className="SettingsModal__field" data-expanded={expanded === "image"}>
+					<div className="AiManager__row">
+						<span className="SettingsModal__label">{lang.t("Image prompt base style")}</span>
+						{toggle("image")}
+					</div>
 					<div className="SettingsModal__hint">
 						{isGlobalScope
 							? lang.t(
@@ -420,7 +434,7 @@ function SettingsAiGroup({
 						}
 						disabled={false}
 					/>
-				</label>
+				</div>
 			</div>
 		</div>
 	);
@@ -1117,40 +1131,40 @@ function SettingsScopedGroup({
 	storage: SettingsStorageViewProps;
 	databaseUpdate: SettingsDatabaseUpdateViewProps;
 } & SettingsModalCompositionSlots) {
+	const scopePicker = (
+		<label className="SettingsModal__field SettingsModal__scope">
+			<span className="SettingsModal__label">{lang.t("Apply to")}</span>
+			<Select
+				aria-label={lang.t("Apply to")}
+				value={scope.selectedScope}
+				onChange={(event) => scope.onScopeChange(event.target.value)}
+			>
+				<option value={GLOBAL_SETTINGS_SCOPE}>
+					{lang.t("Global settings")}
+				</option>
+				{scope.campaigns.length === 0 && (
+					<option value="">{lang.t("No campaigns")}</option>
+				)}
+				{scope.campaigns.map((campaign) => (
+					<option key={campaign.slug} value={campaign.slug}>
+						{campaign.name}
+					</option>
+				))}
+			</Select>
+		</label>
+	);
+	if (activeSection === "ai") {
+		return <AiModelSetting>
+			{scopePicker}
+			<SettingsAiGroup {...ai} EditableField={EditableField} />
+		</AiModelSetting>;
+	}
 	return (
 		<div className="SettingsModal__group SettingsModal__section">
 			<div className="SettingsModal__sectionHeader">
-				<h3>
-					{lang.t(
-						activeSection === "ai"
-							? "AI settings"
-							: activeSection === "storage"
-								? "Data & history"
-								: "Campaign settings",
-					)}
-				</h3>
+				<h3>{lang.t(activeSection === "storage" ? "Data & history" : "Campaign settings")}</h3>
 			</div>
-			{activeSection === "ai" && <AiModelSetting />}
-			<label className="SettingsModal__field SettingsModal__scope">
-				<span className="SettingsModal__label">{lang.t("Apply to")}</span>
-				<Select
-					aria-label={lang.t("Apply to")}
-					value={scope.selectedScope}
-					onChange={(event) => scope.onScopeChange(event.target.value)}
-				>
-					<option value={GLOBAL_SETTINGS_SCOPE}>
-						{lang.t("Global settings")}
-					</option>
-					{scope.campaigns.length === 0 && (
-						<option value="">{lang.t("No campaigns")}</option>
-					)}
-					{scope.campaigns.map((campaign) => (
-						<option key={campaign.slug} value={campaign.slug}>
-							{campaign.name}
-						</option>
-					))}
-				</Select>
-			</label>
+			{scopePicker}
 
 			<div hidden={activeSection !== "campaign"}>
 			<div className="SettingsModal__group SettingsModal__subsection">
@@ -1170,9 +1184,6 @@ function SettingsScopedGroup({
 
 			<SettingsSourcesGroup {...sources} />
 			</div>
-			<div hidden={activeSection !== "ai"}>
-			<SettingsAiGroup {...ai} EditableField={EditableField} />
-			</div>
 			<div hidden={activeSection !== "storage"}>
 			<SettingsStorageGroup {...storage} />
 			<SettingsDatabaseUpdateGroup {...databaseUpdate} />
@@ -1182,6 +1193,7 @@ function SettingsScopedGroup({
 }
 
 export default function SettingsModalView({
+	initialAi,
 	notification,
 	general,
 	scope,
@@ -1193,7 +1205,14 @@ export default function SettingsModalView({
 	onNotificationClose,
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
-	const [activeSection, setActiveSection] = useState<SettingsSection>("general");
+	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
+	const helpId = useId();
+	const [helpOpen, setHelpOpen] = useState(false);
+	const [header, setHeader] = useState<Element | null>(null);
+	const findHeader = useCallback((node: HTMLDivElement | null) => {
+		setHeader(node?.closest(".SettingsModal__modal")?.querySelector(".Modal__header_actions") ?? null);
+	}, []);
+	const helpLabel = lang.t(helpOpen ? "Hide AI settings help" : "Show AI settings help");
 	const sections: Array<{ id: SettingsSection; label: string }> = [
 		{ id: "general", label: "General" },
 		{ id: "campaign", label: "Campaign" },
@@ -1201,7 +1220,19 @@ export default function SettingsModalView({
 		{ id: "storage", label: "Data & history" },
 	];
 	return (
-		<div className="SettingsModal">
+		<div className="SettingsModal" ref={findHeader}>
+			{activeSection === "ai" && header && createPortal(
+				<Button variant="ghost" size={Button.SIZES.SMALL} icon="help"
+					className="SettingsModal__helpButton" title={helpLabel} aria-label={helpLabel}
+					aria-controls={helpId} aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)} />,
+				header,
+			)}
+			{helpOpen && <>
+				<AiSettingsHelp id={helpId} />
+				<div className="SettingsModal__footer">
+					<Button variant="primary" onClick={() => setHelpOpen(false)}>{lang.t("Back to AI settings")}</Button>
+				</div>
+			</>}
 			{notification && (
 				<Notification message={notification} onClose={onNotificationClose} />
 			)}
@@ -1217,7 +1248,7 @@ export default function SettingsModalView({
 					onCancel={databaseUpdate.onDismissReloadPrompt}
 				/>
 			)}
-			<div className="SettingsModal__layout">
+			<div className="SettingsModal__layout" hidden={helpOpen}>
 				<nav className="SettingsModal__navigation" aria-label={lang.t("Settings")}>
 					{sections.map((section) => (
 						<Button key={section.id} variant={activeSection === section.id ? "primary" : "ghost"} onClick={() => setActiveSection(section.id)} aria-pressed={activeSection === section.id}>
@@ -1241,9 +1272,9 @@ export default function SettingsModalView({
 			</div>
 				</div>
 			</div>
-			<div className="SettingsModal__footer">
+			{!helpOpen && <div className="SettingsModal__footer">
 				<span>{lang.t("Changes save automatically")}</span>
-			</div>
+			</div>}
 		</div>
 	);
 }

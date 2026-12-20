@@ -139,11 +139,11 @@ export interface OllamaMemory {
 export const settingsApi = {
 	getOllamaMemory: (model: string) =>
 		request<OllamaMemory>("/settings/ollama-memory?model=" + encodeURIComponent(model)),
-	async downloadOllamaModel(model: string, signal: AbortSignal, onProgress: (percent: number) => void) {
+	async downloadOllamaModel(connectionId: string, model: string, signal: AbortSignal, onProgress: (percent: number) => void) {
 		const response = await fetch("/api/settings/ollama-models", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ model }),
+			body: JSON.stringify({ connectionId, model }),
 			signal,
 		});
 		if (!response.ok) throw new Error((await response.json()).error);
@@ -165,10 +165,6 @@ export const settingsApi = {
 			}
 		}
 	},
-	listOllamaModels: () => request<{
-		models: OllamaModel[];
-		error?: string;
-	}>("/settings/ollama-models"),
 	getSettings: (): Promise<SettingsPayload | null> => request("/settings"),
 	updateSettings: (
 		payload: SettingsPayload,

@@ -97,9 +97,9 @@ function resolveRequestedModelName(
 	if (cleaned && models.some((m) => m.name === cleaned)) {
 		return cleaned;
 	}
-	if (availableModels?.source === "ollama" || cleaned.startsWith("ollama/")) {
+	if (availableModels?.source || (cleaned && models.length)) {
 		const preferred = availableModels?.defaultModel;
-		if (preferred && models.some((m) => m.name === preferred) && !cleaned.startsWith("ollama/")) return preferred;
+		if (!cleaned && preferred && models.some(item => item.name === preferred)) return preferred;
 		throw createHttpError(availableModels?.error || "Selected model unavailable. Refresh the model list.", 400, "NO_MODELS_AVAILABLE");
 	}
 	if (availableModels?.defaultModel) {
@@ -121,7 +121,7 @@ function resolveRequestedModelName(
 
 function resolveModelMaxTokens(
 	availableModels: {
-		models?: Array<{ name?: string; inputTokenLimit?: unknown }>;
+		models?: Array<{ name?: string; inputTokenLimit?: unknown; adapter?: string }>;
 		defaultModel?: string;
 	} | null | undefined,
 	modelName: string,
@@ -132,7 +132,8 @@ function resolveModelMaxTokens(
 	const match = models.find((m) => m.name === modelName) ??
 		models.find((m) => m.name === availableModels?.defaultModel);
 	const limit = Number(match?.inputTokenLimit);
-	return Number.isFinite(limit) && limit > 0 ? limit : modelName.startsWith("ollama/") ? DEFAULT_OLLAMA_CONTEXT : 1000000;
+	if (Number.isFinite(limit) && limit > 0) return limit;
+	return match?.adapter && match.adapter !== "gemini" ? DEFAULT_OLLAMA_CONTEXT : 1000000;
 }
 
 function parseAssistantJsonOutput({
@@ -427,7 +428,7 @@ export function createAiChatCommands({
 	storage,
 	aiService,
 	geminiGateway,
-	ollamaGateway,
+	gatewayFor,
 	historyWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -460,7 +461,7 @@ export function createAiChatCommands({
 		}>;
 	} | null;
 	geminiGateway: AnyRecord;
-	ollamaGateway?: AnyRecord;
+	gatewayFor?: (model: string) => AnyRecord;
 	historyWriter: Parameters<typeof prepareChatActionCards>[0]["historyWriter"];
 	applyAiOperations: Parameters<typeof prepareChatActionCards>[0]["applyAiOperations"];
 	restoreAiResponseSnapshot: Parameters<
@@ -490,9 +491,7 @@ export function createAiChatCommands({
 }) {
 	const proposals = createProposalCache();
 	function textGateway(model: string) {
-		if (!model.startsWith("ollama/")) return geminiGateway;
-		if (!ollamaGateway) throw new Error("Ollama is unavailable.");
-		return ollamaGateway;
+		return model && gatewayFor ? gatewayFor(model) : geminiGateway;
 	}
 
 	async function listChats({ campaignSlug }: { campaignSlug: string }) {
@@ -678,7 +677,7 @@ export function createAiChatCommands({
 					availableModels as AnyRecord,
 					payload.model || chat.model,
 				);
-				if (modelName.startsWith("ollama/")) {
+				if (["ollama", "openai"].includes(String((availableModels as AnyRecord).source))) {
 					contextLength = resolveModelMaxTokens(availableModels as AnyRecord, modelName);
 				}
 			} catch {
@@ -743,6 +742,9 @@ export function createAiChatCommands({
 	}) {
 		signal?.throwIfAborted();
 		if (!(await isTextProviderConfigured(payload.model))) {
+			if (payload.model && gatewayFor) {
+				throw createHttpError("Selected model unavailable. Refresh the model list.", 400, "NO_MODELS_AVAILABLE");
+			}
 			throw createHttpError(
 				"Gemini API key is required.",
 				400,
@@ -862,6 +864,9 @@ export function createAiChatCommands({
 			payload.model || effectiveChat.model,
 		);
 		const gateway = textGateway(selectedModel);
+		const selectedDescriptor = availableModels.models?.find(item =>
+			(item as { name?: string }).name === selectedModel) as { adapter?: string } | undefined;
+		const externalText = ["ollama", "openai"].includes(String(selectedDescriptor?.adapter ?? availableModels.source));
 		const maxTokens = resolveModelMaxTokens(
 			availableModels as AnyRecord,
 			selectedModel,
@@ -927,7 +932,7 @@ export function createAiChatCommands({
 			},
 			{
 				chat: effectiveChat, modelName: selectedModel, responseLanguage,
-				contextLength: selectedModel.startsWith("ollama/") ? maxTokens : undefined,
+				contextLength: externalText ? maxTokens : undefined,
 			},
 		);
 
@@ -1161,7 +1166,7 @@ export function createAiChatCommands({
 			});
 		}
 
-		const isLocal = !useTools && selectedModel.startsWith("ollama/");
+		const isLocal = !useTools && externalText;
 		const generate = async (userPrompt: string) => {
 			const request = {
 				modelName: selectedModel, systemInstruction, useJsonResponse: true,

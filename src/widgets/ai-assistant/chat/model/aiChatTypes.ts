@@ -206,6 +206,8 @@ export interface AiCommandItem {
 }
 
 export interface AiModelOption {
+	category?: "local" | "cloud";
+	adapter?: string;
 	id: string;
 	name: string;
 	description: string;
