@@ -509,7 +509,9 @@ export default function Sidebar({
 							</div>
 						</Tooltip>
 						<span className="Sidebar__titleText">
-							{lang.t("Session notebook")}
+							<Tooltip content={<strong>Prepare, Roll, Memorize</strong>}>
+								PRM
+							</Tooltip>
 						</span>
 					</h1>
 					<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>

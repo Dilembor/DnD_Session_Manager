@@ -55,6 +55,7 @@ function EmptyState({
 	);
 	const content = (
 		<section className="MainContent__emptyState Panel">
+			<h1>PRM</h1>
 			<h2>{lang.t("Choose a campaign or create a new one")}</h2>
 			<p>{lang.t("The campaign menu is on the left.")}</p>
 			<ProjectGuide />
