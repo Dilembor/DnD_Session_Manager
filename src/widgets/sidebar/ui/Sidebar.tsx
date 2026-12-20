@@ -60,7 +60,6 @@ export interface SidebarProps {
 	isGalleryActive: boolean;
 	onSelectCampaign: (campaignSlug: string) => void;
 	onCreateCampaign: () => void;
-	onToggleCampaignStatus: (campaign: SidebarCampaign) => void;
 }
 
 export default function Sidebar({
@@ -72,7 +71,6 @@ export default function Sidebar({
 	isGalleryActive,
 	onSelectCampaign,
 	onCreateCampaign,
-	onToggleCampaignStatus,
 }: SidebarProps) {
 	const {
 		activeCampaignSlug: activeNavigationSlug,
@@ -551,7 +549,6 @@ export default function Sidebar({
 						onCreateCampaign();
 					}}
 					onSelectCampaign={handleCampaignClick}
-					onToggleCampaignStatus={onToggleCampaignStatus}
 					onReorder={handleCampaignGroupReorder}
 					onDrop={handleCampaignGroupDrop}
 				/>

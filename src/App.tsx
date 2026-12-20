@@ -71,7 +71,6 @@ import {
 	syncNavigationFromPath,
 } from "./app/model/index.js";
 import { useAppBootstrap } from "./app/model/useAppBootstrap.ts";
-import { useCampaignCompletionToggle } from "./app/model/useCampaignCompletionToggle.ts";
 import { useMobileSidebar } from "./app/model/useMobileSidebar.ts";
 import { useAppRuntimes } from "./app/model/useAppRuntimes.ts";
 import { useAppModifierKey } from "./app/model/useAppModifierKey.ts";
@@ -148,7 +147,6 @@ export default function App() {
 		currentTheme,
 		syncEvent,
 	});
-	const handleToggleCampaignStatus = useCampaignCompletionToggle(dispatch);
 	const openCreateCampaignModal = useCampaignCreationModal({
 		openModal,
 		closeModal,
@@ -236,7 +234,6 @@ export default function App() {
 								setMobileSidebarOpen(false);
 								openCreateCampaignModal();
 							}}
-							onToggleCampaignStatus={handleToggleCampaignStatus}
 						/>
 						<CampaignCreationContext.Provider value={openCreateCampaignModal}>
 							<MainContent />

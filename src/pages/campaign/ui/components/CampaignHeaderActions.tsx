@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import "../../../../assets/components/CampaignHeaderActions.css";
 
+import { useCampaignPageRuntime } from "../../model/CampaignPageRuntime.tsx";
 import { classNames, lang } from "../../../../shared/lib/index.js";
 import {
 	Button,
@@ -36,6 +37,7 @@ export default function CampaignHeaderActions({
 	redoTitle,
 	undoTitle,
 }: CampaignHeaderActionsProps) {
+	const { campaignCompleted, toggleCampaignCompletion } = useCampaignPageRuntime();
 	const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);
 	const headerActionsRef = useRef<HTMLDivElement>(null);
 
@@ -110,6 +112,18 @@ export default function CampaignHeaderActions({
 					}}
 				>
 					{lang.t("Import/export parts")}
+				</Button>
+				<Button
+					variant="ghost"
+					size={Button.SIZES.SMALL}
+					icon={campaignCompleted ? "undo" : "check"}
+					disabled={disabled}
+					onClick={() => {
+						closeActions();
+						void toggleCampaignCompletion();
+					}}
+				>
+					{campaignCompleted ? lang.t("Resume campaign") : lang.t("Complete campaign")}
 				</Button>
 				<Button
 					variant="danger"

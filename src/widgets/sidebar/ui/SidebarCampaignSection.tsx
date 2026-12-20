@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { KeyboardEvent } from "react";
 
 import { lang, makeDomId } from "../../../shared/lib/index.js";
 import {
@@ -8,7 +8,6 @@ import {
 	ListCard,
 	Tooltip,
 } from "../../../shared/ui/index.js";
-import { StatusBadge } from "../../../features/status-badge/index.js";
 import { makeHistoryTargetId } from "../../../entities/history/index.js";
 import {
 	getSidebarCampaignMonogram,
@@ -26,7 +25,6 @@ interface SidebarCampaignSectionProps {
 	onToggleCompleted: () => void;
 	onCreateCampaign: () => void;
 	onSelectCampaign: (campaignSlug: string) => void;
-	onToggleCampaignStatus: (campaign: SidebarCampaign) => void;
 	onReorder: (
 		group: SidebarCampaignGroup,
 		campaigns: SidebarCampaign[],
@@ -80,7 +78,6 @@ export default function SidebarCampaignSection({
 	onToggleCompleted,
 	onCreateCampaign,
 	onSelectCampaign,
-	onToggleCampaignStatus,
 	onReorder,
 	onDrop,
 }: SidebarCampaignSectionProps) {
@@ -127,13 +124,6 @@ export default function SidebarCampaignSection({
 										count: campaign.sessionCount || 0,
 									})}
 						</span>
-						<StatusBadge
-							completed={Boolean(campaign.completed)}
-							onClick={(event: MouseEvent<HTMLSpanElement>) => {
-								event.stopPropagation();
-								onToggleCampaignStatus(campaign);
-							}}
-						/>
 					</div>
 				</div>
 			</div>

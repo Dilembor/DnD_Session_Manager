@@ -8447,6 +8447,7 @@ await run(
 				"closeActions();",
 				"onExport();",
 				"onOpenPartialArchive();",
+				"void toggleCampaignCompletion();",
 				"onDelete();",
 			],
 			"Campaign header-action presentation and close-before-action order",
@@ -18895,6 +18896,8 @@ await run(
 		);
 		assertExportedInterfaceFragments(runtimeSource, "CampaignPageRuntime", [
 			"activeCampaign: unknown;",
+			"campaignCompleted: boolean;",
+			"toggleCampaignCompletion(): Promise<void>;",
 			"currentLanguage: string;",
 			"entityRefreshVersion: number;",
 			"navigateToCampaignList(): void;",
@@ -26557,7 +26560,6 @@ await run(
 		assertSourceTokensInOrder(
 			appSource,
 			[
-				"const handleToggleCampaignStatus = useCampaignCompletionToggle(dispatch);",
 				"const openCreateCampaignModal = useCampaignCreationModal({",
 				"openModal,",
 				"closeModal,",
