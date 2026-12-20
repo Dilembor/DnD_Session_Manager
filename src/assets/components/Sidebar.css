@@ -1,4 +1,7 @@
 .Sidebar {
+    --nav-gap: clamp(2px, 1.5dvh - 9px, 4px);
+    --nav-row: clamp(28px, 3.8dvh, 36px);
+    --nav-padding: clamp(6px, 4dvh - 23px, 14px);
     --text: var(--sidebar-title);
     --text-bright: var(--sidebar-title);
     --muted: var(--sidebar-text);
@@ -11,10 +14,10 @@
     z-index: 1100;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--nav-gap);
     width: var(--sidebar-expanded);
     height: 100dvh;
-    padding: var(--space-4) var(--space-3);
+    padding: var(--nav-padding) var(--space-3);
     background: var(--sidebar-bg);
     color: var(--sidebar-text);
     overflow-x: hidden;
@@ -36,46 +39,7 @@
 }
 
 .Sidebar__header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    padding-bottom: var(--space-3);
-}
-
-.Sidebar__title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    height: 48px;
-    min-height: 48px;
-    font: 600 20px/28px var(--font-heading);
-    color: var(--sidebar-title);
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.Sidebar__titleText {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.Sidebar__brandIcon {
-    display: grid;
-    place-items: center;
-    width: var(--size-8);
-    height: var(--size-8);
-    flex-shrink: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: var(--sidebar-brand-bg);
-    color: var(--sidebar-utility-text);
-}
-
-.Sidebar__brandIcon:focus-visible {
-    outline: 2px solid var(--sidebar-title);
-    outline-offset: 2px;
+    padding-bottom: var(--nav-gap);
 }
 
 .Sidebar__historyActions {
@@ -83,8 +47,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
+    height: min(32px, var(--nav-row));
+    min-height: min(32px, var(--nav-row));
     white-space: nowrap;
     overflow: hidden;
 }
@@ -101,8 +65,8 @@
 }
 
 .Sidebar__historyActions .Button {
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
+    height: min(32px, var(--nav-row));
+    min-height: min(32px, var(--nav-row));
     background: transparent;
     color: var(--sidebar-text);
 }
@@ -111,7 +75,7 @@
 .Sidebar__workspaceLinks {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--nav-gap);
 }
 
 .Sidebar__link {
@@ -119,7 +83,7 @@
     align-items: center;
     gap: var(--space-3);
     width: 100%;
-    height: var(--size-8);
+    height: min(32px, var(--nav-row));
     padding: var(--space-1) var(--space-1);
     border-radius: var(--radius-sm);
     color: var(--sidebar-text);
@@ -155,7 +119,7 @@
 .Sidebar__section {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
@@ -164,13 +128,17 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: 24px;
-    padding: var(--space-1) 0;
+    height: calc(16px + var(--nav-gap));
+    padding: 0;
     color: var(--sidebar-text);
     font: 700 10px/16px var(--font-body);
     text-transform: uppercase;
     white-space: nowrap;
     overflow: hidden;
+}
+
+:is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle {
+    border-bottom: 1px solid var(--accent);
 }
 
 .Sidebar__sectionTitle > span {
@@ -187,12 +155,12 @@
 .Sidebar__list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
 .Sidebar .ListCard {
-    height: 66px;
+    height: var(--nav-row);
     background: transparent;
     border-color: transparent;
     border-radius: var(--radius-sm);
@@ -208,32 +176,21 @@
 .Sidebar .ListCard__main {
     min-width: 0;
     height: 100%;
-    padding: var(--space-2);
+    padding: 0 var(--space-2);
 }
 
 .ListCard__sidebar_content {
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--space-3);
     min-width: 0;
     width: 100%;
-    height: 48px;
+    height: 100%;
     overflow: hidden;
 }
 
-.ListCard__sidebar_info {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-    width: 100%;
-    height: 48px;
-    transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
-}
-
 .Sidebar__campaignTitle {
+    transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -245,45 +202,6 @@
     font-size: 13px;
     line-height: 20px;
     color: var(--sidebar-title);
-}
-
-.Sidebar .ListCard__meta {
-    height: 24px;
-    font-size: 12px;
-    line-height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1);
-    width: 100%;
-    white-space: nowrap;
-}
-
-.Sidebar__campaignSessions {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.Sidebar .StatusBadge {
-    font-size: 10px;
-    line-height: 16px;
-    flex-shrink: 0;
-    padding: var(--space-0-5) var(--space-1-5);
-}
-
-.Sidebar .StatusBadge:not(.StatusBadge__done),
-.Sidebar .StatusBadge:not(.StatusBadge__done):hover {
-    color: var(--sidebar-utility-text);
-    background: var(--sidebar-utility-bg);
-    border-color: var(--sidebar-utility-bg);
-}
-
-.Sidebar .StatusBadge__done,
-.Sidebar .StatusBadge__done:hover {
-    color: var(--sidebar-title);
-    background: var(--sidebar-hover);
 }
 
 .Sidebar__campaignCompact {
@@ -312,18 +230,11 @@
     color: var(--sidebar-utility-text);
 }
 
-.Sidebar__campaignCompactMeta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    height: 18px;
-    font-size: 11px;
-    line-height: 1;
-    color: var(--sidebar-text);
-}
-
 .Sidebar__campaignStatusDot {
+    position: absolute;
+    top: calc(50% + 6px);
+    left: calc(50% + 10px);
+    box-shadow: 0 0 0 2px var(--sidebar-bg);
     width: 6px;
     height: 6px;
     border-radius: 50%;
@@ -340,8 +251,8 @@
 }
 
 .Sidebar .Button__create {
-    height: var(--size-9);
-    min-height: var(--size-9);
+    height: var(--nav-row);
+    min-height: var(--nav-row);
     font-size: 12px;
     background: transparent;
     color: var(--sidebar-text);
@@ -394,7 +305,7 @@
 .Sidebar__resource_list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
@@ -456,8 +367,8 @@
 }
 
 .Sidebar .Button__footer {
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
+    height: min(32px, var(--nav-row));
+    min-height: min(32px, var(--nav-row));
     font-size: 12px;
     background: var(--sidebar-utility-bg);
     color: var(--sidebar-utility-text);
@@ -517,7 +428,6 @@
     min-width: 0;
 }
 
-.Sidebar__title > .Tooltip__trigger,
 .Sidebar__historyActions > .Tooltip__trigger {
     display: inline-flex;
     flex-shrink: 0;
@@ -559,9 +469,21 @@
 }
 
 .Sidebar .DraggableList__handle {
-    right: 0;
+    top: 50%;
+    right: var(--space-1);
     left: auto;
-    transform: unset;
+    transform: translateY(-50%);
+    width: 24px;
+    border-radius: var(--radius-xs);
+}
+
+.Sidebar .DraggableList > div:hover .ListCard {
+    background: var(--sidebar-hover);
+    transform: none;
+}
+
+.Sidebar .DraggableList > div:hover .ListCard__main {
+    padding-right: var(--size-8);
 }
 
 @keyframes SidebarBackupLoaderSpin {
@@ -579,7 +501,7 @@
 @media (min-width: 767.02px) and (max-width: 1399.98px) {
     .Sidebar {
         width: var(--sidebar-collapsed);
-        padding: var(--space-4) var(--space-2);
+        padding: var(--nav-padding) var(--space-2);
         box-shadow: 0 0 0 rgba(0, 0, 0, 0);
         transition:
             width var(--anim-duration-normal) var(--anim-ease-standard),
@@ -589,7 +511,7 @@
 
     .Sidebar.Sidebar__hovered {
         width: var(--sidebar-expanded);
-        padding: var(--space-4) var(--space-3);
+        padding: var(--nav-padding) var(--space-3);
         box-shadow: 10px 0 30px color-mix(in srgb, var(--shadow-ink), transparent 65%);
     }
 
@@ -597,26 +519,11 @@
         position: absolute;
         inset: 0;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: var(--space-1);
         opacity: 0;
         pointer-events: none;
         transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__title {
-        justify-content: center;
-        gap: 0;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__titleText {
-        width: 0;
-        max-width: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
     }
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
@@ -647,6 +554,7 @@
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
         justify-content: center;
+        border-bottom: 0;
     }
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle > span {
@@ -666,6 +574,10 @@
         background: color-mix(in srgb, var(--sidebar-text), transparent 72%);
     }
 
+    .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle::after {
+        background: var(--accent);
+    }
+
     .Sidebar:not(.Sidebar__hovered) .Button__create {
         padding-inline: 0;
         gap: 0;
@@ -683,7 +595,7 @@
         padding-inline: var(--space-0-5);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .ListCard__sidebar_info {
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignTitle {
         opacity: 0;
         pointer-events: none;
     }
@@ -780,6 +692,11 @@
 }
 
 @media (max-width: 767px) {
+    .Sidebar {
+        --nav-row: 44px;
+        --nav-gap: var(--space-2);
+    }
+
     .Sidebar {
         width: min(86vw, 320px);
         transform: translateX(-105%);

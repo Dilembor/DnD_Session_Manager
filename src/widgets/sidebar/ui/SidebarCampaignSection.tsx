@@ -100,31 +100,15 @@ export default function SidebarCampaignSection({
 					<span className="Sidebar__campaignMonogram">
 						{getSidebarCampaignMonogram(campaign.name)}
 					</span>
-					<span className="Sidebar__campaignCompactMeta">
-						<span
-							className={`Sidebar__campaignStatusDot${campaign.completed ? " Sidebar__campaignStatusDot__done" : ""}`}
-						/>
-						<span className="Sidebar__campaignCompactCount">
-							{campaign.sessionCount || 0}
-						</span>
-					</span>
+					<span
+						className={`Sidebar__campaignStatusDot${campaign.completed ? " Sidebar__campaignStatusDot__done" : ""}`}
+					/>
 				</div>
-				<div className="ListCard__sidebar_info">
-					<div
-						className="ListCard__title Sidebar__campaignTitle"
-						title={campaign.name}
-					>
-						{campaign.name}
-					</div>
-					<div className="ListCard__meta">
-						<span className="Sidebar__campaignSessions">
-							{(campaign.sessionCount || 0) === 1
-								? lang.t("1 session")
-								: lang.t("{count} sessions", {
-										count: campaign.sessionCount || 0,
-									})}
-						</span>
-					</div>
+				<div
+					className="ListCard__title Sidebar__campaignTitle"
+					title={campaign.name}
+				>
+					{campaign.name}
 				</div>
 			</div>
 		</ListCard>

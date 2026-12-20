@@ -4,7 +4,6 @@ export type SidebarCampaignGroup = "active" | "completed";
 
 export interface SidebarCampaign extends CampaignRecord {
 	completed?: boolean;
-	sessionCount?: number;
 }
 
 export interface SidebarCampaignGroups {

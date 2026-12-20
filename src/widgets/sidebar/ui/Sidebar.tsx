@@ -497,21 +497,6 @@ export default function Sidebar({
 					onClick={() => setIsSidebarPinnedOpen((value) => !value)}
 				/>
 				<div className="Sidebar__header">
-					<h1 className="Sidebar__title">
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.diceCalculator}>
-							<div
-								className="Sidebar__brandIcon"
-								onClick={() =>
-									setIsSidebarPinnedOpen(false)}
-							><Icon name="dice" size={20} />
-							</div>
-						</Tooltip>
-						<span className="Sidebar__titleText">
-							<Tooltip content={<strong>Prepare, Roll, Memorize</strong>}>
-								PRM
-							</Tooltip>
-						</span>
-					</h1>
 					<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
 						<span className="Sidebar__historyScope">{lang.t("Application history")}</span>
 						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
