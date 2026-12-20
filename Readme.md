@@ -1,6 +1,6 @@
 # D&D Session Manager
 
-A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional AI assistance through Gemini or Ollama.
+A local-first campaign and session manager for Dungeons & Dragons. The app is built for preparing and running tabletop sessions from one workspace: campaign notes, session scenes, characters, NPCs, locations, encounters, images, dice, reference material, and optional AI assistance through Gemini, Ollama or OpenAI-compatible servers.
 
 All campaign data is stored locally as files. There is no external database.
 
@@ -113,9 +113,23 @@ All campaign data is stored locally as files. There is no external database.
 
 ### AI Assistance
 
-Open the model selector in chat or the creature editor and choose **Cloud models** (Gemini) or **Local models** (Ollama). Click a model to select it. Existing chats retain their own selection.
+Open **Settings → AI assistant** on localhost. The manager runs inside Settings and uses an external inference server. PRM does not install or start a model runtime.
 
-For local text generation, start Ollama on the machine running the PRM server, open **Settings → AI assistant → Ollama** on localhost, enter a chat model tag such as `qwen3:14b` and click **Download**. Keep the AI settings open until the download finishes, then select the model in **Local models**. For models installed separately in Ollama, click **Refresh**. PRM connects to `http://127.0.0.1:11434` and defaults to 8192 tokens. In AI settings, **Context window** adjusts the shared limit for all local models, capped at the model’s supported length. The estimate combines the file size and FP16 attention cache for one sequence. Additional working memory, concurrent requests and cache quantization affect actual usage. Click **Refresh** to see the current allocation reported by Ollama. Local mode works without a Gemini key. If Ollama is unavailable, requests fail without switching to Gemini. Image generation requires Gemini.
+1. In **AI connections**, enable Gemini or Ollama, or choose **Add connection**. The LM Studio template uses `http://127.0.0.1:1234/v1`. Enter the API base including the server's path prefix. OpenAI-compatible servers use `/models` and `/chat/completions` relative to this base. Ollama uses its native API at `http://127.0.0.1:11434/api` by default. Start the chosen server separately.
+2. Save, then test the connection. If the server has no model listing, add the exact model ID manually. **My models → Configure → Test generation** sends a short test prompt to the selected compatible server. Check the server address before entering an optional API key. Changing the address clears a saved key.
+3. Select a default under **My models**. Each browser remembers its choice. Existing chats keep their own selection. The model picker groups local and cloud entries and displays the connection name. A missing selection requires an explicit replacement. Local text generation works without Gemini credentials. Image generation still requires Gemini.
+4. Use **Configure** for a per-model label, context limit and supported options. Ollama accepts a context size per request and starts from the legacy setting or 8192 tokens. The OpenAI-compatible context limit guides PRM's token budget. Configure the actual window on the server. Disable JSON mode if the endpoint rejects structured output options. PRM still validates changes proposed by the assistant.
+
+#### GGUF files and Hugging Face
+
+Downloads default to `data/ai/models/`. If the data directory is a symlink or junction, new downloads default to `ai-models/` beside the link to avoid syncing large weights. The catalog shows the resolved destination and its disk space.
+
+- **Catalog → Hugging Face** accepts a search term, `owner/repo` or a Hugging Face repository URL. Check the license, choose the quantization and files, and confirm the destination and available space. Memory estimates use the target machine's supplied free RAM, VRAM and KV cache costs. For restricted repositories, set `HF_TOKEN` in the server environment after obtaining access on Hugging Face.
+- Downloads run on the backend and continue with Settings closed. The queue supports pause, resume, retry and cancel. On restart, pending downloads use the saved commit and actual partial file length. Completed entries show SHA-256 and whether Hub supplied a matching digest.
+- **Catalog → GGUF library** accepts absolute server paths to existing files or directories. Scanning indexes files in place. Registered directories also appear in the download destination list. Removing entries keeps the files. Explicit disk deletion applies only to managed downloads.
+- Select **Import into Ollama** to send the GGUF to an enabled Ollama server under a new tag. Ollama may use additional disk space. Downloading by Ollama tag is also available in **AI connections**. Keep that tab open during a native Ollama pull.
+- For LM Studio, [import the GGUF](https://lmstudio.ai/docs/app/advanced/import-model) and enable its local server. For another compatible endpoint, deploy the file there and make it available via its chat API. Refresh PRM and link the matching model ID. Linking records the association without transferring data. A GGUF on disk alone cannot answer chat messages.
+- Only configure trusted endpoints. Category labels affect grouping and do not enforce where a server processes prompts. PRM's server can also be reachable from the LAN. Keep it on a trusted network. Connection and file administration requires a same-origin browser session through localhost or the loopback IP.
 
 - Save a Gemini API key from the app. It is written to the local `.env` file.
 - Generate campaign story updates, notes, plot branches, scenes, outcomes, characters, NPCs, locations, and encounter suggestions.

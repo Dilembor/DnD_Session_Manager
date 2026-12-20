@@ -1,6 +1,6 @@
 # PRM data structures
 
-`data/` is the local runtime store. It is ignored by Git and holds a single SQLite database (`data/prm.sqlite`, WAL mode) for all structured application data plus image asset files under `data/images/`. This reference describes the storage layout and JSON record schemas carried in SQLite columns and interchange archives, not the contents of a particular installation. The bundled D&D reference catalog lives in `database/`, outside this store.
+`data/` is the local runtime store. It is ignored by Git and holds a single SQLite database (`data/prm.sqlite`, WAL mode) for all structured application data plus image assets under `data/images/` and optional model weights under `data/ai/models/`. This reference describes the storage layout and JSON record schemas carried in SQLite columns and interchange archives, not the contents of a particular installation. The bundled D&D reference catalog lives in `database/`, outside this store.
 
 ## Directory and SQLite map
 
@@ -8,10 +8,28 @@
 data/
   prm.sqlite                    (primary SQLite WAL database + FTS5 search index)
   prm.sqlite-wal / -shm         (transient SQLite WAL sidecar files)
+  ai/models/                    (optional GGUF download root)
+    .<uuid>.part/               (partial files at their repository paths)
+    <uuid>/                     (verified files after the directory rename)
   images/
     <campaignSlug or shared source>/<category>/[<subcategory>/]<file>
   _migration-backups/           (one-time legacy JSON backups archived on first SQLite boot)
 ```
+
+### AI connections and GGUF library
+
+| SQLite table | Persisted data |
+| --- | --- |
+| `ai_connections` | ID, JSON configuration (name, adapter, category, base URL, enabled) and a separate server-only secret column. This column contains the API key in plaintext. Protect the database and WAL files. Gemini and Hub tokens use the server environment. |
+| `ai_provider_models` | Stable ID, connection ID, exact remote ID, manual flag and JSON model options. The unique key is the connection and remote ID together. Standard Gemini and Ollama connections retain the original names used by chats and browser preferences. |
+| `ai_model_directories` | Canonical server paths registered for scanning or downloads. |
+| `ai_model_files` | UUID, first file location and JSON manifest with all parts, sizes, SHA-256 values, ownership, optional Hub ID and commit. External files remain in place. |
+| `ai_model_downloads` | UUID and JSON job containing the pinned manifest, destination, state, progress and last error. A finished job leaves the queue after publication. |
+| `ai_model_links` | File and model IDs, method and time. Foreign keys cascade on removal of either side. |
+
+The `ai_connections_initialized` marker in `schema_meta` prevents repeat seeding. The existing `ollamaModel` and `ollamaContext` settings provide legacy defaults. `prm:ai-model` and `prm:ai-model:local` remain browser preferences. New connections use server-generated IDs.
+
+Standard campaign and application archives omit these machine-specific tables, credentials, weights and partial files. Restoring campaign data does not restore connections or create inference processes. Reconnect the providers and rescan directories on a new installation. A raw SQLite copy contains credentials and is distinct from a PRM export.
 
 Structured records live in `data/prm.sqlite` managed via Node's built-in `node:sqlite`:
 - `schema_meta`: schema version (currently `3`) and one-time legacy migration receipt (`json_to_sqlite_v1`, using two-phase `stage: "pending_backup"` crash recovery).
