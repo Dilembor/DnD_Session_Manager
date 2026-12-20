@@ -1,4 +1,4 @@
-import { Button, Tooltip } from "../../../../shared/ui/index.js";
+import { Tooltip } from "../../../../shared/ui/index.js";
 import "../../../../assets/components/CampaignHeader.css";
 import type { CampaignViewModel } from "../../../../entities/campaign/index.js";
 import { lang } from "../../../../shared/lib/index.js";
@@ -23,7 +23,6 @@ interface CampaignHeaderProps {
 	viewModel: CampaignViewModel;
 	onOpenSearch: () => void;
 	onOpenPartialArchive: () => void;
-	onCreateSession: () => void;
 }
 
 export default function CampaignHeader({
@@ -31,7 +30,6 @@ export default function CampaignHeader({
 	viewModel,
 	onOpenSearch,
 	onOpenPartialArchive,
-	onCreateSession,
 }: CampaignHeaderProps) {
 	return (
 		<div className="Panel__header">
@@ -44,7 +42,6 @@ export default function CampaignHeader({
 				</Tooltip>
 			</div>
 			<div className="CampaignHeader__actions">
-			<Button variant="primary" size={Button.SIZES.SMALL} icon="plus" onClick={onCreateSession}>{lang.t("New session")}</Button>
 			<CampaignHeaderActions
 				slug={viewModel.campaign.slug || ""}
 				canRedo={view.canRedo}

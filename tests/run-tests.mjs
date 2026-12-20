@@ -6943,10 +6943,11 @@ await run(
 			],
 			"Campaign raw header workflow and modal-trigger ownership",
 		);
+		assert.doesNotMatch(headerSource, /onCreateSession|New session/);
 		assertSourceTokensInOrder(
 			headerSource,
 			[
-				'import { Button, Tooltip } from "../../../../shared/ui/index.js";',
+				'import { Tooltip } from "../../../../shared/ui/index.js";',
 				'import type { CampaignViewModel } from "../../../../entities/campaign/index.js";',
 				'import { lang } from "../../../../shared/lib/index.js";',
 				'import CampaignHeaderActions from "./CampaignHeaderActions.tsx";',
@@ -6970,7 +6971,6 @@ await run(
 				'<Tooltip content={lang.t("Click to rename")}>',
 				"onClick={view.handleRename}",
 				"{viewModel.name}",
-				'<Button variant="primary" size={Button.SIZES.SMALL} icon="plus" onClick={onCreateSession}>',
 				"<CampaignHeaderActions",
 				"canRedo={view.canRedo}",
 				"canUndo={view.canUndo}",
@@ -8381,7 +8381,6 @@ await run(
 				"export default function CampaignHeader({",
 				'<div className="CampaignHeader">',
 				"view.handleRename",
-				"onClick={onCreateSession}",
 				"<CampaignHeaderActions",
 				"canRedo={view.canRedo}",
 				"canUndo={view.canUndo}",

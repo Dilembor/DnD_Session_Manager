@@ -155,10 +155,6 @@
     flex-shrink: 0;
 }
 
-.CampaignHeader__actions>.Button {
-    white-space: nowrap;
-}
-
 .CampaignView__sessionCard {
     background: transparent;
     border: 0;
