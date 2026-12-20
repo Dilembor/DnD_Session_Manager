@@ -4,6 +4,10 @@ import { lang } from "../../../shared/lib/index.js";
 export type AiHistoryId = string | number;
 
 export interface AiModelDescriptor {
+	category?: "local" | "cloud";
+	adapter?: "gemini" | "ollama" | "openai";
+	connectionName?: string;
+	capabilities?: { vision?: boolean; json?: boolean; stream?: boolean; tools?: boolean };
 	name: string;
 	displayName: string;
 	description?: string;

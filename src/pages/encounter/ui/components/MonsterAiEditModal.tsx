@@ -72,12 +72,12 @@ export default function MonsterAiEditModal({
 					{aiEditingMonster.name}
 				</div>
 				<Select
-					groups={getAiModelGroups()}
+					groups={getAiModelGroups(aiModels)}
 					className="Bestiary__ai_edit_model"
 					aria-label={lang.t("AI model")}
 					value={selectedAiModel}
 					onChange={(event) => {
-						rememberAiModel(event.target.value);
+						rememberAiModel(event.target.value, aiModels.find(item => item.name === event.target.value)?.category);
 						onModelChange(event.target.value);
 					}}
 					disabled={isAiEditingMonster || aiModels.length === 0}

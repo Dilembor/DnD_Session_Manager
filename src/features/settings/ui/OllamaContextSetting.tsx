@@ -51,7 +51,7 @@ export default function OllamaContextSetting({ model, context, disabled, onChang
 				</Select>
 			</div>
 			<div className="SettingsModal__hint">
-				{lang.t("Shared by local models. Includes instructions, chat history and the reply.")}
+				{lang.t("Includes instructions, chat history and the reply.")}
 				{context > effective && " " + lang.t("Limited by this model.")}
 				{effective < 8192 && " " + lang.t("Short contexts may truncate chat instructions or history.")}
 			</div>

@@ -26,6 +26,7 @@
 
 .SettingsModal__content {
 	min-width: 0;
+	padding-inline-end: var(--space-2);
 	height: 100%;
 	overflow-y: auto;
 }
@@ -42,7 +43,37 @@
 }
 
 .SettingsModal__modal {
+	position: relative;
 	width: min(92vw, 1040px);
+}
+
+.SettingsModal__busy {
+	position: absolute;
+	inset: 0;
+	z-index: 10;
+	display: grid;
+	place-items: center;
+	background: color-mix(in srgb, var(--panel) 65%, transparent);
+	backdrop-filter: blur(3px);
+	cursor: progress;
+}
+
+.SettingsModal__busy::before {
+	content: "";
+	width: 42px;
+	aspect-ratio: 1;
+	border: 4px solid color-mix(in srgb, var(--accent) 25%, transparent);
+	border-top-color: var(--accent);
+	border-radius: 50%;
+	animation: SettingsModalSpin .8s linear infinite;
+}
+
+@keyframes SettingsModalSpin {
+	to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.SettingsModal__busy::before { animation: none; }
 }
 
 .SettingsModal__group {
@@ -139,6 +170,161 @@
 	color: var(--text-bright);
 	font-size: 1rem;
 	font-variant-numeric: tabular-nums;
+}
+
+.AiManager {
+	margin: 0 0 var(--space-4);
+	padding: 0;
+	border: 0;
+	min-width: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+	overflow-wrap: anywhere;
+}
+
+.AiManager__card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+}
+
+.AiManager__card .AiManager__card {
+	background: var(--panel-soft);
+	margin-top: var(--space-2);
+}
+
+.AiManager__row,
+.AiManager__actions,
+.AiManager__choice {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.AiManager__row {
+	justify-content: space-between;
+}
+
+.AiManager__choice {
+	flex: 1 1 150px;
+	cursor: pointer;
+	accent-color: var(--accent);
+}
+
+.AiManager small {
+	color: var(--muted);
+}
+
+.AiLibrary {
+	margin: 0;
+	container-type: inline-size;
+}
+
+.AiLibrary .Button {
+	min-height: 34px;
+	font-size: .84rem;
+	line-height: 1.25;
+	white-space: normal;
+}
+
+.AiLibrary__tabs {
+	border-bottom: 1px solid var(--border);
+	gap: var(--space-4);
+}
+
+.AiLibrary__tabs .Button {
+	padding: 0 0 var(--space-2);
+	background: none;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	color: var(--muted);
+}
+
+.AiLibrary__tabs .Button[aria-pressed="true"],
+.AiLibrary__tabs .Button:hover {
+	color: var(--text-bright);
+	border-bottom-color: var(--accent);
+}
+
+.AiLibrary > .AiManager__card {
+	background: var(--panel-soft);
+	padding: var(--space-4);
+}
+
+.AiLibrary__heading {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	font-size: 1.06rem;
+}
+
+.AiLibrary__heading span {
+	font: 600 .75rem var(--font-mono);
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+	border-radius: var(--radius-xs);
+	padding: 4px 8px;
+}
+
+.AiLibrary progress {
+	appearance: none;
+	width: 100%;
+	height: 8px;
+	border: none;
+	border-radius: 8px;
+	overflow: hidden;
+	background: var(--border);
+	accent-color: var(--accent);
+}
+
+.AiLibrary progress::-webkit-progress-bar { background: var(--border); }
+.AiLibrary progress::-webkit-progress-value { background: var(--accent); border-radius: 8px; }
+.AiLibrary progress::-moz-progress-bar { background: var(--accent); }
+
+.AiLibrary summary {
+	cursor: pointer;
+	font-size: .86rem;
+	font-weight: 600;
+}
+
+.AiLibrary summary::marker { color: var(--accent); }
+.AiLibrary details > :not(summary) { margin-top: var(--space-2); }
+.AiLibrary details small { display: block; }
+.AiLibrary__item details > div { font-size: .82rem; }
+.AiLibrary__item details small { font: .76rem/1.5 var(--font-mono); }
+
+.AiLibrary__item > label,
+.AiLibrary__local {
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--border);
+}
+
+.AiLibrary__item > .AiManager__actions:last-child {
+	margin-top: var(--space-1);
+}
+
+.AiLibrary__item > .AiManager__actions:last-child .Button:nth-child(3) {
+	margin-inline-start: auto;
+	color: var(--danger);
+}
+
+@container (max-width: 510px) {
+	.AiLibrary > .AiManager__card { padding: var(--space-3); }
+	.AiLibrary .SettingsModal__modelRow { grid-template-columns: minmax(0, 1fr); }
+	.AiLibrary .AiManager__actions:not(.AiLibrary__tabs) > * { flex: 1 1 100%; min-width: 0; }
+	.AiLibrary__tabs { gap: var(--space-2); }
+}
+
+.AiManager label:not(.AiManager__choice) {
+	display: grid;
+	gap: var(--space-1);
+	font-size: .9rem;
 }
 
 .SettingsModal__modelRow {
@@ -591,7 +777,13 @@
 }
 
 @media (max-width: 767px) {
-	.SettingsModal__layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+	.AiManager__toolbar,
+	.AiManager__toolbar .AiManager__actions { gap: 4px; }
+	.AiManager__toolbar .Button { padding-inline: 7px; }
+	.AiManager__toolbar .Button svg + span { display: none; }
+	.AiManager__toolbar .Button:has(svg) { min-width: 36px; }
+	.SettingsModal__modal .SettingsModal__layout { height: min(75dvh, calc(100dvh - 140px)); }
+	.SettingsModal__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); }
 	.SettingsModal__navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.SettingsModal__navigation .Button { width: 100%; min-width: 0; white-space: normal; }
 	.SettingsModal__modal {

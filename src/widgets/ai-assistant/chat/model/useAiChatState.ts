@@ -123,9 +123,11 @@ function mapApiModelsToOptions(models: AiModelDescriptor[]): AiModelOption[] {
 		const presetDesc = preset?.description ? lang.t(preset.description) : "";
 		return {
 			id: descriptor.name,
+			category: descriptor.category,
+			adapter: descriptor.adapter,
 			name: descriptor.displayName || preset?.name || descriptor.name,
 			description: descriptor.description || presetDesc || lang.t("Gemini model"),
-			badge: preset?.badge ? lang.t(preset.badge) : undefined,
+			badge: descriptor.connectionName || (preset?.badge ? lang.t(preset.badge) : undefined),
 			contextWindow:
 				formatModelContextWindow(descriptor.inputTokenLimit) ||
 				(preset?.contextWindow ? lang.t(preset.contextWindow) : undefined),
@@ -201,13 +203,13 @@ function isAbortError(error: unknown): boolean {
 function isMissingApiKeyError(error: unknown): boolean {
 	const rec = error as { status?: number; code?: string; message?: string } | null;
 	if (!rec) return false;
-	if (rec.code === "API_KEY_MISSING" || rec.code === "NO_MODELS_AVAILABLE") return true;
+	if (rec.code === "API_KEY_MISSING") return true;
 	const msg = String(rec.message || "").toLowerCase();
 	return msg.includes("api key") || msg.includes("gemini_api_key");
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
-	if (error instanceof Error && error.message) return error.message;
+	if (error instanceof Error && error.message) return lang.t(error.message);
 	if (typeof error === "string" && error.trim()) return error;
 	return fallback;
 }
@@ -365,7 +367,7 @@ export function useAiChatState({
 	const contextPreviewReqIdRef = useRef(0);
 
 	const modelRequestId = useRef(0);
-	const loadModels = useCallback(async () => {
+	const loadModels = useCallback(async (event?: Event) => {
 		try {
 			const requestId = ++modelRequestId.current;
 			const result = await aiApi.listAiModels();
@@ -379,8 +381,9 @@ export function useAiChatState({
 					imageModels.some((m) => m.name === prev) ? prev : imageModels[0].name,
 				);
 			}
-			setIsApiKeyMissing(Boolean(result?.geminiKeyMissing));
-			setSelectedModelState((prev) => prev || result?.defaultModel || "");
+			setIsApiKeyMissing(Boolean(result?.geminiKeyMissing) && !models.length);
+			const requested = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : "";
+			setSelectedModelState((prev) => requested || prev || result?.defaultModel || "");
 			if (!models.length) setErrorMessage(lang.t(result?.error || "No models found"));
 		} catch {
 			setErrorMessage(lang.t("Failed to load AI models."));
@@ -651,7 +654,7 @@ export function useAiChatState({
 	const contextAnchor = useMemo<AiContextAnchor>(() => {
 		const activeModelObj = availableModels.find((m) => m.id === selectedModel);
 		const maxTokens =
-			(selectedModel.startsWith("ollama/") && activeModelObj?.inputTokenLimit) ||
+			(activeModelObj?.adapter !== "gemini" && activeModelObj?.inputTokenLimit) ||
 			contextPreview?.maxTokens ||
 			activeSessionRecord?.maxTokens ||
 			activeModelObj?.inputTokenLimit ||
@@ -801,13 +804,13 @@ export function useAiChatState({
 
 	const setSelectedModel = useCallback(
 		(modelId: string) => {
-			rememberAiModel(modelId);
+			rememberAiModel(modelId, availableModels.find(item => item.id === modelId)?.category);
 			setSelectedModelState(modelId);
 			setIsModelPickerOpen(false);
 			setActiveSessionRecord((prev) => (prev ? { ...prev, model: modelId } : prev));
 			void persistActiveChatPatch({ model: modelId });
 		},
-		[persistActiveChatPatch],
+		[persistActiveChatPatch, availableModels],
 	);
 
 	const setAutoApply = useCallback(
@@ -961,9 +964,18 @@ export function useAiChatState({
 				restoreImageMode?: boolean;
 			},
 		) => {
-			if (!campaignSlug || isSending || !selectedModel) return;
+			if (!campaignSlug || isSending) return;
+			if (!rawApiModels.some(model => model.name === selectedModel)) {
+				setErrorMessage(lang.t("Selected model unavailable. Refresh the model list."));
+				return;
+			}
 			const text = (contentToSend ?? inputValue).trim();
 			const pendingAttachments = [...attachments];
+			if (rawApiModels.find(model => model.name === selectedModel)?.capabilities?.vision === false &&
+				pendingAttachments.some(item => item.kind === "image" || item.mimeType?.startsWith("image/"))) {
+				setErrorMessage(lang.t("Selected model does not support images."));
+				return;
+			}
 			if (!text && pendingAttachments.length === 0) return;
 
 			setErrorMessage(null);
@@ -1124,6 +1136,7 @@ export function useAiChatState({
 			inputValue,
 			attachments,
 			activeSessionRecord,
+			rawApiModels,
 			selectedModel,
 			autoApply,
 			contextSettings,

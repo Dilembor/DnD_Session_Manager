@@ -105,6 +105,7 @@ export interface SettingsDatabaseUpdateViewProps {
 }
 
 export interface SettingsModalViewProps {
+	initialAi?: boolean;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
 	scope: SettingsScopeViewProps;
@@ -1182,6 +1183,7 @@ function SettingsScopedGroup({
 }
 
 export default function SettingsModalView({
+	initialAi,
 	notification,
 	general,
 	scope,
@@ -1193,7 +1195,7 @@ export default function SettingsModalView({
 	onNotificationClose,
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
-	const [activeSection, setActiveSection] = useState<SettingsSection>("general");
+	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
 	const sections: Array<{ id: SettingsSection; label: string }> = [
 		{ id: "general", label: "General" },
 		{ id: "campaign", label: "Campaign" },
