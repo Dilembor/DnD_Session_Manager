@@ -1,13 +1,44 @@
-import { useRef } from "react";
+import { Children, useRef, type ReactNode } from "react";
+import Markdown, { type Components } from "react-markdown";
 import { Tooltip, closeAllTooltips } from "../../../../shared/ui/index.js";
 import { useAiAssistantRuntime } from "../../ui/AiAssistantRuntime.tsx";
-import { lang, makeDomId } from "../../../../shared/lib/index.js";
+import { lang, makeDomId, splitEntityMentions } from "../../../../shared/lib/index.js";
 import {
 	formatActionCardStatValue,
 	formatActionCardTitle,
 } from "../model/aiChatLocalization.ts";
 import { renderChatMentionText } from "./renderChatMentionText.tsx";
 import type { AiActionCard, AiActionCardStat, AiActionStatItem } from "../model/aiChatTypes.ts";
+
+// Keep the entire row a single navigation target, including mentions and links.
+function statText(children: ReactNode) {
+	return Children.map(children, child => typeof child !== "string" ? child :
+		splitEntityMentions(child).map((part, index) => typeof part === "string"
+			? part
+			: <span key={index} className="AiActionCardV2__mention">{part.text}</span>));
+}
+
+function StatHeading({ children }: { children?: ReactNode }) {
+	return <strong className="AiActionCardV2__heading">{statText(children)}</strong>;
+}
+
+const statMarkdown: Components = {
+	h1: StatHeading, h2: StatHeading, h3: StatHeading,
+	h4: StatHeading, h5: StatHeading, h6: StatHeading,
+	p: ({ children }) => <span>{statText(children)}</span>,
+	strong: ({ children }) => <strong>{statText(children)}</strong>,
+	em: ({ children }) => <em>{statText(children)}</em>,
+	li: ({ children }) => <span className="AiActionCardV2__listItem">{statText(children)}</span>,
+	img: ({ alt }) => <span>{alt}</span>,
+};
+
+function StatLabel({ text }: { text: string }) {
+	return (
+		<Markdown components={statMarkdown} allowedElements={[...Object.keys(statMarkdown), "br", "code"]} unwrapDisallowed>
+			{text}
+		</Markdown>
+	);
+}
 
 function ActionStat({ stat, applied }: { stat: AiActionCardStat; applied: boolean }) {
 	const runtime = useAiAssistantRuntime();
@@ -39,8 +70,8 @@ function ActionStat({ stat, applied }: { stat: AiActionCardStat; applied: boolea
 					<button key={index} type="button"
 						disabled={!available || !(item.monsterName || (item.campaign && (item.id || stat.kind === "session")))}
 						onClick={() => open(item)}>
-						{item.label || item.id}
-						{item.owner && stat.kind !== "session" && <small>{item.owner}</small>}
+						<StatLabel text={item.label || item.id} />
+						{item.owner && stat.kind !== "session" && <small>{statText(item.owner)}</small>}
 					</button>
 				))}
 			</div>

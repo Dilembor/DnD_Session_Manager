@@ -839,6 +839,24 @@ button.AiActionCardV2__statPill { cursor: pointer; }
 	cursor: pointer;
 }
 
+.AiActionCardV2__heading,
+.AiActionCardV2__listItem,
+.AiActionCardV2__statList button > span {
+	display: block;
+}
+
+.AiActionCardV2__heading {
+	margin-bottom: var(--space-1);
+}
+
+.AiActionCardV2__listItem::before {
+	content: "• ";
+}
+
+.AiActionCardV2__mention {
+	color: var(--accent);
+}
+
 .AiActionCardV2__statList small {
 	display: block;
 	opacity: 0.75;
