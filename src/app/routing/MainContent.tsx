@@ -1,6 +1,12 @@
+import { useContext } from "react";
+import { CampaignCreationContext } from "./CampaignCreationContext";
 import { CampaignPage } from "../../pages/campaign/index.js";
 import { SessionPage } from "../../pages/session/index.js";
-import { EncounterBestiary, EncounterPage } from "../../pages/encounter/index.js";
+import {
+	EncounterBestiary,
+	EncounterPage,
+} from "../../pages/encounter/index.js";
+import { Tooltip } from "../../shared/ui/index.js";
 import ProjectGuide from "./ProjectGuide";
 import { AiAssistantV2 } from "../../widgets/ai-assistant/index.js";
 import { createAiResponseModalComponent } from "../../widgets/ai-response-modal/index.js";
@@ -53,11 +59,32 @@ function EmptyState({
 	const isRulesReferenceOpen = useAppSelector(
 		(state) => state.rulesReference.isOpen,
 	);
+	const createCampaign = useContext(CampaignCreationContext);
 	const content = (
 		<section className="MainContent__emptyState Panel">
-			<h1>PRM</h1>
-			<h2>{lang.t("Choose a campaign or create a new one")}</h2>
-			<p>{lang.t("The campaign menu is on the left.")}</p>
+			<header className="CampaignHero">
+				<div className="CampaignHero__brand">
+					<svg
+						width="32"
+						height="36"
+						viewBox="0 0 32 36"
+						fill="none"
+						stroke="currentColor"
+						aria-hidden="true"
+					>
+						<path d="M16 1 31 9v18l-15 8L1 27V9zM1 9l15-2 15 2-5 16-10 10L6 25zM16 1v6L6 25h20L16 7M1 27l5-2m20 0 5 2" />
+					</svg>
+					<Tooltip content={<strong>Prepare, Roll, Memorize</strong>}>
+						<span tabIndex={0} aria-label="Prepare, Roll, Memorize">PRM</span>
+					</Tooltip>
+				</div>
+				<h1>{lang.t("Campaign chronicles")}</h1>
+				{createCampaign && (
+					<button type="button" onClick={() => createCampaign()}>
+						<span aria-hidden="true">＋</span> {lang.t("New campaign")}
+					</button>
+				)}
+			</header>
 			<ProjectGuide />
 		</section>
 	);

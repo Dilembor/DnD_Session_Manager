@@ -1,86 +1,108 @@
 .ProjectGuide {
-	text-align: left;
-	max-height: none;
-	height: auto;
-	margin-top: var(--space-7);
+	padding: clamp(26px, 3cqw, 40px) 6% 90px;
 }
 
-.ProjectGuide__heading {
+.ProjectGuide h2 {
 	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
+	align-items: center;
+	gap: 20px;
+	font: 500 clamp(26px, 2.4cqw, 44px)/1.2 Georgia, serif;
+	margin: 0 0 24px;
 }
 
-.ProjectGuide__heading h2,
-.ProjectGuide__heading p {
-	margin: 0;
+.ProjectGuide h2::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: linear-gradient(90deg, var(--accent), var(--border));
 }
 
-.ProjectGuide__layout {
+.ProjectGuide__features, .ProjectGuide__side {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(260px, 0.36fr);
-	gap: var(--space-5);
-	align-items: start;
-	margin-top: var(--space-4);
-}
-
-.ProjectGuide__features {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-	gap: var(--space-3);
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 16px;
 }
 
 .ProjectGuide__feature {
-	border: 1px solid color-mix(in srgb, var(--border), transparent 35%);
-	border-radius: var(--radius-md);
-	padding: var(--space-3);
-	background: color-mix(in srgb, var(--text-bright), transparent 97%);
-	min-height: 132px;
+	padding: clamp(18px, 1.6cqw, 32px);
+	background: linear-gradient(120deg, var(--panel-soft), transparent);
+	border: 1px solid var(--border);
+	border-radius: 8px;
 }
 
-.ProjectGuide__feature h3,
-.ProjectGuide__workflow h3,
-.ProjectGuide__hotkeys h3 {
-	margin: 0 0 var(--space-2);
-	color: var(--text-bright);
-	font-size: 1rem;
-	font-family: var(--font-heading);
+.ProjectGuide__feature svg {
+	width: 30px;
+	float: left;
+	margin-right: 14px;
+	fill: none;
+	stroke: var(--accent);
+	stroke-width: 1.5;
+	stroke-linejoin: round;
+	stroke-linecap: round;
 }
 
-.ProjectGuide__feature p {
+.ProjectGuide__feature h3 {
+	font: bold clamp(19px, 1.4cqw, 28px)/1.35 Georgia, serif;
+	min-height: 30px;
+	margin: 0 0 10px;
+	overflow: hidden;
+}
+
+.ProjectGuide__feature p, .ProjectGuide__side li {
+	color: var(--muted);
+	line-height: 1.55;
 	margin: 0;
-	line-height: 1.5;
-	color: var(--text);
 }
 
 .ProjectGuide__side {
-	border-left: 1px solid color-mix(in srgb, var(--border), transparent 35%);
-	padding-left: var(--space-4);
-	display: grid;
-	gap: var(--space-4);
+	margin-top: 26px;
+	align-items: start;
 }
 
-.ProjectGuide__workflow,
-.ProjectGuide__hotkeys {
-	min-width: 0;
+.ProjectGuide details {
+	border-block: 1px solid var(--border);
+	padding: 16px 0;
 }
 
-.ProjectGuide__workflow ol,
+.ProjectGuide summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.ProjectGuide summary::marker, .ProjectGuide summary:hover {
+	color: var(--accent);
+}
+
 .ProjectGuide__hotkeys ul {
-	margin: 0;
-	padding-left: 1.3rem;
-	display: grid;
-	gap: var(--space-2);
+	padding: 0;
+	list-style: none;
 }
 
-.ProjectGuide__workflow li,
-.ProjectGuide__hotkeys li {
-	line-height: 1.45;
+.ProjectGuide__hotkeys kbd {
+	display: inline-block;
+	color: var(--text);
+	background: var(--panel-soft);
+	border: 1px solid var(--border);
+	padding: 1px 6px;
+	margin: 3px;
+	border-radius: 4px;
 }
 
-@media (max-width: 767px) {
-	.ProjectGuide__layout {
-		display: flex;
-		flex-direction: column;
+@container (max-width: 940px) {
+	.ProjectGuide__features {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.ProjectGuide__side {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+	.ProjectGuide details {
+		border-bottom: 0;
+	}
+}
+
+@container (max-width: 600px) {
+	.ProjectGuide__features {
+		grid-template-columns: 1fr;
 	}
 }

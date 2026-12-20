@@ -4,6 +4,7 @@ import { campaignApi } from "./entities/campaign/index.js";
 import { backupApi } from "./features/backup/index.js";
 import { DiceRequestRuntimeProvider } from "./features/dice/index.js";
 import { AiAttachmentAlertRuntimeProvider } from "./features/ai/ui/index.js";
+import { CampaignCreationContext } from "./app/routing/CampaignCreationContext";
 import MainContent from "./app/routing/MainContent.tsx";
 import AiAssistantRuntimeHost from "./app/ui/AiAssistantRuntimeHost.tsx";
 import BestiaryBrowserRuntimeHost from "./app/ui/BestiaryBrowserRuntimeHost.tsx";
@@ -237,7 +238,9 @@ export default function App() {
 							}}
 							onToggleCampaignStatus={handleToggleCampaignStatus}
 						/>
-						<MainContent />
+						<CampaignCreationContext.Provider value={openCreateCampaignModal}>
+							<MainContent />
+						</CampaignCreationContext.Provider>
 						{isGalleryOpen && <ImageGallery isOpen onClose={() => setGalleryOpen(false)} />}
 
 						{modalState.config && (
