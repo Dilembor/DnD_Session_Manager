@@ -75,6 +75,15 @@ router.get("/", async (_req, res, next) => {
 	}
 });
 
+router.get("/:slug/history/journal", async (req, res, next) => {
+	try {
+		const id = typeof req.query.entry === "string" ? req.query.entry : undefined;
+		res.json(await historyService.getCampaignJournal(req.params.slug, id));
+	} catch (error) {
+		next(error);
+	}
+});
+
 router.get("/:slug/history", async (req, res, next) => {
 	try {
 		res.json(await historyService.getCampaignStatus(req.params.slug));

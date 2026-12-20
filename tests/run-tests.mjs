@@ -72052,6 +72052,12 @@ await run("persistent history focuses embedded session characters and restored t
 			status.revision,
 		);
 		assert.equal(undone.focus.resource, "session-entity");
+		const journal = await service.getCampaignJournal(slug);
+		assert.equal(journal.future[0].id, status.undo.id);
+		const preview = await service.getCampaignJournal(slug, status.undo.id);
+		assert.equal(preview.resources[0].before.data.characters[0].description, "Воїн");
+		assert.equal(preview.resources[0].after.data.characters[0].description, "Дуже Воїн");
+		assert.equal((await service.getCampaignStatus(slug)).revision, undone.history.revision);
 		assert.equal(undone.focus.sessionId, "session-character-focus");
 		assert.equal(undone.focus.entityType, "characters");
 		assert.equal(undone.focus.entityId, 0);
@@ -72086,6 +72092,7 @@ await run("persistent history focuses embedded session characters and restored t
 		);
 		await service.finishCampaign(insertion, false);
 		const insertionStatus = await service.getCampaignStatus(slug);
+		assert.deepEqual(await service.getCampaignJournal(slug, status.undo.id), preview);
 		const insertionUndone = await service.applyCampaignHistory(
 			slug,
 			"undo",

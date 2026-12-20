@@ -104,6 +104,14 @@ const campaignHistoryPath = (slug: string) =>
 	`/campaigns/${encodeURIComponent(slug)}/history`;
 
 export const historyApi = {
+	getJournal: (slug: string) =>
+		request<{ past: HistoryTransactionSummary[]; future: HistoryTransactionSummary[] }>(
+			campaignHistoryPath(slug) + "/journal",
+		),
+	getJournalEntry: (slug: string, id: string) =>
+		request<{ resources: Array<{ id: string; kind: string; type?: string; label: string; before: unknown; after: unknown }> }>(
+			campaignHistoryPath(slug) + "/journal?entry=" + encodeURIComponent(id),
+		),
 	getCampaign: (slug: string) =>
 		request<HistoryStatus>(campaignHistoryPath(slug)),
 	undoCampaign: (slug: string, expectedRevision: number) =>
