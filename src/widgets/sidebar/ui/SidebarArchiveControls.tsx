@@ -34,6 +34,7 @@ export default function SidebarArchiveControls({
 						variant="footer"
 						icon={isExporting ? undefined : "export"}
 						iconSize={16}
+						aria-label={lang.t("Export data")}
 						onClick={onExport}
 						disabled={isExporting}
 						aria-busy={isExporting}
@@ -42,7 +43,7 @@ export default function SidebarArchiveControls({
 							<span className="Sidebar__backupLoader" aria-hidden="true" />
 						)}
 						<span className="Sidebar__buttonLabel">
-							{isExporting ? lang.t("Loading...") : lang.t("Export data")}
+							{isExporting ? lang.t("Loading...") : lang.t("Export")}
 						</span>
 					</Button>
 				</Tooltip>
@@ -51,10 +52,11 @@ export default function SidebarArchiveControls({
 						variant="footer"
 						icon="import"
 						iconSize={16}
+						aria-label={lang.t("Import data")}
 						onClick={onImport}
 					>
 						<span className="Sidebar__buttonLabel">
-							{lang.t("Import data")}
+							{lang.t("Import")}
 						</span>
 					</Button>
 				</Tooltip>
