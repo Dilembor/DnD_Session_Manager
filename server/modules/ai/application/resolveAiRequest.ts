@@ -42,6 +42,11 @@ export function selectAiModel(
 	requestedName?: unknown,
 ): string {
 	const requestedModel = normalizeModelName(requestedName);
+	if (availableModels.source === "openai" || availableModels.source === "combined") {
+		const selected = requestedModel || availableModels.defaultModel;
+		if (selected && availableModels.models.some(item => item.name === selected)) return selected;
+		throw new Error(availableModels.error || "Selected model unavailable. Refresh the model list.");
+	}
 	if (availableModels.source === "ollama") {
 		const selected = requestedModel || availableModels.defaultModel;
 		if (selected && availableModels.models.some((item) => item.name === selected)) return selected;

@@ -83967,6 +83967,97 @@ await run("Local chat blocks an unrequested replacement after the user names a c
 	});
 });
 
+await run("AI registry routes duplicate remote names independently and preserves manual IDs", async () => {
+	const { registry, gatewayFor } = await import("../server/modules/ai/infrastructure/providerRegistry.ts");
+	const { repo } = await registry();
+	const original = globalThis.fetch;
+	const calls = [];
+	try {
+		for (const id of ["first", "second"]) {
+			repo.save({ id, name: id, type: "openai", category: "local", enabled: true, baseUrl: "http://" + id + "/v1" });
+		}
+		globalThis.fetch = async (url, init) => {
+			calls.push(url);
+			if (url.endsWith("/models")) return Response.json({ data: [{ id: "org/same" }] });
+			assert.equal(JSON.parse(init.body).model, "org/same");
+			return Response.json({ choices: [{ message: { content: "Відповідь" } }] });
+		};
+		const first = (await aiService.listAvailableModels({ connectionId: "first" })).models[0].name;
+		const second = (await aiService.listAvailableModels({ connectionId: "second" })).models[0].name;
+		assert.notEqual(first, second);
+		calls.length = 0;
+		assert.equal((await aiService.listAvailableModels({ modelName: second })).defaultModel, second);
+		assert.equal(await gatewayFor(second).generateText({ modelName: second, userPrompt: "Привіт" }), "Відповідь");
+		assert.deepEqual(calls, ["http://second/v1/models", "http://second/v1/chat/completions"]);
+		repo.register("first", "org/same", true);
+		globalThis.fetch = async () => new Response(null, { status: 404 });
+		assert.equal((await aiService.listAvailableModels({ connectionId: "first" })).models[0].name, first);
+		repo.remove("second");
+		assert.throws(() => gatewayFor(second), /unavailable/);
+		assert.deepEqual((await aiService.listAvailableModels({ modelName: second })).models, []);
+	} finally {
+		globalThis.fetch = original;
+		repo.remove("first");
+		repo.remove("second");
+	}
+});
+
+await run("AI management restricts access, hides credentials and supports manual model IDs", async () => {
+	const express = require("express");
+	const app = express();
+	app.use(express.json(), aiRouter);
+	app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
+	const server = app.listen(0, "127.0.0.1");
+	let id;
+	try {
+		await new Promise(resolve => server.once("listening", resolve));
+		const origin = "http://127.0.0.1:" + server.address().port;
+		const url = origin + "/connections";
+		const call = (path, method = "GET", body) => fetch(url + path, {
+			method, body: JSON.stringify(body),
+			headers: { origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+		});
+		assert.equal((await fetch(url)).status, 403);
+		const entry = {
+			name: "Тестове підключення", type: "openai", baseUrl: "http://localhost:1234/v1",
+			enabled: true, category: "local", key: "test-secret-value",
+		};
+		assert.equal((await call("", "POST", { ...entry, baseUrl: "file:///tmp" })).status, 400);
+		({ id } = await (await call("", "POST", entry)).json());
+		assert.ok(id);
+		const response = await (await call("")).text();
+		assert.ok(!response.includes(entry.key));
+		const archive = JSON.stringify(await storage.exportApplicationDataArchiveBundle());
+		assert.ok(!archive.includes(entry.key));
+		assert.ok(!archive.includes(entry.baseUrl));
+		assert.equal(JSON.parse(response).find(item => item.id === id).keyed, true);
+		const item = await (await call("/models", "POST", { connectionId: id, remoteId: "org/мій-тест" })).json();
+		assert.ok(item.manual);
+		const route = "/models/" + encodeURIComponent(item.id);
+		assert.equal((await call(route, "PATCH", { context: 0 })).status, 400);
+		assert.equal((await call(route, "PATCH", { context: 16384, vision: false })).status, 200);
+		await call("", "POST", { ...entry, id, baseUrl: "http://localhost:9999/v1", key: undefined });
+		const saved = (await (await call("")).json()).find(row => row.id === id);
+		assert.equal(saved.keyed, false);
+		assert.deepEqual(saved.models[0].options, { context: 16384, vision: false });
+		assert.equal((await call("/" + id, "DELETE")).status, 200);
+		assert.equal((await call("")).status, 200);
+	} finally {
+		if (id) storage.getDb().run("DELETE FROM ai_connections WHERE id=?", id);
+		server.close();
+	}
+});
+
+await run("GGUF queue recovers interrupted downloads and preserves external files", async () => {
+	const { testModelLibrary } = await import("./model-library.mjs");
+	await testModelLibrary(TEST_DATA_ROOT);
+});
+
+await run("OpenAI-compatible discovery, JSON, fragmented SSE and cancellation", async () => {
+	const { testOpenAiGateway } = await import("./open-ai-gateway.mjs");
+	await testOpenAiGateway();
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 

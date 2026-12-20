@@ -126,6 +126,8 @@ app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
 	res.status(status).json(payload);
 });
 
+import { modelLibrary } from "./modules/ai/application/modelLibraryCommands.ts";
+
 storage
 	.initializeStorage()
 	.then(() => storage.ensureDir(storage.IMAGES_DIR))
@@ -133,6 +135,7 @@ storage
 		recoverPendingChatPlans((error) => console.error(error.message)),
 	)
 	.then(() => {
+		modelLibrary();
 		const server = http.createServer(app);
 		setupRealtime(server);
 		server.listen(PORT, "0.0.0.0", () => {

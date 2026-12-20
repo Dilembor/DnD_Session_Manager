@@ -51,11 +51,14 @@ import {
 	buildImageParts,
 } from "../infrastructure/attachmentParts.ts";
 import { createEnvApiKeyStore } from "../infrastructure/envApiKeyStore.ts";
-import { generateOllamaText } from "../infrastructure/ollamaGateway.ts";
+import { configured as isTextProviderConfigured, gatewayFor } from "../infrastructure/providerRegistry.ts";
 import { geminiGateway } from "../infrastructure/geminiGateway.ts";
 import { createLegacyAiHistoryChatMigration } from "../infrastructure/legacyAiHistoryChatMigration.ts";
 import { createSqliteAiChatRepository } from "../infrastructure/sqliteAiChatRepository.ts";
 import { createSqliteAiHistoryRepository } from "../infrastructure/sqliteAiHistoryRepository.ts";
+
+import connectionRouter, { requireLocalManager } from "./connectionRouter.ts";
+import libraryRouter from "./libraryRouter.ts";
 
 interface HttpError extends Error {
 	status?: number;
@@ -64,6 +67,8 @@ interface HttpError extends Error {
 }
 
 const router = express.Router();
+router.use("/connections", connectionRouter);
+router.use("/library", libraryRouter);
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = path.join(currentDir, "..", "..", "..", "..", ".env");
 const envApiKeyStore = createEnvApiKeyStore({
@@ -83,19 +88,14 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	storage,
 	chatRepository: aiChatRepository,
 });
-async function isTextProviderConfigured(model?: unknown) {
-	if (typeof model === "string" && model.trim()) {
-		return model.trim().startsWith("ollama/") || Boolean(process.env.GEMINI_API_KEY);
-	}
-	return Boolean(process.env.GEMINI_API_KEY || (await storage.readSettings()).ollamaModel);
-}
+
 const aiChatCommands = createAiChatCommands({
 	chatRepository: aiChatRepository,
 	legacyMigration: legacyAiHistoryChatMigration,
 	storage,
 	aiService,
 	geminiGateway,
-	ollamaGateway: { generateText: generateOllamaText, generateTextStream: generateOllamaText },
+	gatewayFor,
 	historyWriter: aiHistoryWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -645,7 +645,7 @@ router.post("/chats/:chatId/actions/:actionId/reject", (req, res, next) =>
 	),
 );
 
-router.post("/api-key", async (req, res, next) => {
+router.post("/api-key", requireLocalManager, async (req, res, next) => {
 	try {
 		const result = await saveGeminiApiKey(req.body?.apiKey);
 		res.status(result.status).json(result.body);
