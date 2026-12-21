@@ -13,4 +13,4 @@ export type {
 	AiResponseModalMonsterHighlightFields,
 	AiResponseModalMonsterStatBlockSlotProps,
 } from "./ui/aiResponseModalComposition.ts";
-export { createCampaignJournalButton } from "./ui/CampaignJournal.tsx";
+export { createHistoryJournalButton } from "./ui/HistoryJournal.tsx";

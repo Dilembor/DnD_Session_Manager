@@ -131,7 +131,7 @@ export function formatJournalLabel(transaction: HistoryTransactionSummary): stri
 	const { operation, params = {}, section, field } = transaction;
 	const name = parameterText(transaction.targetName) || parameterText(params.newName);
 	const label = formatHistoryOperationLabel(transaction);
-	if (operation.endsWith(".reorder")) return label;
+	if (operation.endsWith(".reorder") || ["campaign.create", "campaign.delete", "campaign.rename"].includes(operation)) return label;
 	if (operation === "entity.rename-global" && parameterText(params.oldName) !== name) return label;
 	if (name && operation.startsWith("entity.")) {
 		const variables = { entityType: entityTypeFromPath(params.path), name };

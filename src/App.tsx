@@ -23,6 +23,7 @@ import {
 } from "./widgets/campaign-entity-card/index.js";
 import { CampaignEntityModalProvider } from "./widgets/campaign-entity-modal/index.js";
 import { Icon, Modal } from "./shared/ui/index.js";
+import { createHistoryJournalButton } from "./widgets/ai-response-modal/index.js";
 import { Sidebar } from "./widgets/sidebar/index.js";
 import {
 	EditableFieldEntityLinkProvider,
@@ -77,6 +78,8 @@ import { useAppModifierKey } from "./app/model/useAppModifierKey.ts";
 import { useDicePanelRequest } from "./app/model/useDicePanelRequest.ts";
 import { setCardNotesViewMode } from "./app/model/cardNotesSetting.ts";
 import { useGalleryModal } from "./app/model/useGalleryModal.ts";
+
+const HistoryJournalButton = createHistoryJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
 
 const APP_EDITABLE_FIELD_ENTITY_LINK_RUNTIME = Object.freeze({
 	EntityLinkContext,
@@ -217,6 +220,7 @@ export default function App() {
 							/>
 						)}
 						<Sidebar
+							HistoryJournalButton={HistoryJournalButton}
 							campaigns={campaigns}
 							activeCampaignId={activeCampaignSlug}
 							isMobileOpen={isMobileSidebarOpen}

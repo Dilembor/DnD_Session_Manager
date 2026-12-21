@@ -106,14 +106,17 @@ export function isHistoryConflict(error: unknown): boolean {
 const campaignHistoryPath = (slug: string) =>
 	`/campaigns/${encodeURIComponent(slug)}/history`;
 
+const journalPath = (slug: string | null) =>
+	slug === null ? "/history/journal" : campaignHistoryPath(slug) + "/journal";
+
 export const historyApi = {
-	getJournal: (slug: string) =>
+	getJournal: (slug: string | null) =>
 		request<{ past: HistoryTransactionSummary[]; future: HistoryTransactionSummary[] }>(
-			campaignHistoryPath(slug) + "/journal",
+			journalPath(slug),
 		),
-	getJournalEntry: (slug: string, id: string) =>
+	getJournalEntry: (slug: string | null, id: string) =>
 		request<{ resources: Array<{ id: string; kind: string; type?: string; label: string; before: unknown; after: unknown }> }>(
-			campaignHistoryPath(slug) + "/journal?entry=" + encodeURIComponent(id),
+			journalPath(slug) + "?entry=" + encodeURIComponent(id),
 		),
 	getCampaign: (slug: string) =>
 		request<HistoryStatus>(campaignHistoryPath(slug)),

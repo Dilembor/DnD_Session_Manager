@@ -1,4 +1,4 @@
-import { createCampaignJournalButton } from "../../../../widgets/ai-response-modal/index.js";
+import { createHistoryJournalButton } from "../../../../widgets/ai-response-modal/index.js";
 import { CharacterCard, LocationCard } from "../../../../widgets/campaign-entity-card/index.js";
 import { MonsterStatBlock } from "../../../../widgets/monster-stat-block/index.js";
 import { useRef, useState } from "react";
@@ -13,7 +13,7 @@ import {
 	usePointerDownOutsideDismissal,
 } from "../../../../shared/ui/index.js";
 
-const CampaignJournalButton = createCampaignJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
+const HistoryJournalButton = createHistoryJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
 
 interface CampaignHeaderActionsProps {
 	slug: string;
@@ -76,7 +76,7 @@ export default function CampaignHeaderActions({
 				</Button>
 			</Tooltip>
 			<div className="CampaignHeaderActions__history" role="group" aria-label={lang.t("Campaign history")}>
-			<CampaignJournalButton slug={slug} disabled={disabled} />
+			<HistoryJournalButton slug={slug} disabled={disabled} />
 			<UndoRedoButtons
 				canRedo={canRedo}
 				canUndo={canUndo}

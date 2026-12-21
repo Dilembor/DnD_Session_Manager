@@ -662,7 +662,10 @@ function AiResponseModal({
 		if (isEncounterResource(resource)) return renderEncounterDiff(resource);
 		if (isNoteResource(resource)) return renderNoteCardDiff(resource);
 		if (cardType) {
-			const displayName = getReadableResourceName(resource);
+			const name = getReadableResourceName(resource);
+			const displayName = journalHeader && typeof resource.contextLabel === "string"
+				? [name, resource.contextLabel].filter(Boolean).join(" · ")
+				: name;
 			return (
 				<div
 					key={resource.id}

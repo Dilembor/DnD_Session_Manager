@@ -7,10 +7,10 @@ import { createAiResponseModalComponent } from "./AiResponseModal.tsx";
 import type { AiResponseModalCompositionSlots } from "./aiResponseModalComposition.ts";
 import type { AiResponseModalComponent } from "../../../features/ai/ui/index.js";
 
-export function createCampaignJournalButton(cards: Omit<AiResponseModalCompositionSlots, "MonsterEditorModal">) {
+export function createHistoryJournalButton(cards: Omit<AiResponseModalCompositionSlots, "MonsterEditorModal">) {
 	const Modal = createAiResponseModalComponent({ ...cards, MonsterEditorModal: () => null });
-	return function CampaignJournalButton({ slug, disabled, onOpen }: {
-		slug: string;
+	return function HistoryJournalButton({ slug, disabled, onOpen }: {
+		slug: string | null;
 		disabled: boolean;
 		onOpen?: () => void;
 	}) {
@@ -23,13 +23,13 @@ export function createCampaignJournalButton(cards: Omit<AiResponseModalCompositi
 					icon="history"
 					title={lang.t("Change log")}
 					aria-label={lang.t("Change log")}
-					disabled={disabled || !slug}
+					disabled={disabled || slug === ""}
 					onClick={() => {
 						onOpen?.();
 						setOpen(true);
 					}}
 				/>
-				{open && <CampaignJournal key={slug} JournalModal={Modal} slug={slug} onClose={() => setOpen(false)} />}
+				{open && <HistoryJournal key={slug} JournalModal={Modal} slug={slug} onClose={() => setOpen(false)} />}
 			</>
 		);
 	};
@@ -40,7 +40,7 @@ type Entry = Awaited<ReturnType<typeof historyApi.getJournalEntry>>;
 const noop = () => {};
 const noopAsync = async () => {};
 
-function CampaignJournal({ slug, onClose, JournalModal }: { slug: string; onClose: () => void; JournalModal: AiResponseModalComponent }) {
+function HistoryJournal({ slug, onClose, JournalModal }: { slug: string | null; onClose: () => void; JournalModal: AiResponseModalComponent }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [journal, setJournal] = useState<Journal>();
 	const [id, setId] = useState("");
@@ -83,7 +83,7 @@ function CampaignJournal({ slug, onClose, JournalModal }: { slug: string; onClos
 		};
 	});
 	const header = (
-		<div className="CampaignJournal">
+		<div className="HistoryJournal">
 			{journal && id && (
 				<Select
 					aria-label={lang.t("Change log")}
@@ -109,7 +109,7 @@ function CampaignJournal({ slug, onClose, JournalModal }: { slug: string; onClos
 	);
 	return (
 		<JournalModal
-			generatedPrompt={lang.t("Change log")}
+			generatedPrompt={lang.t(slug === null ? "Application history" : "Change log")}
 			journalHeader={header}
 			generatedPromptRef={ref}
 			isGeneratedPromptCopied={false}

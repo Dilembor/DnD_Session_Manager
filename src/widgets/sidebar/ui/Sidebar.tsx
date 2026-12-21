@@ -5,6 +5,7 @@ import {
 	useRef,
 	useState,
 	type ChangeEvent,
+	type ComponentType,
 	type FocusEvent,
 	type PointerEvent,
 } from "react";
@@ -52,6 +53,7 @@ const DB_IMPORT_STRATEGIES: Array<{
 	];
 
 export interface SidebarProps {
+	HistoryJournalButton: ComponentType<{ slug: null; disabled: boolean }>;
 	campaigns: SidebarCampaign[];
 	activeCampaignId?: string | null;
 	isMobileOpen?: boolean;
@@ -63,6 +65,7 @@ export interface SidebarProps {
 }
 
 export default function Sidebar({
+	HistoryJournalButton,
 	campaigns,
 	activeCampaignId = "",
 	isMobileOpen = false,
@@ -502,7 +505,7 @@ export default function Sidebar({
 				/>
 				<div className="Sidebar__header">
 					<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
-						<span className="Sidebar__historyScope">{lang.t("Application history")}</span>
+						<HistoryJournalButton slug={null} disabled={applicationHistory.isRestoring} />
 						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
 							<Button
 								variant="ghost"

@@ -45,6 +45,7 @@
 }
 
 .Sidebar__historyActions {
+    justify-content: flex-end;
     position: relative;
     display: flex;
     align-items: center;
@@ -55,18 +56,10 @@
     overflow: hidden;
 }
 
-.Sidebar__historyScope {
-    flex: 1;
-    min-width: 0;
-    color: var(--sidebar-text);
-    font-size: 0.68rem;
-    line-height: 1.3;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .Sidebar__historyActions .Button {
+    width: 30px;
+    min-width: 30px;
+    padding-inline: 0;
     height: min(32px, var(--nav-row));
     min-height: min(32px, var(--nav-row));
     background: transparent;
@@ -484,21 +477,12 @@
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
         justify-content: center;
-        gap: var(--space-1);
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyScope {
-        position: absolute;
-        width: 0;
-        height: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
+        gap: 0;
     }
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button {
-        width: 22px;
-        min-width: 22px;
+        width: 18px;
+        min-width: 18px;
         padding: 0;
         border-color: transparent;
     }
