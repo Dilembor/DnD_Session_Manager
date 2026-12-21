@@ -503,33 +503,32 @@ export default function Sidebar({
 					aria-expanded={isSidebarPinnedOpen}
 					onClick={() => setIsSidebarPinnedOpen((value) => !value)}
 				/>
-				<div className="Sidebar__header">
-					<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
-						<HistoryJournalButton slug={null} disabled={applicationHistory.isRestoring} />
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
-							<Button
-								variant="ghost"
-								size={Button.SIZES.SMALL}
-								icon="undo"
-								aria-label={`${lang.t("Application history")}: ${applicationHistory.undoLabel}`}
-								disabled={!applicationHistory.canUndo || applicationHistory.isRestoring}
-								onClick={() => void applicationHistory.handleUndo()}
-							/>
-						</Tooltip>
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.redo}>
-							<Button
-								variant="ghost"
-								size={Button.SIZES.SMALL}
-								icon="redo"
-								aria-label={`${lang.t("Application history")}: ${applicationHistory.redoLabel}`}
-								disabled={!applicationHistory.canRedo || applicationHistory.isRestoring}
-								onClick={() => void applicationHistory.handleRedo()}
-							/>
-						</Tooltip>
-					</div>
-				</div>
-
 				<SidebarCampaignSection
+					historyActions={
+						<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
+							<HistoryJournalButton slug={null} disabled={applicationHistory.isRestoring} />
+							<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
+								<Button
+									variant="ghost"
+									size={Button.SIZES.SMALL}
+									icon="undo"
+									aria-label={`${lang.t("Application history")}: ${applicationHistory.undoLabel}`}
+									disabled={!applicationHistory.canUndo || applicationHistory.isRestoring}
+									onClick={() => void applicationHistory.handleUndo()}
+								/>
+							</Tooltip>
+							<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.redo}>
+								<Button
+									variant="ghost"
+									size={Button.SIZES.SMALL}
+									icon="redo"
+									aria-label={`${lang.t("Application history")}: ${applicationHistory.redoLabel}`}
+									disabled={!applicationHistory.canRedo || applicationHistory.isRestoring}
+									onClick={() => void applicationHistory.handleRedo()}
+								/>
+							</Tooltip>
+						</div>
+					}
 					groups={campaignGroups}
 					activeCampaignId={activeCampaignId || ""}
 					onCreateCampaign={() => {

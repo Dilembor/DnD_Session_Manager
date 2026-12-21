@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { lang, makeDomId } from "../../../shared/lib/index.js";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../model/sidebar.ts";
 
 interface SidebarCampaignSectionProps {
+	historyActions: ReactNode;
 	groups: SidebarCampaignGroups;
 	activeCampaignId: string;
 	onCreateCampaign: () => void;
@@ -32,6 +33,7 @@ interface SidebarCampaignSectionProps {
 }
 
 export default function SidebarCampaignSection({
+	historyActions,
 	groups,
 	activeCampaignId,
 	onCreateCampaign,
@@ -114,6 +116,7 @@ export default function SidebarCampaignSection({
 				<h2 className="Sidebar__sectionTitle">
 					<span>{lang.t("Campaigns")}</span>
 				</h2>
+				{historyActions}
 			</div>
 			<div className="Sidebar__campaignActions" ref={actions}>
 				<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.newCampaign}>

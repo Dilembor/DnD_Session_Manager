@@ -40,20 +40,23 @@
     display: none !important;
 }
 
-.Sidebar__header {
-    padding-bottom: var(--nav-gap);
+.Sidebar__headerSection {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.Sidebar__headerSection .Sidebar__sectionTitle {
+    margin: 0;
+    min-width: 0;
 }
 
 .Sidebar__historyActions {
-    justify-content: flex-end;
-    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    height: min(32px, var(--nav-row));
-    min-height: min(32px, var(--nav-row));
-    white-space: nowrap;
-    overflow: hidden;
 }
 
 .Sidebar__historyActions .Button {
@@ -475,8 +478,15 @@
         transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection {
         justify-content: center;
+    }
+
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection .Sidebar__sectionTitle {
+        display: none;
+    }
+
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
         gap: 0;
     }
 
@@ -550,6 +560,10 @@
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions {
         grid-template-columns: 1fr;
+    }
+
+    .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__completedTrigger, .Sidebar__completedDropdown) {
+        display: none;
     }
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__link {
