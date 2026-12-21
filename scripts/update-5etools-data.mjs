@@ -16,9 +16,6 @@ const BESTIARY_DIR = path.join(DATABASE_DIR, "bestiary");
 const SPELLS_DIR = path.join(DATABASE_DIR, "spells");
 const OWNER = "5etools-mirror-3";
 const REPO = "5etools-src";
-const IMG_OWNER = "5etools-mirror-3";
-const IMG_REPO = "5etools-img";
-const IMG_REF = "main";
 const DEFAULT_REF = "main";
 const options = parseUpdaterArgs(process.argv, DEFAULT_REF);
 
@@ -27,9 +24,6 @@ if (options.help) {
 		getUpdaterHelpText({
 			owner: OWNER,
 			repo: REPO,
-			imageOwner: IMG_OWNER,
-			imageRepo: IMG_REPO,
-			imageRef: IMG_REF,
 			ref: options.ref,
 		}),
 	);
@@ -60,13 +54,9 @@ const updater = create5eToolsUpdater({
 		skillsPath: path.join(DATABASE_DIR, "skills.json"),
 		sensesPath: path.join(DATABASE_DIR, "senses.json"),
 		sourcesPath: path.join(DATABASE_DIR, "sources.json"),
-		bestiaryTokensDir: path.join(BESTIARY_DIR, "tokens"),
 		tmpDir: path.join(ROOT_DIR, ".tmp-5etools-update"),
 		owner: OWNER,
 		repo: REPO,
-		imageOwner: IMG_OWNER,
-		imageRepo: IMG_REPO,
-		imageRef: IMG_REF,
 		ref: options.ref,
 		isDryRun: options.isDryRun,
 		keepSources: options.keepSources,

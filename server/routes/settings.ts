@@ -24,6 +24,7 @@ const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const installation = createDatabaseInstallation(rootDir);
 const databaseUpdateCommands = createDatabaseUpdateCommands({
 	runStep: installation.runStep,
+	finishInstallation: installation.finishInstallation,
 	readDatabaseFingerprint: createDatabaseFingerprintReader(rootDir),
 });
 
@@ -98,7 +99,9 @@ router.delete("/storage/ai-history", async (req, res, next) => {
 
 router.post("/database/initialize", async (_req, res, next) => {
 	try {
-		const sources = await installation.installedSources();
+		const sources = databaseUpdateCommands.getState().status === "running"
+			? null
+			: await installation.installedSources();
 		res.json(sources ? { sources } : { state: databaseUpdateCommands.start().state });
 	} catch (error) {
 		next(error);

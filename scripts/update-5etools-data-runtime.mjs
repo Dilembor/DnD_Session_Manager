@@ -141,7 +141,7 @@ export function create5eToolsUpdater({
 		if (tracker) {
 			tracker.total += files.length;
 			emitProgress({
-				phase: "downloading",
+				phase: tracker.phase || "downloading",
 				completed: tracker.completed,
 				total: tracker.total,
 			});
@@ -152,7 +152,7 @@ export function create5eToolsUpdater({
 			if (tracker) {
 				tracker.completed += 1;
 				emitProgress({
-					phase: "downloading",
+					phase: tracker.phase || "downloading",
 					completed: tracker.completed,
 					total: tracker.total,
 				});
@@ -175,7 +175,7 @@ export function create5eToolsUpdater({
 		if (tracker) {
 			tracker.completed += 1;
 			emitProgress({
-				phase: "downloading",
+				phase: tracker.phase || "downloading",
 				completed: tracker.completed,
 				total: tracker.total,
 			});
@@ -543,12 +543,9 @@ export function create5eToolsUpdater({
 		);
 	}
 
-	async function downloadUpdateInputs(tempPaths) {
-		await fs.rm(config.tmpDir, { recursive: true, force: true });
-		emitProgress({ phase: "listing" });
-		const tracker = { completed: 0, total: 5 };
-		const [bestiaryCount, spellCount] = await Promise.all([
-			downloadFiles("data/bestiary", tempPaths.bestiary, tracker),
+	async function downloadRemainingInputs(tempPaths) {
+		const tracker = { completed: 0, total: 5, phase: "downloading-reference" };
+		const [spellCount] = await Promise.all([
 			downloadFiles("data/spells", tempPaths.spells, tracker),
 			downloadFile(
 				"data/conditionsdiseases.json",
@@ -564,7 +561,7 @@ export function create5eToolsUpdater({
 				tracker,
 			),
 		]);
-		logDownloadSummary(bestiaryCount, spellCount);
+		return spellCount;
 	}
 
 	async function collectNewMonsters(tempPaths) {
@@ -575,15 +572,9 @@ export function create5eToolsUpdater({
 		return getNewMonsters(currentKeys, downloadedMonsters);
 	}
 
-	async function replaceDownloadedJson(tempPaths) {
-		await Promise.all([
-			removeJsonFiles(config.bestiaryDir),
-			removeJsonFiles(config.spellsDir),
-		]);
-		await Promise.all([
-			copyJsonFiles(tempPaths.bestiary, config.bestiaryDir),
-			copyJsonFiles(tempPaths.spells, config.spellsDir),
-		]);
+	async function replaceDownloadedJson(from, to) {
+		await removeJsonFiles(to);
+		await copyJsonFiles(from, to);
 	}
 
 	async function writeReferenceData(tempPaths) {
@@ -594,45 +585,44 @@ export function create5eToolsUpdater({
 		return writeSources(tempPaths.sources);
 	}
 
-	function runDatabasePostProcessing() {
-		emitProgress({ phase: "materialize" });
-		runNodeScript(path.join("scripts", "materialize-bestiary-copies.mjs"));
-		emitProgress({ phase: "bundle" });
-		runNodeScript(
-			path.join("scripts", "build-database-bundles.mjs"),
-			[config.keepSources ? "" : "--delete-sources"].filter(Boolean),
-		);
-	}
-
-	function logCompletion(sourcesCount, newMonsters, tokenResult) {
-		consoleRef.log(
-			`Done: 5etools data updated. Wrote ${sourcesCount} sources. New monsters: ${newMonsters.length}; existing tokens: ${tokenResult.existing}; tokens downloaded: ${tokenResult.downloaded}; missing: ${tokenResult.missing}; skipped: ${tokenResult.skipped}.`,
-		);
-	}
-
-	async function applyDownloadedUpdate(tempPaths) {
-		const newMonsters = await collectNewMonsters(tempPaths);
-		emitProgress({ phase: "applying" });
-		await replaceDownloadedJson(tempPaths);
-		emitProgress({ phase: "reference" });
-		const sourcesCount = await writeReferenceData(tempPaths);
-		const tokenResult =
-			await downloadMissingNewBestiaryTokens(newMonsters);
-		await fs.rm(config.tmpDir, { recursive: true, force: true });
-		runDatabasePostProcessing();
-		await cleanupUnneededSupportFiles();
-		logCompletion(sourcesCount, newMonsters, tokenResult);
-		emitProgress({ phase: "complete" });
+	function bundle(target) {
+		const args = [target];
+		if (!config.keepSources) args.push("--delete-sources");
+		runNodeScript(path.join("scripts", "build-database-bundles.mjs"), args);
 	}
 
 	async function run() {
 		const tempPaths = getUpdateTempPaths(path, config);
-		await downloadUpdateInputs(tempPaths);
-		if (config.isDryRun) {
-			await fs.rm(config.tmpDir, { recursive: true, force: true });
-			return;
+		await cleanupTemp();
+		emitProgress({ phase: "listing" });
+		const bestiaryCount = await downloadFiles("data/bestiary", tempPaths.bestiary, {
+			completed: 0, total: 0,
+		});
+		let newMonsterCount = 0;
+		if (!config.isDryRun) {
+			newMonsterCount = (await collectNewMonsters(tempPaths)).length;
+			emitProgress({ phase: "applying" });
+			await replaceDownloadedJson(tempPaths.bestiary, config.bestiaryDir);
+			emitProgress({ phase: "materialize" });
+			runNodeScript(path.join("scripts", "materialize-bestiary-copies.mjs"));
+			emitProgress({ phase: "bundle-bestiary" });
+			bundle("--bestiary-only");
+			emitProgress({ phase: "bestiary-ready" });
 		}
-		await applyDownloadedUpdate(tempPaths);
+
+		const spellCount = await downloadRemainingInputs(tempPaths);
+		logDownloadSummary(bestiaryCount, spellCount);
+		if (!config.isDryRun) {
+			emitProgress({ phase: "reference" });
+			await replaceDownloadedJson(tempPaths.spells, config.spellsDir);
+			const sourcesCount = await writeReferenceData(tempPaths);
+			emitProgress({ phase: "bundle" });
+			bundle("--spells-only");
+			await cleanupUnneededSupportFiles();
+			consoleRef.log("Done: 5etools data updated. Wrote " + sourcesCount + " sources. New monsters: " + newMonsterCount + ".");
+		}
+		await cleanupTemp();
+		emitProgress({ phase: "complete" });
 	}
 
 	async function cleanupTemp() {

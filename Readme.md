@@ -209,7 +209,7 @@ data/images/             General and campaign image assets
 data/_migration-backups/ One-time archived legacy JSON files after SQLite migration
 ```
 
-On first open, the app runs `database:update` and `database:download-tokens` in order. Internet access is required. The workspace opens after both steps succeed. If a step fails, use **Update database** to retry. The local `database/.initialized` marker records successful setup. Existing installations without this marker also run setup once.
+On first open, the app starts `database:update`. Once the Bestiary bundle is ready, it starts `database:download-tokens` alongside the remaining downloads. When using the CLI directly, run both commands separately. Internet access is required. The workspace opens after both steps succeed. If a step fails, use **Update database** to retry. The local `database/.initialized` marker records successful setup. Existing installations without this marker also run setup once.
 
 Reference databases are stored under:
 

@@ -156,7 +156,7 @@ function groupSpellsByName(spells) {
 }
 
 if (args.has("--help") || args.has("-h")) {
-	console.log(`Usage: node scripts/build-database-bundles.mjs [--dry-run] [--delete-sources]
+	console.log(`Usage: node scripts/build-database-bundles.mjs [--dry-run] [--delete-sources] [--bestiary-only | --spells-only]
 
 Combines monster and spell source files into:
   database/bestiary/all.json
@@ -340,16 +340,20 @@ async function deleteSourceFiles(files) {
 }
 
 async function main() {
+	const bestiary = !args.has("--spells-only");
+	const spells = !args.has("--bestiary-only");
+	if (!bestiary && !spells) throw new Error("Select only one bundle");
+	const skipped = { count: 0, sourceFiles: [] };
 	const [bestiaryResult, spellsResult] = await Promise.all([
-		buildBestiaryBundle(),
-		buildSpellsBundle(),
+		bestiary ? buildBestiaryBundle() : skipped,
+		spells ? buildSpellsBundle() : skipped,
 	]);
 	const monsterCount = bestiaryResult.count;
 	const spellCount = spellsResult.count;
 
 	let deletedCount = 0;
 	if (shouldDeleteSources) {
-		if (monsterCount === 0 || spellCount === 0) {
+		if ((bestiary && monsterCount === 0) || (spells && spellCount === 0)) {
 			throw new Error(
 				"Refusing to delete source files because a bundle is empty.",
 			);
@@ -359,12 +363,13 @@ async function main() {
 			...bestiaryResult.sourceFiles,
 			...spellsResult.sourceFiles,
 		]);
-		deletedCount += await deleteSpellSourcesFile();
+		if (spells) deletedCount += await deleteSpellSourcesFile();
 	}
 
-	console.log(
-		`${isDryRun ? "Dry run" : "Done"}: bundled ${monsterCount} monsters and ${spellCount} spells.`,
-	);
+	const counts = [];
+	if (bestiary) counts.push(monsterCount + " monsters");
+	if (spells) counts.push(spellCount + " spells");
+	console.log((isDryRun ? "Dry run" : "Done") + ": bundled " + counts.join(" and ") + ".");
 	if (shouldDeleteSources) {
 		console.log(
 			`${isDryRun ? "Dry run" : "Done"}: deleted ${deletedCount} merged source files.`,

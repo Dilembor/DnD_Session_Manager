@@ -223,6 +223,7 @@ export function formatDatabaseUpdateStepPhase(
 	switch (progress.phase) {
 		case "listing":
 			return lang.t("Fetching file list from GitHub...");
+		case "downloading-reference":
 		case "downloading":
 			return lang.t("Downloading files: {completed} / {total}", {
 				completed,
@@ -230,6 +231,7 @@ export function formatDatabaseUpdateStepPhase(
 			});
 		case "applying":
 			return lang.t("Writing downloaded JSON files...");
+		case "bestiary-ready":
 		case "reference":
 			return lang.t(
 				"Updating conditions, rules, skills, senses, and sources...",
@@ -248,6 +250,7 @@ export function formatDatabaseUpdateStepPhase(
 			);
 		case "materialize":
 			return lang.t("Materializing Bestiary copies...");
+		case "bundle-bestiary":
 		case "bundle":
 			return lang.t("Building database bundles...");
 		case "complete":
@@ -276,20 +279,19 @@ export function formatDatabaseResult(line: string): DatabaseResultRow[] {
 		{ label: lang.t("Files with copies"), count: Number(copies[2]) },
 	];
 
-	const bundle = /^Done: bundled (\d+) monsters and (\d+) spells\.$/.exec(line);
-	if (bundle) return [
-		{ label: lang.t("Bundled monsters"), count: Number(bundle[1]) },
-		{ label: lang.t("Bundled spells"), count: Number(bundle[2]) },
-	];
+	const bundle = /^Done: bundled (\d+) (monsters|spells)\.$/.exec(line);
+	if (bundle) return [{
+		label: bundle[2] === "monsters" ? lang.t("Bundled monsters") : lang.t("Bundled spells"),
+		count: Number(bundle[1]),
+	}];
 
 	const deleted = /^Done: deleted (\d+) merged source files\.$/.exec(line);
 	if (deleted) return [
 		{ label: lang.t("Merged files deleted"), count: Number(deleted[1]) },
 	];
 
-	const update = /^Done: 5etools data updated\. Wrote (\d+) sources\. New monsters: (\d+); existing tokens: (\d+); tokens downloaded: (\d+); missing: (\d+); skipped: (\d+)\.$/.exec(line);
+	const update = /^Done: 5etools data updated\. Wrote (\d+) sources\. New monsters: (\d+)\.$/.exec(line);
 	const tokens = /^Done: checked (\d+) monsters; existing tokens: (\d+); downloaded: (\d+); missing remotely or failed: (\d+); skipped: (\d+)\.$/.exec(line);
-	if (!update && !tokens) return [{ label: line }];
 
 	const rows: DatabaseResultRow[] = [];
 	if (update) {
@@ -298,10 +300,11 @@ export function formatDatabaseResult(line: string): DatabaseResultRow[] {
 			{ label: lang.t("Sources written"), count: Number(update[1]) },
 			{ label: lang.t("New monsters"), count, isNew: count > 0 },
 		);
-	} else if (tokens) {
-		rows.push({ label: lang.t("Monsters checked"), count: Number(tokens[1]) });
+		return rows;
 	}
-	const [existing, downloaded, missing, skipped] = (update ?? tokens!).slice(-4).map(Number);
+	if (!tokens) return [{ label: line }];
+	rows.push({ label: lang.t("Monsters checked"), count: Number(tokens[1]) });
+	const [existing, downloaded, missing, skipped] = tokens.slice(-4).map(Number);
 	return [
 		...rows,
 		{ label: lang.t("Existing tokens"), count: existing },

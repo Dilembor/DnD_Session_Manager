@@ -1947,7 +1947,7 @@
 	"Tokens downloaded": "Завантажено токенів",
 	"Tokens unavailable or failed": "Не вдалося завантажити токенів",
 	"Reference database": "Довідкова база даних",
-	"Runs database:update and database:download-tokens sequentially to update 5etools data and missing Bestiary tokens.": "Послідовно запускає команди database:update та database:download-tokens для оновлення даних 5etools і завантаження відсутніх токенів бестіарію.",
+	"Token downloads start as soon as the Bestiary is ready, while spells and other reference data continue downloading.": "Завантаження токенів почнеться, щойно бестіарій буде готовий. Одночасно завантажуватимуться заклинання та інші довідкові дані.",
 	"Update database": "Оновити базу даних",
 	"Updating...": "Оновлення...",
 	"Reload page": "Оновити сторінку",

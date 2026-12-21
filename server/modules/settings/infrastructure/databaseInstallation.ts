@@ -35,14 +35,13 @@ export function createDatabaseInstallation(rootDir: string) {
 		},
 		async runStep(options: NonNullable<Parameters<typeof run>[0]>) {
 			if (options.stepId === "database:update") await fs.rm(marker, { force: true });
-			const result = await run(options);
-			if (options.stepId === "database:download-tokens") {
-				const tokens = await fs.readdir(path.join(directory, "bestiary/tokens"));
-				if (!tokens.length) throw new Error("No Bestiary tokens downloaded");
-				await readSources();
-				await fs.writeFile(marker, "1");
-			}
-			return result;
+			return run(options);
+		},
+		async finishInstallation() {
+			const tokens = await fs.readdir(path.join(directory, "bestiary/tokens"));
+			if (!tokens.length) throw new Error("No Bestiary tokens downloaded");
+			await readSources();
+			await fs.writeFile(marker, "1");
 		},
 	};
 }

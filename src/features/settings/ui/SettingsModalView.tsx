@@ -941,7 +941,7 @@ export function SettingsDatabaseUpdateGroup({
 						</div>
 						<div className="SettingsModal__hint">
 							{lang.t(
-								"Runs database:update and database:download-tokens sequentially to update 5etools data and missing Bestiary tokens.",
+								"Token downloads start as soon as the Bestiary is ready, while spells and other reference data continue downloading.",
 							)}
 						</div>
 					</div>

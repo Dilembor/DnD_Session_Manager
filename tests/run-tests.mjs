@@ -58031,10 +58031,7 @@ await run(
 			ref: "branch",
 		});
 		assert.match(helpText, /owner\/repo\/tree\/branch\/data\/spells/);
-		assert.match(
-			helpText,
-			/image-owner\/image-repo\/tree\/image-ref\/bestiary\/tokens/,
-		);
+		assert.match(helpText, /database:download-tokens/);
 
 		assert.equal(updaterPolicies.isJsonFile("MONSTER.JSON"), true);
 		assert.equal(updaterPolicies.isJsonFile("monster.json.bak"), false);
@@ -58876,15 +58873,7 @@ await run(
 				"https://api.github.com/repos/test-owner/test-repo/contents/data/bestiary?ref=main";
 			const spellsListUrl =
 				"https://api.github.com/repos/test-owner/test-repo/contents/data/spells?ref=main";
-			const tokenSourcesListUrl =
-				"https://api.github.com/repos/test-image-owner/test-image-repo/contents/bestiary/tokens?ref=image-main";
 			const responseMap = new Map([
-				[
-					tokenSourcesListUrl,
-					createUpdaterResponse({
-						jsonValue: [{ type: "dir", name: "XPHB" }],
-					}),
-				],
 				[
 					bestiaryListUrl,
 					createUpdaterResponse({
@@ -58966,12 +58955,6 @@ await run(
 								{ name: "Adventure", source: "ADV" },
 							],
 						}),
-					}),
-				],
-				[
-					"https://raw.githubusercontent.com/test-image-owner/test-image-repo/image-main/bestiary/tokens/XPHB/%D0%9D%D0%BE%D0%B2%D0%B8%D0%B9.webp",
-					createUpdaterResponse({
-						binaryValue: Buffer.from("new-token", "utf8"),
 					}),
 				],
 			]);
@@ -59073,13 +59056,14 @@ await run(
 					return;
 				}
 
-				assert.equal(spawnEvents.length, 2);
+				assert.equal(spawnEvents.length, 3);
 				assert.equal(
 					path.basename(spawnEvents[0].args[0]),
 					"materialize-bestiary-copies.mjs",
 				);
-				assert.deepEqual(spawnEvents[1].args.slice(1), [
-					"--delete-sources",
+				assert.deepEqual(spawnEvents[1].args.slice(1), ["--bestiary-only", "--delete-sources"]);
+				assert.deepEqual(spawnEvents[2].args.slice(1), [
+					"--spells-only", "--delete-sources",
 				]);
 				assert.deepEqual(
 					JSON.parse(
@@ -59087,17 +59071,7 @@ await run(
 					),
 					[{ name: "Adventure", source: "ADV" }],
 				);
-				assert.equal(
-					await fs.readFile(
-						path.join(
-							config.bestiaryTokensDir,
-							"XPHB",
-							"Новий.webp",
-						),
-						"utf8",
-					),
-					"new-token",
-				);
+				await assert.rejects(fs.access(config.bestiaryTokensDir), { code: "ENOENT" });
 				assert.equal(
 					await fs
 						.access(path.join(config.bestiaryDir, "index.json"))
@@ -59110,7 +59084,7 @@ await run(
 				assert.equal(
 					logs.some((message) =>
 						message.includes(
-							"New monsters: 1; existing tokens: 0; tokens downloaded: 1",
+							"New monsters: 1.",
 						),
 					),
 					true,
@@ -78499,11 +78473,55 @@ await run("Database startup requires both successful scripts and survives restar
 		assert.equal(await installation.installedSources(), null);
 		await fs.writeFile(tokens, "");
 		await installation.runStep({ stepId: "database:download-tokens" });
+		assert.equal(await installation.installedSources(), null);
+		await installation.finishInstallation();
 		assert.deepEqual(await createDatabaseInstallation(root).installedSources(), []);
 		await fs.unlink(path.join(root, "database/spells/all.json"));
 		assert.equal(await installation.installedSources(), null);
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+await run("Database update overlaps token downloads only after the Bestiary is ready", async () => {
+	for (const fail of [false, true]) {
+		const gate = Promise.withResolvers();
+		const started = Promise.withResolvers();
+		const done = Promise.withResolvers();
+		let tokenRuns = 0;
+		let installed = false;
+		const commands = createDatabaseUpdateCommands({
+			readDatabaseFingerprint: async () => "same",
+			finishInstallation: async () => { installed = true; },
+			async runStep({ stepId, onProgress }) {
+				if (stepId === "database:update") {
+					onProgress({ phase: "bundle-bestiary" });
+					assert.equal(tokenRuns, 0);
+					onProgress({ phase: "bestiary-ready" });
+					onProgress({ phase: "bestiary-ready" });
+					onProgress({ phase: "downloading-reference", completed: 1, total: 2 });
+					await gate.promise;
+					if (fail) throw new Error("Reference failure");
+				} else {
+					tokenRuns++;
+					started.resolve();
+				}
+			},
+		});
+		commands.subscribe(job => {
+			if (job.status !== "running") done.resolve(job);
+		});
+		commands.start();
+		await started.promise;
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(tokenRuns, 1);
+		assert.equal(installed, false);
+		assert.equal(commands.getState().status, "running");
+		assert.equal(commands.start().alreadyRunning, true);
+		gate.resolve();
+		const job = await done.promise;
+		assert.equal(job.status, fail ? "failed" : "completed");
+		assert.equal(installed, !fail);
 	}
 });
 
@@ -78763,12 +78781,6 @@ await run(
 		const progressEvents = [];
 		const responseMap = new Map([
 			[
-				"https://api.github.com/repos/test-image-owner/test-image-repo/contents/bestiary/tokens?ref=image-main",
-				createUpdaterResponse({
-					jsonValue: [{ type: "dir", name: "XPHB" }],
-				}),
-			],
-			[
 				"https://api.github.com/repos/test-owner/test-repo/contents/data/bestiary?ref=main",
 				createUpdaterResponse({
 					jsonValue: [
@@ -78842,12 +78854,6 @@ await run(
 					}),
 				}),
 			],
-			[
-				"https://raw.githubusercontent.com/test-image-owner/test-image-repo/image-main/bestiary/tokens/XPHB/NewBeast.webp",
-				createUpdaterResponse({
-					binaryValue: Buffer.from("token", "utf8"),
-				}),
-			],
 		]);
 
 		const updater = create5eToolsUpdater({
@@ -78870,12 +78876,14 @@ await run(
 		try {
 			await updater.run();
 			const phases = progressEvents.map((event) => event.phase);
+			assert.ok(!phases.includes("tokens"));
+			assert.ok(phases.indexOf("bestiary-ready") < phases.indexOf("downloading-reference"));
 			for (const expectedPhase of [
 				"listing",
 				"downloading",
 				"applying",
 				"reference",
-				"tokens",
+				"bestiary-ready",
 				"materialize",
 				"bundle",
 				"complete",
@@ -78893,10 +78901,10 @@ await run(
 
 await run("settings databaseUpdate highlights only new monsters and downloads", () => {
 	const update = formatDatabaseResult(
-		"Done: 5etools data updated. Wrote 173 sources. New monsters: 3; existing tokens: 1; tokens downloaded: 2; missing: 0; skipped: 0.",
+		"Done: 5etools data updated. Wrote 173 sources. New monsters: 3.",
 	);
-	assert.deepEqual(update.map(row => row.count), [173, 3, 1, 2, 0, 0]);
-	assert.deepEqual(update.filter(row => row.isNew).map(row => row.count), [3, 2]);
+	assert.deepEqual(update.map(row => row.count), [173, 3]);
+	assert.deepEqual(update.filter(row => row.isNew).map(row => row.count), [3]);
 	for (const count of [0, 5]) {
 		const tokens = formatDatabaseResult(
 			"Done: checked 10 monsters; existing tokens: 3; downloaded: " + count + "; missing remotely or failed: 1; skipped: 1.",
