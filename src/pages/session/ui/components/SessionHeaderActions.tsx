@@ -80,7 +80,6 @@ export default function SessionHeaderActions({
 				<UndoRedoButtons
 					canRedo={canRedo}
 					canUndo={canUndo}
-					showLabels
 					disabled={isSaving || isHistoryRestoring}
 					onRedo={onRedo}
 					onUndo={onUndo}

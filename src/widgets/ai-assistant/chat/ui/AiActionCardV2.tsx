@@ -1,6 +1,6 @@
 import { Children, useRef, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
-import { Tooltip, closeAllTooltips } from "../../../../shared/ui/index.js";
+import { Button, Tooltip, closeAllTooltips } from "../../../../shared/ui/index.js";
 import { useAiAssistantRuntime } from "../../ui/AiAssistantRuntime.tsx";
 import { lang, makeDomId, splitEntityMentions } from "../../../../shared/lib/index.js";
 import {
@@ -201,15 +201,15 @@ export default function AiActionCardV2({
 								</button>
 							)}
 							{card.aiResponseId && onUndo && (
-								<button
-									type="button"
-									className="AiActionCardV2__btn AiActionCardV2__btn--ghost"
+								<Button
+									variant="ghost"
+									size={Button.SIZES.SMALL}
+									icon="undo"
 									disabled={isBusy}
 									onClick={() => onUndo(card.id)}
+									aria-label={isBusy ? lang.t("Undoing...") : lang.t("Undo these changes")}
 									title={lang.t("Undo these changes")}
-								>
-									{isBusy ? lang.t("Undoing...") : lang.t("Undo")}
-								</button>
+								/>
 							)}
 						</div>
 					</div>

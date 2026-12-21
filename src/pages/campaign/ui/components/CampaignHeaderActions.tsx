@@ -80,7 +80,6 @@ export default function CampaignHeaderActions({
 			<UndoRedoButtons
 				canRedo={canRedo}
 				canUndo={canUndo}
-				showLabels
 				disabled={disabled}
 				onRedo={onRedo}
 				onUndo={onUndo}

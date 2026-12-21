@@ -52,10 +52,9 @@ function ResponseToolbar({
 					icon="undo"
 					onClick={() => onUndo()}
 					disabled={isRestoring}
+					aria-label={lang.t("Undo AI changes")}
 					title={lang.t("Undo AI changes")}
-				>
-					{lang.t("Undo")}
-				</Button>
+				/>
 			)}
 			<Button
 				variant="primary"

@@ -52,10 +52,9 @@ function UndoButton({ resource, disabled, visible, onAction }: ActionButtonProps
 			icon="undo"
 			onClick={() => onAction(resource)}
 			disabled={disabled}
+			aria-label={lang.t("Undo selected AI change")}
 			title={lang.t("Undo selected AI change")}
-		>
-			{lang.t("Undo")}
-		</Button>
+		/>
 	) : null;
 }
 

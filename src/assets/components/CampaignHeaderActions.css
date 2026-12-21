@@ -53,16 +53,6 @@
     gap: var(--space-1);
 }
 
-.CampaignHeaderActions .CampaignHeaderActions__history .Button>span {
-    display: inline;
-}
-
-@media (max-width: 1024px) {
-    .CampaignHeaderActions .CampaignHeaderActions__history .Button>span {
-        display: none !important;
-    }
-}
-
 @media (max-width: 767px) {
     .CampaignHeaderActions .Button {
         min-height: 44px;

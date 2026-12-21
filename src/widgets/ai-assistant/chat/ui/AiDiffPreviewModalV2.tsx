@@ -12,7 +12,7 @@ import type {
 	AiResponseHistoryEntry,
 	AiResponseModalComponent,
 } from "../../../../features/ai/ui/index.js";
-import { Modal } from "../../../../shared/ui/index.js";
+import { Button, Modal } from "../../../../shared/ui/index.js";
 import { lang } from "../../../../shared/lib/index.js";
 import { formatActionCardTitle } from "../model/aiChatLocalization.ts";
 import type { AiActionCard } from "../model/aiChatTypes.ts";
@@ -221,14 +221,15 @@ export default function AiDiffPreviewModalV2({
 				</button>
 				{card.status === "applied" ? (
 					onUndo && card.aiResponseId ? (
-						<button
-							type="button"
-							className="AiDiffModalV2__btn AiDiffModalV2__btn--ghost"
-							onClick={() => onUndo(card.id)}
+						<Button
+							variant="ghost"
+							size={Button.SIZES.SMALL}
+							icon="undo"
 							disabled={isBusy}
-						>
-							{lang.t("Undo these changes")}
-						</button>
+							onClick={() => onUndo(card.id)}
+							aria-label={isBusy ? lang.t("Undoing...") : lang.t("Undo these changes")}
+							title={lang.t("Undo these changes")}
+						/>
 					) : null
 				) : (
 					<button
