@@ -39,6 +39,7 @@ export interface SettingsModalRuntime {
 
 export interface SettingsModalContentProps {
 	initialAi?: boolean;
+	archiveControls?: ReactElement;
 	onCancel: () => void;
 	runtime: SettingsModalRuntime;
 }

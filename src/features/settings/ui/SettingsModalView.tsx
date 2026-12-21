@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from "react";
+import { type ReactElement, useCallback, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import AiSettingsHelp from "./AiSettingsHelp.tsx";
 import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
@@ -108,6 +108,7 @@ export interface SettingsDatabaseUpdateViewProps {
 
 export interface SettingsModalViewProps {
 	initialAi?: boolean;
+	archiveControls?: ReactElement;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
 	scope: SettingsScopeViewProps;
@@ -1115,6 +1116,7 @@ function SettingsDatabaseUpdateGroup({
 
 function SettingsScopedGroup({
 	activeSection,
+	archiveControls,
 	scope,
 	notes,
 	sources,
@@ -1124,6 +1126,7 @@ function SettingsScopedGroup({
 	EditableField,
 }: {
 	activeSection: SettingsSection;
+	archiveControls?: ReactElement;
 	scope: SettingsScopeViewProps;
 	notes: SettingsNotesViewProps;
 	sources: SettingsSourcesViewProps;
@@ -1164,6 +1167,7 @@ function SettingsScopedGroup({
 			<div className="SettingsModal__sectionHeader">
 				<h3>{lang.t(activeSection === "storage" ? "Data & history" : "Campaign settings")}</h3>
 			</div>
+			{activeSection === "storage" && archiveControls}
 			{scopePicker}
 
 			<div hidden={activeSection !== "campaign"}>
@@ -1194,6 +1198,7 @@ function SettingsScopedGroup({
 
 export default function SettingsModalView({
 	initialAi,
+	archiveControls,
 	notification,
 	general,
 	scope,
@@ -1261,6 +1266,7 @@ export default function SettingsModalView({
 			<div hidden={activeSection === "general"}>
 			<SettingsScopedGroup
 				activeSection={activeSection}
+				archiveControls={archiveControls}
 				scope={scope}
 				notes={notes}
 				sources={sources}

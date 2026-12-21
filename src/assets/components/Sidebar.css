@@ -373,39 +373,6 @@
     outline-offset: 2px;
 }
 
-.Sidebar__footer {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    padding-top: var(--space-1);
-    margin-top: auto;
-    border-top: 1px solid var(--sidebar-hover);
-    min-width: 0;
-}
-
-.Sidebar__footerGrid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.Sidebar .Button__footer {
-    height: min(32px, var(--nav-row));
-    min-height: min(32px, var(--nav-row));
-    font-size: 12px;
-    background: var(--sidebar-utility-bg);
-    color: var(--sidebar-utility-text);
-    border-color: var(--sidebar-utility-bg);
-    padding-inline: var(--space-1);
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.Sidebar .Button__footer:hover {
-    background: color-mix(in srgb, var(--sidebar-utility-bg), var(--sidebar-utility-text) 10%);
-}
-
 .Sidebar .Button .Sidebar__buttonLabel {
     display: block;
     min-width: 0;
@@ -416,36 +383,21 @@
 
 .Sidebar__settings {
     border: 0;
-    border-top: 1px solid var(--sidebar-hover);
-    border-radius: 0;
     background: transparent;
-    color: var(--sidebar-text);
     text-align: left;
     cursor: pointer;
 }
 
-.Sidebar__settings:hover,
-.Sidebar__settings:focus-visible {
-    color: var(--sidebar-title);
-}
-
-:root[data-color-scheme="dark"] .Sidebar .Button__footer,
-:root[data-theme="dark"] .Sidebar .Button__footer {
-    background: var(--sidebar-hover);
-    color: var(--sidebar-title);
-    border-color: var(--sidebar-hover);
-}
-
-:root[data-color-scheme="dark"] .Sidebar .Button__footer:hover,
-:root[data-theme="dark"] .Sidebar .Button__footer:hover {
-    background: color-mix(in srgb, var(--sidebar-hover), var(--sidebar-title) 10%);
+.Sidebar > .Tooltip__trigger:has(.Sidebar__settings) {
+    margin-top: auto;
+    padding-top: var(--nav-gap);
+    border-top: 1px solid var(--sidebar-hover);
 }
 
 .Sidebar > .Tooltip__trigger,
 .Sidebar__links > .Tooltip__trigger,
 .Sidebar__section > .Tooltip__trigger,
-.Sidebar__resource_list > .Tooltip__trigger,
-.Sidebar__footerGrid > .Tooltip__trigger {
+.Sidebar__resource_list > .Tooltip__trigger {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     width: 100%;
@@ -455,16 +407,6 @@
 .Sidebar__historyActions > .Tooltip__trigger {
     display: inline-flex;
     flex-shrink: 0;
-}
-
-.Sidebar__backupLoader {
-    width: var(--size-4);
-    height: var(--size-4);
-    flex-shrink: 0;
-    border: 2px solid currentColor;
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: SidebarBackupLoaderSpin 0.7s linear infinite;
 }
 
 .Sidebar__importStrategyRow {
@@ -510,18 +452,6 @@
 
 .Sidebar .DraggableList > div:hover .ListCard__main {
     padding-right: var(--size-8);
-}
-
-@keyframes SidebarBackupLoaderSpin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .Sidebar__backupLoader {
-        animation-duration: 1.5s;
-    }
 }
 
 @media (min-width: 767.02px) and (max-width: 1399.98px) {
@@ -644,10 +574,6 @@
         padding-inline: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__footerGrid {
-        grid-template-columns: 1fr;
-    }
-
     .Sidebar:not(.Sidebar__hovered) .Sidebar__link > span {
         width: 0;
         max-width: 0;
@@ -668,21 +594,7 @@
         overflow: hidden;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__footer {
-        padding-inline: 0;
-        gap: 0;
-    }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__footer > span {
-        gap: 0;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Button__footer .Sidebar__buttonLabel {
-        width: 0;
-        max-width: 0;
-        opacity: 0;
-        overflow: hidden;
-    }
 }
 
 @media (min-width: 767.02px) and (max-width: 1399.98px) and (hover: none),

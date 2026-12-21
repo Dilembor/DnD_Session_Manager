@@ -91,7 +91,7 @@ export default function Sidebar({
 		useState<BackupImportStrategy | null>(null);
 	const [localCampaigns, setLocalCampaigns] =
 		useState<SidebarCampaign[]>(campaigns);
-	const [isExportingBackup, setIsExportingBackup] = useState(false);
+	const exportingBackup = useRef(false);
 	const [isSidebarHovered, setIsSidebarHovered] = useState(false);
 	const [isSidebarPinnedOpen, setIsSidebarPinnedOpen] = useState(false);
 	const [isSidebarFocusExpanded, setIsSidebarFocusExpanded] = useState(false);
@@ -249,6 +249,12 @@ export default function Sidebar({
 				<SidebarSettingsModalContent
 					onCancel={() => closeModal()}
 					initialAi={initialAi}
+					archiveControls={
+						<SidebarArchiveControls
+							onExport={handleExport}
+							onImport={handleOpenImportDb}
+						/>
+					}
 				/>
 			),
 		});
@@ -299,8 +305,8 @@ export default function Sidebar({
 	};
 
 	const handleExport = async () => {
-		if (isExportingBackup) return;
-		setIsExportingBackup(true);
+		if (exportingBackup.current) return;
+		exportingBackup.current = true;
 		try {
 			const blob = await backupApi.exportAllArchive();
 			downloadBlob(
@@ -313,7 +319,7 @@ export default function Sidebar({
 				message: getSidebarErrorMessage(error, lang.t("Unknown error")),
 			});
 		} finally {
-			setIsExportingBackup(false);
+			exportingBackup.current = false;
 		}
 	};
 
@@ -545,12 +551,12 @@ export default function Sidebar({
 				<SidebarResources
 					onOpenPlayerQuestions={handleOpenPlayerQuestions}
 				/>
-				<SidebarArchiveControls
-					fileInputRef={fileInputRef}
-					isExporting={isExportingBackup}
-					onFileChange={handleFileChange}
-					onExport={() => void handleExport()}
-					onImport={handleOpenImportDb}
+				<input
+					hidden
+					type="file"
+					ref={fileInputRef}
+					accept=".json,.gz,.prma,.prma.gz"
+					onChange={handleFileChange}
 				/>
 				<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.settings}>
 					<button
