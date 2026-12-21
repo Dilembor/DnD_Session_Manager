@@ -1321,6 +1321,23 @@ export function createSqliteHistoryRepository(storage: SqliteStorage) {
 			}
 			return reference;
 		},
+		readCampaignTreePreview(reference: TreeReference) {
+			const archive = readReferencedTreeArchive(reference);
+			const file = archive.entries.find(entry => entry.path === "_campaign.json" && entry.type === "file");
+			if (!file?.data) return null;
+			const meta = JSON.parse(Buffer.from(file.data, "base64").toString("utf8"));
+			const count = (prefix: string) => archive.entries.filter(entry =>
+				entry.type === "file" && entry.path.startsWith(prefix)).length;
+			return {
+				name: meta.name || archive.location.campaignSlug,
+				description: meta.description,
+				sessions: count("sessions/"),
+				characters: count("characters/"),
+				NPCs: count("npc/"),
+				locations: count("locations/"),
+				notes: Array.isArray(meta.notes) ? meta.notes.length : 0,
+			};
+		},
 		readTreeTombstone: async (reference: TreeReference) => {
 			const archive = readReferencedTreeArchive(reference);
 			return { exists: archive.exists, fingerprint: archive.fingerprint };

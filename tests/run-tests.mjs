@@ -72475,6 +72475,9 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 		assert.equal(JSON.stringify(journal).includes(marker), false);
 		assert.equal(JSON.stringify(journal).includes("archive"), false);
 
+		const orderPreview = await service.getApplicationJournal(journal.past[0].id);
+		assert.equal(orderPreview.resources.length, 2);
+		assert.equal(orderPreview.resources[0].before.order, orderPreview.resources[1].after.order);
 		const undoneReorder = await service.applyApplicationHistory(
 			"undo",
 			journal.revision,
@@ -72595,6 +72598,12 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 		assert.equal(JSON.stringify(journal).includes(marker), false);
 		assert.equal(JSON.stringify(journal).includes("bundle"), false);
 
+		const list = await service.getApplicationJournal();
+		assert.equal(list.past[0].id, journal.past[0].id);
+		const preview = await service.getApplicationJournal(list.past[0].id);
+		assert.equal(preview.resources[0].before, null);
+		assert.equal(preview.resources[0].after.name, "Створена кампанія");
+		assert.equal(JSON.stringify(preview).includes(marker), false);
 		const undoneCreate = await service.applyApplicationHistory(
 			"undo",
 			journal.revision,
@@ -72603,6 +72612,8 @@ await run("application reorder and lifecycle journals stay compact", async () =>
 			await isolatedStorage.campaignExists(createdSlug),
 			false,
 		);
+		assert.equal((await service.getApplicationJournal()).future[0].id, list.past[0].id);
+		assert.deepEqual(await service.getApplicationJournal(list.past[0].id), preview);
 		await service.applyApplicationHistory(
 			"redo",
 			undoneCreate.history.revision,
@@ -73510,6 +73521,9 @@ await run("application history undoes and redoes a cross-campaign entity transfe
 		await createTransferCampaignEntity(repository)({ campaignSlug: "one", type: "npc", source: { scope: "campaign", entitySlug: "mira" }, target: { campaignSlug: "two", scope: "session", fileName: "session.json" } });
 		await service.finishApplication(pending, false);
 		const status = await service.getApplicationStatus();
+		const preview = await service.getApplicationJournal(status.undo.id);
+		assert.equal(preview.resources.find(item => item.campaign === "one").before.firstName, "Міра");
+		assert.equal(preview.resources.find(item => item.campaign === "two").after.firstName, "Міра");
 		const undone = await service.applyApplicationHistory("undo", status.revision);
 		assert.equal((await repository.readEntity("one", "npc", "mira")).firstName, "Міра");
 		assert.deepEqual((await repository.readSession("two", "session.json")).data.npcs, []);

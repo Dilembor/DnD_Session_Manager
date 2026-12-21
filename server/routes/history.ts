@@ -5,6 +5,15 @@ import { validateHistoryRestoreRequest } from "../modules/history/http/historyRe
 
 const router = express.Router();
 
+router.get("/history/journal", async (req, res, next) => {
+	try {
+		const id = typeof req.query.entry === "string" ? req.query.entry : undefined;
+		res.json(await historyService.getApplicationJournal(id));
+	} catch (error) {
+		next(error);
+	}
+});
+
 router.get("/history", async (_req, res, next) => {
 	try {
 		res.json(await historyService.getApplicationStatus());

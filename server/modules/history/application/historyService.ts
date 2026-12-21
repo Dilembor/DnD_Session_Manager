@@ -2367,6 +2367,63 @@ export function createHistoryService(storage: SqliteStorage) {
 		}
 	}
 
+	// Application entries can outlive the campaign and its independent undo stack.
+	// Read their immutable snapshots and patches without replaying current campaign data.
+	async function getApplicationJournal(entryId?: string) {
+		const release = await acquire();
+		try {
+			const history = await recoverApplicationPending();
+			if (!entryId) return {
+				past: history.past.map(journalSummary),
+				future: history.future.map(journalSummary),
+			};
+			const entry = [...history.past, ...history.future].find(item => item.id === entryId);
+			if (!entry || history.restoring) {
+				throw historyConflict("Change history has been updated. Reload and try again.");
+			}
+			const resources: Array<Record<string, unknown>> = [];
+			const preview = (tree?: TreeState) => tree?.exists
+				? repository.readCampaignTreePreview(tree as Parameters<typeof repository.readCampaignTreePreview>[0])
+				: null;
+			for (const change of (entry.changes || []) as HistoryChange[]) {
+				const id = entryId + ":" + resources.length;
+				if (change.kind !== "json-resource") {
+					if (change.kind === "filesystem-tree" && change.resource !== "campaign-directory") continue;
+					const before = preview(change.kind === "campaign-lifecycle" ? change.before?.tree : change.before?.tombstone);
+					const after = preview(change.kind === "campaign-lifecycle" ? change.after?.tree : change.after?.tombstone);
+					if (before || after) resources.push({ id, kind: "campaign", label: after?.name || before?.name, before, after });
+					continue;
+				}
+				const location = change.afterLocation || change.beforeLocation;
+				const campaign = location?.campaignSlug;
+				if (!campaign || change.resource === "ai-history") continue;
+				const label = [campaign.replace(/[-_]+/g, " "), location?.fileName?.replace(/\.json$/i, "")].filter(Boolean).join(" · ");
+				for (const patch of change.patches) {
+					if (patch.kind === "array-order") continue;
+					const type = location?.entityType || sessionEntityType(patch.path);
+					const side = (key: PatchSide) => {
+						if (patch.kind === "array-splice") {
+							const items = patch[key].items;
+							return items.length === 1 ? items[0] : items.length ? items : null;
+						}
+						if (!patch[key].exists) return null;
+						const value = patch[key].value;
+						return patch.path.length === 1 && typeof patch.path[0] === "string"
+							? { [patch.path[0]]: value } : value;
+					};
+					resources.push({
+						id: entryId + ":" + resources.length, campaign, label,
+						kind: type ? "entity" : "campaign", type, contextLabel: label,
+						before: side("before"), after: side("after"),
+					});
+				}
+			}
+			return { resources };
+		} finally {
+			release();
+		}
+	}
+
 	async function getCampaignJournal(slug: string, entryId?: string) {
 		const release = await acquire();
 		try {
@@ -2480,6 +2537,7 @@ export function createHistoryService(storage: SqliteStorage) {
 		clearAllHistory,
 		clearApplicationHistory,
 		clearCampaignHistory,
+		getApplicationJournal,
 		getApplicationStatus,
 		getCampaignJournal,
 		getCampaignStatus,
