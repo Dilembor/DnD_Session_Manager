@@ -84,10 +84,6 @@ export function getSidebarCampaignMonogram(name?: string | null): string {
 	return Array.from(words[0]).slice(0, 2).join("").toLocaleUpperCase();
 }
 
-export function isSidebarToggleKey(key: string): boolean {
-	return key === "Enter" || key === " ";
-}
-
 export function getSidebarErrorMessage(
 	error: unknown,
 	fallback: string,

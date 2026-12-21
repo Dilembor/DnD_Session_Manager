@@ -95,8 +95,6 @@ export default function Sidebar({
 	const [isSidebarHovered, setIsSidebarHovered] = useState(false);
 	const [isSidebarPinnedOpen, setIsSidebarPinnedOpen] = useState(false);
 	const [isSidebarFocusExpanded, setIsSidebarFocusExpanded] = useState(false);
-	const [isCompletedCampaignsCollapsed, setIsCompletedCampaignsCollapsed] =
-		useState(true);
 	const effectiveActiveSlug = activeCampaignId || activeNavigationSlug;
 	const reportApplicationHistoryError = useCallback((error: unknown) => {
 		reportError({
@@ -525,10 +523,6 @@ export default function Sidebar({
 				<SidebarCampaignSection
 					groups={campaignGroups}
 					activeCampaignId={activeCampaignId || ""}
-					isCompletedCollapsed={isCompletedCampaignsCollapsed}
-					onToggleCompleted={() =>
-						setIsCompletedCampaignsCollapsed((value) => !value)
-					}
 					onCreateCampaign={() => {
 						setIsSidebarPinnedOpen(false);
 						onCreateCampaign();

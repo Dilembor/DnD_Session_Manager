@@ -279,44 +279,49 @@
     color: var(--text-on-accent);
 }
 
-.Sidebar__completedCampaigns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.Sidebar__completedHeader {
+.Sidebar__campaignActions {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    height: var(--size-6);
-    min-height: var(--size-6);
-    cursor: pointer;
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--nav-gap);
 }
 
-.Sidebar__completedLabel {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.Sidebar__campaignActions .Button__create {
+    width: 100%;
+    padding-inline: var(--space-1);
 }
 
-.Sidebar__completedCount {
-    margin-left: auto;
-    flex-shrink: 0;
-    background: var(--sidebar-hover);
-    border-radius: 10px;
-    padding: 1px 6px;
-    font-size: 11px;
+.Sidebar .Sidebar__completedTrigger {
+    width: var(--nav-row);
+    justify-self: center;
+    height: var(--nav-row);
+    min-height: var(--nav-row);
+    padding: 0;
+    color: var(--sidebar-text);
+    border: 1px solid var(--sidebar-hover);
 }
 
-.Sidebar__campaignCompleted {
-    opacity: 0.7;
+.Sidebar__completedTrigger[aria-expanded="true"] {
+    background: var(--nav-tint);
+    color: var(--nav-accent);
+}
+
+.Sidebar__completedDropdown {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    z-index: 10;
+    padding: var(--space-1);
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--sidebar-bg);
+    border: 1px solid var(--sidebar-hover);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 6px 18px #0003;
+}
+
+.Sidebar__completedDropdown .Sidebar__sectionTitle {
+    padding: var(--space-1);
 }
 
 .Sidebar__resource_list {
@@ -629,21 +634,8 @@
         display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedHeader {
-        justify-content: center;
-        gap: var(--space-0-5);
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedLabel {
-        position: absolute;
-        width: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedCount {
-        margin-left: 0;
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions {
+        grid-template-columns: 1fr;
     }
 
     .Sidebar:not(.Sidebar__hovered) .Sidebar__link {

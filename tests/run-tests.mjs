@@ -343,7 +343,6 @@ import {
 	getSidebarShortcutAction,
 	groupSidebarCampaigns,
 	isSidebarEditableTarget,
-	isSidebarToggleKey,
 	mergeSidebarCampaignGroup,
 	SIDEBAR_SHORTCUT_LABELS,
 } from "../src/widgets/sidebar/model.js";
@@ -54339,9 +54338,6 @@ await run("sidebar keeps campaign navigation and ordering policies stable", () =
 	assert.equal(getSidebarCampaignMonogram(""), "?");
 	assert.equal(getSidebarCampaignMonogram("   "), "?");
 	assert.equal(getSidebarCampaignMonogram("A"), "A");
-	assert.equal(isSidebarToggleKey("Enter"), true);
-	assert.equal(isSidebarToggleKey(" "), true);
-	assert.equal(isSidebarToggleKey("Escape"), false);
 	assert.equal(
 		getSidebarErrorMessage(new Error("Помилка архіву"), "Невідома помилка"),
 		"Помилка архіву",

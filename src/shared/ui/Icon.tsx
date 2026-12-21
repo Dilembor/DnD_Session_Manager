@@ -36,6 +36,12 @@ const icons = {
 		</>
 	),
 	home: <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+	archive: (
+		<>
+			<rect x="2" y="3" width="20" height="5" rx="1" />
+			<path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M9 13h6" />
+		</>
+	),
 	folder: (
 		<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
 	),
