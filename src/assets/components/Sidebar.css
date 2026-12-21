@@ -562,7 +562,7 @@
         grid-template-columns: 1fr;
     }
 
-    .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__completedTrigger, .Sidebar__completedDropdown) {
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions > :is(.Tooltip__trigger:has(.Sidebar__completedTrigger), .Sidebar__completedDropdown) {
         display: none;
     }
 
