@@ -425,9 +425,9 @@ export function create5eToolsUpdater({
 	}
 
 	async function readCurrentConditions() {
-		return (await exists(config.conditionsPath))
-			? readJson(config.conditionsPath)
-			: null;
+		if (await exists(config.conditionsPath)) return readJson(config.conditionsPath);
+		const seed = path.join(path.dirname(config.conditionsPath), "local-conditions.json");
+		return (await exists(seed)) ? readJson(seed) : null;
 	}
 
 	async function writeJson(targetPath, value) {

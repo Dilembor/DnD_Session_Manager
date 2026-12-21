@@ -911,14 +911,14 @@ function getStepHighlights(step: DatabaseUpdateStepState): string[] {
 	return step.summary ? [step.summary] : [];
 }
 
-function SettingsDatabaseUpdateGroup({
+export function SettingsDatabaseUpdateGroup({
 	state,
 	isStarting,
 	error,
 	isCacheCleared,
 	onStartUpdate,
 	onReloadPage,
-}: SettingsDatabaseUpdateViewProps) {
+}: Omit<SettingsDatabaseUpdateViewProps, "isReloadPromptOpen" | "onDismissReloadPrompt">) {
 	const [showLogs, setShowLogs] = useState(true);
 	const isRunning = state?.status === "running";
 	const isBusy = isStarting || isRunning;

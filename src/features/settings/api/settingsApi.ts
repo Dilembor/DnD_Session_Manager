@@ -136,7 +136,11 @@ export interface OllamaMemory {
 	active: { context?: number; ram: number; vram: number } | null;
 }
 
+type Initialization = { sources: { source: string; name: string }[] } | { state: DatabaseUpdateState };
+
 export const settingsApi = {
+	initializeDatabase: (): Promise<Initialization | null> =>
+		request("/settings/database/initialize", { method: "POST" }),
 	getOllamaMemory: (model: string) =>
 		request<OllamaMemory>("/settings/ollama-memory?model=" + encodeURIComponent(model)),
 	async downloadOllamaModel(connectionId: string, model: string, signal: AbortSignal, onProgress: (percent: number) => void) {

@@ -1,3 +1,4 @@
+import { setSourceCatalog } from "../src/shared/lib/sourceCatalog.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -1290,6 +1291,8 @@ const {
 	EncounterLocalMonsterAiFlow,
 	buildLocalEncounterMonsterSessionChange,
 } = require("../server/ai/EncounterLocalMonsterAiFlow.ts");
+
+setSourceCatalog(JSON.parse(await fs.readFile("database/sources.json", "utf8")));
 
 const results = [];
 const TEST_PREFIX = `autotest-${Date.now()}`;
@@ -78474,6 +78477,35 @@ await run(
 		});
 	},
 );
+
+await run("Database startup requires both successful scripts and survives restart", async () => {
+	const { createDatabaseInstallation } = await import("../server/modules/settings/infrastructure/databaseInstallation.ts");
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-install-"));
+	try {
+		const installation = createDatabaseInstallation(root);
+		assert.equal(await installation.installedSources(), null);
+		for (const dir of ["scripts", "database/bestiary/tokens/MM", "database/spells"]) {
+			await fs.mkdir(path.join(root, dir), { recursive: true });
+		}
+		for (const name of ["bestiary/all", "bestiary/legendarygroups", "spells/all", "conditions", "diseases", "skills", "senses", "variantrules", "sources"]) {
+			await fs.writeFile(path.join(root, "database", name + ".json"), "[]");
+		}
+		const tokens = path.join(root, "scripts/download-missing-bestiary-tokens.mjs");
+		await fs.writeFile(path.join(root, "scripts/update-5etools-data.mjs"), "");
+		await fs.writeFile(tokens, "process.exit(1)");
+		await installation.runStep({ stepId: "database:update" });
+		assert.equal(await installation.installedSources(), null);
+		await assert.rejects(installation.runStep({ stepId: "database:download-tokens" }));
+		assert.equal(await installation.installedSources(), null);
+		await fs.writeFile(tokens, "");
+		await installation.runStep({ stepId: "database:download-tokens" });
+		assert.deepEqual(await createDatabaseInstallation(root).installedSources(), []);
+		await fs.unlink(path.join(root, "database/spells/all.json"));
+		assert.equal(await installation.installedSources(), null);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
 
 await run(
 	"databaseUpdateCommands runs steps sequentially, tracks progress/logs, prevents overlap, and halts on failure",

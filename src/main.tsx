@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { DatabaseStartup } from "./features/settings/index.js";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import App from "./App.tsx";
@@ -13,7 +15,11 @@ if (import.meta.hot) import.meta.hot.dispose(removeInterfaceSounds);
 
 ReactDOM.createRoot(root).render(
 	<BrowserRouter>
-		<App />
+		<Suspense fallback={<p>{lang.t("Loading...")}</p>}>
+			<DatabaseStartup>
+				<App />
+			</DatabaseStartup>
+		</Suspense>
 	</BrowserRouter>,
 );
 

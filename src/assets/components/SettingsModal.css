@@ -959,3 +959,10 @@
 @media (max-width: 640px) {
 	.SettingsModal__help dl > div { grid-template-columns: 1fr; gap: var(--space-1); }
 }
+
+.DatabaseStartup {
+	width: min(760px, 94vw);
+	margin: 5vh auto;
+	max-height: 90vh;
+	overflow: auto;
+}

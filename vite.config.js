@@ -7,7 +7,7 @@ export default defineConfig({
     port: 3000,
     open: false,
     watch: {
-      ignored: ['**/data/**'],
+      ignored: ['**/data/**', '**/database/bestiary/**', '**/database/spells/**', '**/.tmp-5etools-update/**'],
     },
     proxy: {
       '/api': {

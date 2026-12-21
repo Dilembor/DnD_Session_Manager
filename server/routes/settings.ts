@@ -10,10 +10,8 @@ import { createSqliteSettingsRepository } from "../modules/settings/infrastructu
 import { createStorageOverviewCommands } from "../modules/settings/application/storageOverviewCommands.ts";
 import { createSqliteStorageOverviewRepository } from "../modules/settings/infrastructure/sqliteStorageOverviewRepository.ts";
 import { createDatabaseUpdateCommands } from "../modules/settings/application/databaseUpdateCommands.ts";
-import {
-	createDatabaseFingerprintReader,
-	createScriptDatabaseUpdateRunner,
-} from "../modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts";
+import { createDatabaseInstallation } from "../modules/settings/infrastructure/databaseInstallation.ts";
+import { createDatabaseFingerprintReader } from "../modules/settings/infrastructure/scriptDatabaseUpdateRunner.ts";
 
 const router = express.Router();
 const settingsCommands = createSettingsCommands(
@@ -23,8 +21,9 @@ const storageOverviewCommands = createStorageOverviewCommands(
 	createSqliteStorageOverviewRepository(storage),
 );
 const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const installation = createDatabaseInstallation(rootDir);
 const databaseUpdateCommands = createDatabaseUpdateCommands({
-	runStep: createScriptDatabaseUpdateRunner({ rootDir }),
+	runStep: installation.runStep,
 	readDatabaseFingerprint: createDatabaseFingerprintReader(rootDir),
 });
 
@@ -92,6 +91,15 @@ router.delete("/storage/ai-history", async (req, res, next) => {
 					req.body?.campaign,
 			}),
 		);
+	} catch (error) {
+		next(error);
+	}
+});
+
+router.post("/database/initialize", async (_req, res, next) => {
+	try {
+		const sources = await installation.installedSources();
+		res.json(sources ? { sources } : { state: databaseUpdateCommands.start().state });
 	} catch (error) {
 		next(error);
 	}

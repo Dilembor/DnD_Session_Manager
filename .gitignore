@@ -5,3 +5,15 @@ data/
 /ai-models/
 dist/
 .env
+
+# Generated 5etools reference files and tokens
+/.tmp-5etools-update/
+/database/.initialized
+/database/bestiary/
+/database/spells/
+/database/conditions.json
+/database/diseases.json
+/database/senses.json
+/database/skills.json
+/database/sources.json
+/database/variantrules.json
