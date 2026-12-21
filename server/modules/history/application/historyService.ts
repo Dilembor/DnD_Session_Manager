@@ -601,6 +601,37 @@ function fieldFromPatch(patch: JsonPatch | null | undefined): string | null {
 	return null;
 }
 
+// Derive list labels from the journal itself, including deleted resources.
+function journalSummary(transaction: HistoryTransactionRecord) {
+	const summary = transactionSummary(transaction);
+	const operation = transaction.operation || "";
+	const resource = operation.startsWith("entity.") ? "entity"
+		: operation.startsWith("campaign.") ? "campaign-meta"
+		: /^(session|encounter)\./.test(operation) ? "session" : null;
+	if (!resource || operation.endsWith(".reorder")) return summary;
+	const changes = (transaction.changes || []) as HistoryChange[];
+	const resources = changes.filter((item): item is ResourceChange =>
+		item.kind === "json-resource" && item.resource !== "ai-history");
+	const change = resources.find(item => item.resource === resource)
+		?? (resources.length === 1 ? resources[0] : undefined);
+	if (!change) return summary;
+	const location = change.afterLocation || change.beforeLocation;
+	const patch = preferredPatch(change, operation, change.afterLocation ? "after" : "before");
+	const root = change.patches.find(item => item.kind === "value" && !item.path.length);
+	const snapshot = root?.kind === "value" ? root.after.value ?? root.before.value : undefined;
+	const record = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
+	const person = [record.firstName, record.lastName].filter(Boolean).join(" ").trim();
+	const name = person || record.name || record.title || transaction.params?.newName || transaction.params?.oldName;
+	const fallback = location?.fileName?.replace(/\.json$/i, "") || location?.entitySlug?.replace(/[-_]+/g, " ");
+	const section = deepestSemanticSelector(patch)?.collection;
+	return {
+		...summary,
+		targetName: typeof name === "string" && name.trim() ? name.trim() : fallback,
+		section,
+		field: fieldFromPatch(patch),
+	};
+}
+
 function historyFocusTarget(
 	transaction: HistoryTransactionRecord | null | undefined,
 	targetSide: PatchSide,
@@ -2341,8 +2372,8 @@ export function createHistoryService(storage: SqliteStorage) {
 		try {
 			const history = await recoverCampaignPending(slug);
 			if (!entryId) return {
-				past: history.past.map(transactionSummary),
-				future: history.future.map(transactionSummary),
+				past: history.past.map(journalSummary),
+				future: history.future.map(journalSummary),
 			};
 			const past = history.past.some(entry => entry.id === entryId);
 			const stack = past ? history.past : history.future;

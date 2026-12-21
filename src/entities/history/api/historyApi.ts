@@ -46,6 +46,9 @@ export interface HistoryFocusTarget {
 }
 
 export interface HistoryTransactionSummary {
+	targetName?: string;
+	section?: string;
+	field?: string | null;
 	id: string;
 	createdAt: string;
 	operation: string;

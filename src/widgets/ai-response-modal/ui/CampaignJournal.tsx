@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatHistoryOperationLabel, historyApi } from "../../../entities/history/index.js";
+import { formatJournalLabel, historyApi } from "../../../entities/history/index.js";
 import { buildDiffResources, getLocalizedDiffResourceState } from "../../../features/ai/index.js";
 import { Button, Select } from "../../../shared/ui/index.js";
 import { lang } from "../../../shared/lib/index.js";
@@ -96,9 +96,9 @@ function CampaignJournal({ slug, onClose, JournalModal }: { slug: string; onClos
 						setId(target.value);
 					}}
 				>
-					{groups.flatMap(({ label, items }) => items.map(item => (
+					{groups.flatMap(({ items }) => items.map(item => (
 						<option key={item.id} value={item.id}>
-							{label} · {new Date(item.createdAt).toLocaleString(lang.getLanguage() === "uk" ? "uk-UA" : "en-US")} · {formatHistoryOperationLabel(item)}
+							{new Date(item.createdAt).toLocaleString(lang.getLanguage() === "uk" ? "uk-UA" : "en-US")} · {formatJournalLabel(item)}
 						</option>
 					)))}
 				</Select>

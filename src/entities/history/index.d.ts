@@ -19,6 +19,7 @@ export { usePersistentApplicationHistory } from "./model/usePersistentApplicatio
 export {
 	formatHistoryActionTitle,
 	formatHistoryOperationLabel,
+	formatJournalLabel,
 	type HistoryDirection,
 } from "./model/historyLabels.ts";
 export {

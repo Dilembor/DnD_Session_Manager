@@ -72065,6 +72065,8 @@ await run("persistent history focuses embedded session characters and restored t
 		assert.equal(undone.focus.resource, "session-entity");
 		const journal = await service.getCampaignJournal(slug);
 		assert.equal(journal.future[0].id, status.undo.id);
+		assert.equal(journal.future[0].targetName, "session");
+		assert.equal(journal.future[0].field, "description");
 		const preview = await service.getCampaignJournal(slug, status.undo.id);
 		assert.equal(preview.resources[0].before.data.characters[0].description, "Воїн");
 		assert.equal(preview.resources[0].after.data.characters[0].description, "Дуже Воїн");
@@ -73459,6 +73461,15 @@ await run("AI creature diff modal imports styles, keeps wide row cards, and avoi
 		getPreviewFieldKeys(canonicalChangedBefore, canonicalChangedAfter),
 		["ac", "armor_class", "hp", "hit_points"],
 	);
+});
+
+await run("history labels distinguish journal targets and session fields", async () => {
+	const { formatJournalLabel } = await import("../src/entities/history/model/historyLabels.ts");
+	const params = { path: "/api/campaigns/one/entities/npc/felix", method: "PUT", newName: "Фелікс" };
+	assert.equal(formatJournalLabel({ operation: "entity.put", params }), "Edit NPC: Фелікс");
+	assert.equal(formatJournalLabel({ operation: "entity.rename-global", params: { ...params, oldName: "Фелікс" } }), "Edit NPC: Фелікс");
+	assert.equal(formatJournalLabel({ operation: "entity.delete", targetName: "Брік", params: { ...params, method: "DELETE" } }), "Delete NPC: Брік");
+	assert.equal(formatJournalLabel({ operation: "session.put", params: {}, targetName: "Брама", section: "scenes", field: "stakes" }), "Edit session: Брама · Scenes · Stakes");
 });
 
 await run("history labels identify cross-campaign entity transfers", async () => {
