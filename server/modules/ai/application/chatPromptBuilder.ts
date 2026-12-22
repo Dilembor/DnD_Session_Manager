@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { SqliteStorage } from "../../../storage.ts";
 import {
 	creatureTextInstruction,
@@ -130,6 +131,15 @@ function getSceneSelectionKey(scene: AnyRecord = {}): string {
 
 function getMonsterSelectionKey(monster: AnyRecord = {}): string {
 	return String(monster?.id ?? monster?.name ?? "").trim();
+}
+
+function visibleCampaignNotes(notes: unknown) {
+	if (!Array.isArray(notes)) return [];
+	return notes.filter(note => note && !note._aiIgnored).map((note: AnyRecord) => {
+		const id = String(note.id ?? "").trim()
+			|| "legacy-" + createHash("sha256").update(JSON.stringify(note)).digest("hex");
+		return { id, note };
+	});
 }
 
 function filterByOptionalIds<T extends AnyRecord>(
@@ -388,11 +398,11 @@ export async function buildChatWorkspaceContext(
 		: {
 				name: (campaign?.name as string | undefined) || campaignSlug,
 				description: (campaign?.description as string | undefined) || "",
-				notes: Array.isArray(campaign?.notes)
-					? campaign.notes.filter(
-							(note) => !(note as AnyRecord | null)?._aiIgnored,
-						)
-					: [],
+				notes: contextSettings.includeCampaignNotes === false ? [] : filterByOptionalIds<{ id: string; note: AnyRecord }>(
+					visibleCampaignNotes(campaign?.notes),
+					contextSettings.selectedCampaignNoteIds,
+					item => item.id,
+				).map(item => item.note),
 			};
 	const contextPayload: AnyRecord = {
 		workspace: {
@@ -1232,6 +1242,7 @@ export async function buildChatContextPreview(
 		tokenEstimate: number;
 	};
 	const catalog: {
+		campaignNotes: CatalogItem[];
 		characters: CatalogItem[];
 		npcs: CatalogItem[];
 		locations: CatalogItem[];
@@ -1239,6 +1250,13 @@ export async function buildChatContextPreview(
 		sessions: CatalogItem[];
 		bestiary: CatalogItem[];
 	} = {
+		campaignNotes: visibleCampaignNotes(campaign?.notes).map(({ id, note }, index) => ({
+			id,
+			name: String(note.title || "").trim() || String(note.text || "").trim().replace(/\s+/g, " ").slice(0, 80)
+				|| (isUk ? "Нотатка " : "Note ") + (index + 1),
+			meta: "",
+			tokenEstimate: estimateTokensFromText(JSON.stringify(note)),
+		})),
 		characters: visibleCharacters.map((c) => {
 			const levelText = c?.level
 				? isUk
@@ -1331,11 +1349,7 @@ export async function buildChatContextPreview(
 					campaign: {
 						name: campaign?.name || campaignSlug,
 						description: campaign?.description || "",
-						notes: Array.isArray(campaign?.notes)
-							? campaign.notes.filter(
-									(note) => !(note as AnyRecord | null)?._aiIgnored,
-								)
-							: [],
+						notes: [],
 					},
 				}),
 	};
@@ -1402,6 +1416,7 @@ export async function buildChatContextPreview(
 
 	const contextTokens =
 		campaignBaseTokens +
+		sumSelected(catalog.campaignNotes, contextSettings.includeCampaignNotes !== false, contextSettings.selectedCampaignNoteIds) +
 		(filteredSessionData && contextSettings.includeCurrentScene !== false
 			? currentSessionBaseTokens +
 				sumSelected(catalog.scenes, true, contextSettings.selectedSceneIds)

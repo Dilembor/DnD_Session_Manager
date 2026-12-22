@@ -76222,6 +76222,41 @@ await run("AI chat @ command autocomplete detects triggers, contextual ranking, 
 	});
 });
 
+await run("Campaign note selections filter the workspace and token preview and persist per chat", async () => {
+	const { calculateLiveContextTokens, toggleContextItem, clearContextItems } =
+		await import("../src/widgets/ai-assistant/chat/model/aiContextSelection.ts");
+	await withTestSlug("chat-campaign-notes", async slug => {
+		const notes = [
+			{ id: 0, title: "Вежа", text: "Камінь" },
+			{ id: "b", text: "Таємний вхід" },
+			{ id: "ignored", text: "Прихована", _aiIgnored: true },
+		];
+		await storage.writeCampaign(slug, { id: slug, name: "Світ", slug, notes });
+		const deps = { storage, filterSessionDataForAiContext: data => data };
+		const args = { campaignSlug: slug, workspaceContext: { viewType: "campaign" } };
+		const preview = await buildChatContextPreview(deps, { ...args, contextSettings: {} });
+		const items = preview.catalog.campaignNotes;
+		assert.deepEqual(items.map(item => item.name), ["Вежа", "Таємний вхід"]);
+		assert.deepEqual(items.map(item => item.id), ["0", "b"]);
+		const partial = toggleContextItem("campaignNotes", {}, "b", ["0", "b"]);
+		const repo = createSqliteAiChatRepository({ storage });
+		const chat = await repo.create(slug, { contextSettings: partial });
+		const saved = (await repo.get(slug, chat.id)).contextSettings;
+		assert.deepEqual(saved.selectedCampaignNoteIds, ["0"]);
+		const selected = await buildChatWorkspaceContext(deps, { ...args, contextSettings: saved });
+		assert.deepEqual(selected.contextPayload.campaign.notes.map(note => note.title), ["Вежа"]);
+		const off = clearContextItems("campaignNotes", saved);
+		const empty = await buildChatWorkspaceContext(deps, { ...args, contextSettings: off });
+		assert.deepEqual(empty.contextPayload.campaign.notes, []);
+		const reduced = await buildChatContextPreview(deps, { ...args, contextSettings: off });
+		assert.equal(preview.totals.contextTokens - reduced.totals.contextTokens,
+			items[0].tokenEstimate + items[1].tokenEstimate);
+		assert.equal(calculateLiveContextTokens(preview, saved).sectionTokens.campaignNotes, items[0].tokenEstimate);
+		assert.equal(calculateLiveContextTokens(preview, off).sectionTokens.campaignNotes, 0);
+		assert.equal((await storage.readCampaign(slug)).notes.length, 3);
+	});
+});
+
 await run("buildChatWorkspaceContext honors granular selected IDs and buildChatContextPreview reports non-zero empty-chat tokens", async () => {
 	const {
 		buildChatWorkspaceContext,

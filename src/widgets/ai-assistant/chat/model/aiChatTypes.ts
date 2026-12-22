@@ -119,12 +119,14 @@ export interface AiContextSettings {
 	includeCampaignNpc: boolean;
 	includeCampaignLocations: boolean;
 	includeRecentSessionHistory: boolean;
+	includeCampaignNotes?: boolean;
 	includeBestiary: boolean;
 	selectedCharacterIds?: string[] | null;
 	selectedNpcIds?: string[] | null;
 	selectedLocationIds?: string[] | null;
 	selectedSceneIds?: string[] | null;
 	selectedSessionFileNames?: string[] | null;
+	selectedCampaignNoteIds?: string[] | null;
 	selectedBestiaryIds?: string[] | null;
 	mutationPermission: "diff_only" | "direct_mutation";
 	responseTone: "concise" | "narrative" | "rules_strict";
