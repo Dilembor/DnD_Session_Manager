@@ -741,6 +741,7 @@ export function createAiChatCommands({
 	}
 
 	async function sendMessage({
+		beforeRetry,
 		beginCommit,
 		campaignSlug,
 		chatId,
@@ -751,6 +752,7 @@ export function createAiChatCommands({
 		campaignSlug: string;
 		chatId: string;
 		payload?: AnyRecord;
+		beforeRetry?: () => Promise<void>;
 		beginCommit?: () => Promise<boolean>;
 		onStreamEvent?: ((event: AnyRecord) => void) | null;
 		signal?: AbortSignal | null;
@@ -947,7 +949,7 @@ export function createAiChatCommands({
 				>[0]["geminiGateway"],
 			},
 			{
-				chat: effectiveChat, modelName: selectedModel, responseLanguage,
+				chat: effectiveChat, modelName: selectedModel, responseLanguage, signal,
 				contextLength: externalText ? maxTokens : undefined,
 			},
 		);
@@ -1184,6 +1186,8 @@ export function createAiChatCommands({
 
 		const isLocal = !useTools && externalText;
 		const generate = async (userPrompt: string) => {
+			if (isLocal) await beforeRetry?.();
+			signal?.throwIfAborted();
 			const request = {
 				modelName: selectedModel, systemInstruction, useJsonResponse: true,
 				...(isLocal ? { contextLength: maxTokens } : {}),

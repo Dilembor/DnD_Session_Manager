@@ -417,7 +417,7 @@ export const aiApi = {
 	},
 	startJob: (scope: string, id: string, payload: Record<string, unknown>) =>
 		request<ChatJob>(jobPath(scope, id), { method: "POST", body: JSON.stringify(payload) }),
-	cancelJob: (scope: string, id: string) => request(jobPath(scope, id), { method: "DELETE" }),
+	cancelJob: (scope: string, id: string) => request<{ cancelled: boolean }>(jobPath(scope, id), { method: "DELETE" }),
 	listAiModels: (signal?: AbortSignal) => request<AiModelListResult>("/ai/models", { signal, cache: "no-store" }),
 	listAiChats: (campaign: string) =>
 		request<AiChatSummary[]>(chatPath(campaign)),

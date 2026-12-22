@@ -1,10 +1,12 @@
+import { createServer } from "node:http";
+import { generateOllamaText } from "../server/modules/ai/infrastructure/ollamaGateway.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { createChatJobs } from "../server/modules/ai/application/chatJobs.ts";
 
-function fixture() {
+function fixture(sendMessage) {
 	const db = new DatabaseSync(":memory:");
 	const store = {
 		getDb: () => ({
@@ -34,6 +36,7 @@ function fixture() {
 			return {};
 		},
 	};
+	if (sendMessage) commands.sendMessage = sendMessage;
 	const manager = () => createChatJobs(commands, history, store);
 	return { manager, jobs: manager(), gates, events, db };
 }
@@ -84,5 +87,94 @@ test("a waiting local chat starts when the previous generation finishes", async 
 	gates.get("second")();
 	await tick();
 	assert.equal(b.status, "completed");
+	db.close();
+});
+
+test("stop releases the local slot even if the provider ignores abort and returns late", async () => {
+	const stalled = Promise.withResolvers();
+	const { jobs, db, events } = fixture(async ({ chatId, beginCommit, onStreamEvent }) => {
+		if (chatId === "first") {
+			await stalled.promise;
+			onStreamEvent({ type: "delta", text: "late" });
+		}
+		await beginCommit();
+		return {};
+	});
+	const model = "ollama/test";
+	const first = jobs.start("world", "first", { model });
+	const next = jobs.start("world", "next", { model });
+	await tick();
+	assert.equal(jobs.cancel("world", first.id).cancelled, true);
+	await tick();
+	assert.equal(first.status, "cancelled");
+	assert.equal(next.status, "completed");
+	stalled.resolve();
+	await tick();
+	assert.deepEqual(events, ["begin", "finish"]);
+	assert.equal(first.text, "");
+	db.close();
+});
+
+test("stop during a local repair cancels the retry and releases history", async () => {
+	const { jobs, db, events } = fixture(async ({ beginCommit, beforeRetry, signal }) => {
+		await beginCommit();
+		await beforeRetry();
+		await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+	});
+	const job = jobs.start("world", "repair", { model: "ollama/test" });
+	await tick();
+	assert.equal(jobs.cancel("world", job.id).cancelled, true);
+	await tick();
+	assert.equal(job.status, "cancelled");
+	assert.deepEqual(events, ["begin", "finish"]);
+	db.close();
+});
+
+test("stop closes a live Ollama HTTP stream before the model completes", { timeout: 5000 }, async () => {
+	const started = Promise.withResolvers();
+	const disconnected = Promise.withResolvers();
+	const server = createServer((req, res) => {
+		req.resume();
+		res.on("close", disconnected.resolve);
+		res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+		res.write(JSON.stringify({ message: { content: "Текст" }, done: false }) + "\n");
+	});
+	await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+	const { jobs, db, events } = fixture(async ({ signal, beginCommit }) => {
+		await generateOllamaText({
+			modelName: "ollama/test", userPrompt: "test", signal,
+			onChunk: started.resolve,
+		}, `http://127.0.0.1:${server.address().port}/api`);
+		await beginCommit();
+		return {};
+	});
+	try {
+		const job = jobs.start("world", "stream", { model: "ollama/test" });
+		assert.equal(await started.promise, "Текст");
+		assert.equal(jobs.cancel("world", job.id).cancelled, true);
+		await disconnected.promise;
+		assert.equal(job.status, "cancelled");
+		assert.deepEqual(events, []);
+	} finally {
+		server.close();
+		server.closeAllConnections();
+		db.close();
+	}
+});
+
+test("stop never interrupts a write already in progress", async () => {
+	const gate = Promise.withResolvers();
+	const { jobs, db, events } = fixture(async ({ beginCommit }) => {
+		await beginCommit();
+		await gate.promise;
+		return {};
+	});
+	const job = jobs.start("world", "saving", { model: "ollama/test" });
+	await tick();
+	assert.equal(jobs.cancel("world", job.id).cancelled, false);
+	gate.resolve();
+	await tick();
+	assert.equal(job.status, "completed");
+	assert.deepEqual(events, ["begin", "finish"]);
 	db.close();
 });

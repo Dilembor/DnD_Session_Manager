@@ -340,6 +340,7 @@ export function useAiChatState({
 
 	// Request & API key states
 	const processed = useRef(new Set<string>());
+	const stopDuringStart = useRef(false);
 	const [starting, setStarting] = useState(false);
 	const [jobs, setJobs] = useState<Job[]>([]);
 	const [unread, setUnread] = useState(new Set<string>());
@@ -1063,12 +1064,28 @@ export function useAiChatState({
 		}
 	}, [visible, activeJob, activeSessionRecord, unread]);
 
+	const stopJob = useCallback(async (job: Job) => {
+		try {
+			const result = await aiApi.cancelJob(job.scope, job.id);
+			if (result?.cancelled) {
+				setJobs(prev => prev.map(item => item.id === job.id
+					? { ...item, status: "cancelled", text: "", prompt: "" }
+					: item));
+			} else if (current.current.id === job.chatId) {
+				setErrorMessage(lang.t("Generation has finished or changes are already being saved."));
+			}
+		} catch (error) {
+			if (current.current.id === job.chatId) setErrorMessage(getErrorMessage(error, lang.t("Chat is busy.")));
+		}
+	}, []);
+
 	const cancelSending = useCallback(() => {
-		if (activeJob) void aiApi.cancelJob(campaignSlug, activeJob.id).catch(error =>
-			setErrorMessage(getErrorMessage(error, lang.t("Chat is busy."))));
-	}, [campaignSlug, activeJob]);
+		if (activeJob && pending(activeJob)) void stopJob(activeJob);
+		else if (starting) stopDuringStart.current = true;
+	}, [activeJob, starting, stopJob]);
 
 	const startJob = useCallback(async (payload: Record<string, unknown>, clear: boolean) => {
+		stopDuringStart.current = false;
 		setStarting(true);
 		setErrorMessage(null);
 		setIsAttachMenuOpen(false);
@@ -1081,8 +1098,13 @@ export function useAiChatState({
 			});
 			const chat = activeSessionRecord ?? (created && toFrontendSession(created));
 			if (!chat) throw new Error(lang.t("Invalid server response."));
+			if (stopDuringStart.current) return;
 			const job = await aiApi.startJob(campaignSlug, chat.id, payload);
 			if (!job) throw new Error(lang.t("Invalid server response."));
+			if (stopDuringStart.current) {
+				await stopJob(job);
+				return;
+			}
 			if (clear) {
 				submitted.current.set(job.id, { text: inputValue, files: attachments });
 				drafts.current.delete(draftKey);
@@ -1100,7 +1122,7 @@ export function useAiChatState({
 		} finally {
 			setStarting(false);
 		}
-	}, [activeSessionRecord, campaignSlug, selectedModel, currentLanguage, autoApply, contextSettings, draftKey, inputValue, attachments]);
+	}, [activeSessionRecord, campaignSlug, selectedModel, currentLanguage, autoApply, contextSettings, draftKey, inputValue, attachments, stopJob]);
 
 	const sendMessage = useCallback(
 		async (

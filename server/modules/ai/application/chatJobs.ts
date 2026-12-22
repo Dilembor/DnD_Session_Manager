@@ -67,6 +67,7 @@ export function createChatJobs(
 	}
 	function finish(task: Task, status: Job["status"]) {
 		const { job } = task;
+		if (tasks.get(key(job.scope, job.chatId)) !== task) return;
 		job.status = status;
 		delete job.phase;
 		job.text = "";
@@ -107,13 +108,24 @@ export function createChatJobs(
 				return unchanged;
 			}
 			signal.throwIfAborted();
-			const input = { campaignSlug, chatId, payload, beginCommit };
+			// A rejected preview may lead to another local model call. End the
+			// write phase before waiting for the provider again.
+			async function beforeRetry() {
+				if (!task.committing) return;
+				const previous = context;
+				context = undefined;
+				task.committing = false;
+				if (previous) await history.finishCampaign(previous, false);
+				signal.throwIfAborted();
+			}
+			const input = { campaignSlug, chatId, payload, beginCommit, beforeRetry };
 			try {
 				if (job.image) await commands.generateImage(input);
 				else {
 					const result = await commands.sendMessage({
 						...input, signal,
 						onStreamEvent(event) {
+							if (signal.aborted) return;
 							if (event.type === "delta") {
 								job.text = String(event.text || "");
 								job.phase = event.replyComplete ? "preparing_actions" : "streaming";
@@ -123,6 +135,7 @@ export function createChatJobs(
 							publish(job);
 						},
 					});
+					signal.throwIfAborted();
 					job.applied = Boolean(result.appliedActionIds?.length);
 				}
 				failed = false;
@@ -183,7 +196,7 @@ export function createChatJobs(
 			const task = [...tasks.values()].find(t => t.job.id === id && t.job.scope === scope);
 			if (task && !task.committing) {
 				task.controller.abort();
-				if (task.job.status === "queued") finish(task, "cancelled");
+				finish(task, "cancelled");
 			}
 			return { cancelled: Boolean(task?.controller.signal.aborted) };
 		},
