@@ -23,18 +23,20 @@ export default function ClickToCopy({
 }: ClickToCopyProps) {
 	const [notification, setNotification] = useState<string | null>(null);
 
-	const handleCopy: MouseEventHandler<HTMLDivElement> = (event) => {
-		event.stopPropagation();
+	const handleCopy = async () => {
 		if (!text) return;
 
-		void navigator.clipboard.writeText(text).then(() => {
+		try {
+			await navigator.clipboard.writeText(text);
 			setNotification(
 				message ||
 					lang.t('\"{text}\" copied!', {
 						text,
 					}),
 			);
-		});
+		} catch {
+			setNotification(lang.t("Could not copy to the clipboard."));
+		}
 	};
 
 	return (
@@ -42,7 +44,15 @@ export default function ClickToCopy({
 			<Tooltip content={lang.t("Click to copy")}>
 				<div
 					className={classNames("ClickToCopy", className)}
-					onClick={handleCopy}
+					role="button"
+					tabIndex={0}
+					onClick={(event) => { event.stopPropagation(); void handleCopy(); }}
+					onKeyDown={(event) => {
+						if (event.key !== "Enter" && event.key !== " ") return;
+						event.preventDefault();
+						event.stopPropagation();
+						void handleCopy();
+					}}
 					onContextMenu={onContextMenu}
 				>
 					{children}

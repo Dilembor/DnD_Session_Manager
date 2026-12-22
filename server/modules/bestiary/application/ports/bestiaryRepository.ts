@@ -9,6 +9,7 @@ export interface FavoriteMonsterRef extends Record<string, unknown> {
 }
 
 export interface BestiaryRepository {
+	transaction<T>(work: () => Promise<T>): Promise<T>;
 	getIndex(): Promise<Map<string, MonsterRecord>>;
 	readCustomMonsters(): Promise<MonsterRecord[]>;
 	writeCustomMonsters(monsters: MonsterRecord[]): Promise<unknown>;
@@ -24,6 +25,7 @@ export interface BestiaryRepository {
 }
 
 const REQUIRED_METHODS: readonly (keyof BestiaryRepository)[] = Object.freeze([
+	"transaction",
 	"getIndex",
 	"readCustomMonsters",
 	"writeCustomMonsters",

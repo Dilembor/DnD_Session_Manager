@@ -18,7 +18,7 @@ import {
 } from "./sessionEntityModel.ts";
 
 export type SessionKeyboardAction = "back" | "undo" | "redo" | "none";
-export type SessionSyncAction = "ignore" | "reload" | "discard-and-reload";
+export type SessionSyncAction = "ignore" | "reload";
 
 export const SESSION_SECTIONS = [
 	"scenes",
@@ -146,11 +146,11 @@ export function getNextSessionSectionFromArrowKey(
 	return SESSION_SECTIONS[nextIndex];
 }
 
-type SessionSyncResourcePolicy = "ignore" | "reload" | "discard-and-reload";
+type SessionSyncResourcePolicy = SessionSyncAction;
 
 const SESSION_SYNC_RESOURCE_POLICIES: Record<string, SessionSyncResourcePolicy> = {
 	sessions: "reload",
-	ai: "discard-and-reload",
+	ai: "reload",
 	import: "reload",
 	entities: "reload",
 	images: "reload",

@@ -341,6 +341,7 @@ export function useAiChatState({
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [isApiKeyMissing, setIsApiKeyMissing] = useState(false);
 	const [isSavingApiKey, setIsSavingApiKey] = useState(false);
+	const monsterTargetRef = useRef<{ monsterName: string; monsterSource: string } | null>(null);
 	const sendAbortRef = useRef<AbortController | null>(null);
 
 	// Anchor pin state for unsaved or active chats
@@ -955,6 +956,48 @@ export function useAiChatState({
 		sendAbortRef.current?.abort();
 	}, []);
 
+	const streamOptions = useCallback((
+		signal: AbortSignal,
+		id: ChatMessage["id"],
+	): NonNullable<Parameters<typeof aiApi.sendAiChatMessageStream>[3]> => {
+		const update = (patch: Partial<ChatMessage>) => {
+			setActiveSessionRecord((prev) => prev && ({
+				...prev,
+				messages: prev.messages.map((msg) => msg.id === id ? { ...msg, ...patch } : msg),
+			}));
+		};
+		return {
+			signal,
+			onStatus: (streamPhase) => update({ streamPhase }),
+			onDelta: (content, complete) => update({
+				content,
+				streamPhase: complete ? "preparing_actions" : "streaming",
+			}),
+		};
+	}, []);
+
+	const applyChatResult = useCallback(
+		(result: Awaited<ReturnType<typeof aiApi.sendAiChatMessageStream>>) => {
+			if (!result?.chat) throw new Error(lang.t("Invalid server response."));
+
+			const persistedSession = toFrontendSession(result.chat);
+			setActiveSessionRecord(persistedSession);
+			setSessions((prev) =>
+				upsertSummaryList(prev, toSummaryFromSession(persistedSession)),
+			);
+			const appliedCards = persistedSession.messages.flatMap((m) => m.actionCards || []);
+			const appliedCard = appliedCards.find((c) =>
+				result.appliedActionIds?.includes(c.id),
+			);
+			syncMutationResultToWorkspace({
+				updated: result.updated,
+				changedEntityTypes: result.changedEntityTypes,
+				actionCard: appliedCard,
+			});
+		},
+		[syncMutationResultToWorkspace],
+	);
+
 	const sendMessage = useCallback(
 		async (
 			contentToSend?: string,
@@ -1055,61 +1098,14 @@ export function useAiChatState({
 						anchor: contextAnchor.pinned
 							? activeSessionRecord?.anchor || draftAnchor
 							: liveWorkspaceAnchor,
-						workspaceContext,
+						workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
 						language: currentLanguage,
 						attachedImages,
 						attachedFiles,
 					},
-					{
-						signal: controller.signal,
-						onStatus: (phase) => {
-							setActiveSessionRecord((prev) => {
-								if (!prev) return prev;
-								return {
-									...prev,
-									messages: prev.messages.map((msg) =>
-										msg.id === streamingPlaceholder.id
-											? { ...msg, streamPhase: phase }
-											: msg,
-									),
-								};
-							});
-						},
-						onDelta: (partialText, replyComplete) => {
-							setActiveSessionRecord((prev) => {
-								if (!prev) return prev;
-								return {
-									...prev,
-									messages: prev.messages.map((msg) =>
-										msg.id === streamingPlaceholder.id
-											? {
-													...msg,
-													content: partialText,
-													streamPhase: replyComplete ? "preparing_actions" : "streaming",
-												}
-											: msg,
-									),
-								};
-							});
-						},
-					},
+					streamOptions(controller.signal, streamingPlaceholder.id),
 				);
-				if (!result?.chat) throw new Error(lang.t("Invalid server response."));
-
-				const persistedSession = toFrontendSession(result.chat);
-				setActiveSessionRecord(persistedSession);
-				setSessions((prev) =>
-					upsertSummaryList(prev, toSummaryFromSession(persistedSession)),
-				);
-				const appliedCards = persistedSession.messages.flatMap((m) => m.actionCards || []);
-				const appliedCard = appliedCards.find((c) =>
-					result.appliedActionIds?.includes(c.id),
-				);
-				syncMutationResultToWorkspace({
-					updated: result.updated,
-					changedEntityTypes: result.changedEntityTypes,
-					actionCard: appliedCard,
-				});
+				applyChatResult(result);
 			} catch (error) {
 				setActiveSessionRecord(prevRecordSnapshot);
 				if (previousDraft !== null) setInputValue(previousDraft);
@@ -1145,7 +1141,8 @@ export function useAiChatState({
 			contextAnchor.pinned,
 			workspaceContext,
 			currentLanguage,
-			syncMutationResultToWorkspace,
+			applyChatResult,
+			streamOptions,
 		],
 	);
 
@@ -1225,62 +1222,15 @@ export function useAiChatState({
 						anchor: contextAnchor.pinned
 							? activeSessionRecord.anchor || draftAnchor
 							: liveWorkspaceAnchor,
-						workspaceContext,
+						workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
 						language: currentLanguage,
 						truncateFromMessageId: userMessageId,
 						attachedImages: [],
 						attachedFiles: [],
 					},
-					{
-						signal: controller.signal,
-						onStatus: (phase) => {
-							setActiveSessionRecord((prev) => {
-								if (!prev) return prev;
-								return {
-									...prev,
-									messages: prev.messages.map((msg) =>
-										msg.id === streamingPlaceholder.id
-											? { ...msg, streamPhase: phase }
-											: msg,
-									),
-								};
-							});
-						},
-						onDelta: (partialText, replyComplete) => {
-							setActiveSessionRecord((prev) => {
-								if (!prev) return prev;
-								return {
-									...prev,
-									messages: prev.messages.map((msg) =>
-										msg.id === streamingPlaceholder.id
-											? {
-													...msg,
-													content: partialText,
-													streamPhase: replyComplete ? "preparing_actions" : "streaming",
-												}
-											: msg,
-									),
-								};
-							});
-						},
-					},
+					streamOptions(controller.signal, streamingPlaceholder.id),
 				);
-				if (!result?.chat) throw new Error(lang.t("Invalid server response."));
-
-				const persistedSession = toFrontendSession(result.chat);
-				setActiveSessionRecord(persistedSession);
-				setSessions((prev) =>
-					upsertSummaryList(prev, toSummaryFromSession(persistedSession)),
-				);
-				const appliedCards = persistedSession.messages.flatMap((m) => m.actionCards || []);
-				const appliedCard = appliedCards.find((c) =>
-					result.appliedActionIds?.includes(c.id),
-				);
-				syncMutationResultToWorkspace({
-					updated: result.updated,
-					changedEntityTypes: result.changedEntityTypes,
-					actionCard: appliedCard,
-				});
+				applyChatResult(result);
 			} catch (error) {
 				setActiveSessionRecord(prevRecordSnapshot);
 				if (!isAbortError(error)) {
@@ -1311,7 +1261,8 @@ export function useAiChatState({
 			liveWorkspaceAnchor,
 			workspaceContext,
 			currentLanguage,
-			syncMutationResultToWorkspace,
+			applyChatResult,
+			streamOptions,
 		],
 	);
 
@@ -1843,9 +1794,12 @@ export function useAiChatState({
 
 	useEffect(() => {
 		const handleAiChatPrefill = (event: Event) => {
-			const detail = (event as CustomEvent<{ text?: string; focus?: boolean; append?: boolean }>).detail;
+			const detail = (event as CustomEvent<{ text?: string; focus?: boolean; append?: boolean; monsterName?: string; monsterSource?: string }>).detail;
 			const nextText = typeof detail?.text === "string" ? detail.text : "";
 			if (!nextText) return;
+			monsterTargetRef.current = detail.monsterName && detail.monsterSource
+				? { monsterName: detail.monsterName, monsterSource: detail.monsterSource }
+				: null;
 			setInputValue((draft) => {
 				if (!detail.append || !draft) return nextText;
 				const addition = /(?:^|\s)@bestiary\b/i.test(draft)

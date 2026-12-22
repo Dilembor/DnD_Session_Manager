@@ -57,10 +57,15 @@ export const bestiaryApi = {
 				body: JSON.stringify(payload),
 			},
 		),
-	replaceCustomBestiaryMonsters: (monsters: BestiaryMonster[]) =>
+	createCustomBestiaryMonster: (monster: BestiaryMonster) =>
+		request<BestiaryMonster>("/bestiary/custom", {
+			method: "POST",
+			body: JSON.stringify({ monster }),
+		}),
+	replaceCustomBestiaryMonsters: (monsters: BestiaryMonster[], expected: BestiaryMonster[]) =>
 		request<BestiaryMonster[]>("/bestiary/custom", {
 			method: "PUT",
-			body: JSON.stringify({ monsters }),
+			body: JSON.stringify({ monsters, expected }),
 		}),
 	deleteCustomBestiaryMonster: (name: string) =>
 		request<BestiaryMonster[]>(`/bestiary/custom/${encodeURIComponent(name)}`, {

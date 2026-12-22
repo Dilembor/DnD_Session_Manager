@@ -306,7 +306,7 @@ router.post(
 	validateBody(validateReorderRequest),
 	async (req, res, next) => {
 		try {
-			const body = req.validatedBody as { orders: never };
+			const body = req.validatedBody as { orders: Record<string, number> };
 			res.json(
 				await campaignCommands.reorder({
 					orders: body.orders,

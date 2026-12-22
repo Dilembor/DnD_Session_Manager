@@ -72,11 +72,27 @@ router.patch("/custom/:name", async (req, res, next) => {
 	}
 });
 
+router.post("/custom", async (req, res, next) => {
+	try {
+		disableResponseCache(res);
+		res.status(201).json(await bestiaryCommands.createCustom(req.body?.monster));
+	} catch (error) {
+		next(error);
+	}
+});
+
 router.put("/custom", async (req, res, next) => {
 	try {
 		disableResponseCache(res);
+		const monsters: unknown = req.body?.monsters;
+		if (!Array.isArray(req.body?.expected) || !Array.isArray(monsters) || monsters.some((entry) =>
+			!entry || typeof entry.name !== "string" || !entry.name.trim()
+		)) {
+			res.status(400).json({ error: "Expected an array of named monsters." });
+			return;
+		}
 		res.json(
-			await bestiaryCommands.replaceCustom({ monsters: req.body?.monsters }),
+			await bestiaryCommands.replaceCustom({ monsters, expected: req.body.expected }),
 		);
 	} catch (error) {
 		next(error);

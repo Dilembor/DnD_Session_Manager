@@ -19,7 +19,7 @@ import {
 } from "../../../features/campaign-entity/index.js";
 
 const api = { ...campaignApi, ...sessionApi };
-import { sanitizeNotesForSave, upsertNoteById } from "../../../shared/lib/index.js";
+import { mapWithConcurrency, sanitizeNotesForSave, upsertNoteById } from "../../../shared/lib/index.js";
 import type { SharedNote } from "../../../shared/lib/index.js";
 import { downloadBlob } from "../../../shared/lib/index.js";
 import {
@@ -115,7 +115,8 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 	const [sessionDetails, setSessionDetails] = useState<CampaignSessionDetails>({});
 	const [isGraphDataLoading, setIsGraphDataLoading] = useState(false);
 	const [graphDataError, setGraphDataError] = useState("");
-	const isGraphDataLoadingRef = useRef(false);
+	const graphController = useRef<AbortController | null>(null);
+	useEffect(() => () => graphController.current?.abort(), []);
 	const sessionDetailsRef = useRef<CampaignSessionDetails>({});
 	const [description, setDescription] = useState(initialCampaignState.description);
 	const [notes, setNotes] = useState(initialCampaignState.notes);
@@ -138,7 +139,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 	);
 	const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pendingCampaignUpdatesRef = useRef<Partial<CampaignPageCampaign> | null>(null);
-	const isSavingRef = useRef(false);
+	const activeCampaignSave = useRef<Promise<void> | null>(null);
 	const [isCampaignSaving, setIsCampaignSaving] = useState(false);
 	const lastSlugRef = useRef(campaign.slug);
 	const {
@@ -218,10 +219,10 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 				isNpcsCollapsed: campaign.isNpcsCollapsed,
 				isLocationsCollapsed: campaign.isLocationsCollapsed,
 			});
+			graphController.current?.abort();
 			setSessionDetails({});
 			sessionDetailsRef.current = {};
 			setIsGraphDataLoading(false);
-			isGraphDataLoadingRef.current = false;
 			setGraphDataError("");
 			lastSlugRef.current = campaign.slug;
 		}
@@ -238,7 +239,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 
 	useEffect(() => {
 		if (lastSlugRef.current !== campaign.slug) return;
-		if (isSavingRef.current || pendingCampaignUpdatesRef.current) return;
+		if (activeCampaignSave.current || pendingCampaignUpdatesRef.current) return;
 
 		applyCampaignState({
 			description: campaign.description,
@@ -266,39 +267,38 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 		loadLocations();
 	}, [entityRefreshVersion, loadCharacters, loadNpcs, loadLocations]);
 
-	const saveToServer = useCallback(
-		async (
-			updates: Partial<CampaignPageCampaign> | null,
-			{ throwOnError = false }: { throwOnError?: boolean } = {},
-		) => {
-			if (!updates) return;
-			isSavingRef.current = true;
-			setIsCampaignSaving(true);
-			try {
-				await api.updateCampaign(campaign.slug, updates);
-			} catch (err) {
-				console.error("Failed to save campaign updates", err);
-				if (throwOnError) throw err;
-			} finally {
-				isSavingRef.current = false;
-				setIsCampaignSaving(false);
-			}
-		},
-		[campaign.slug],
-	);
-
 	const flushCampaignSave = useCallback(async (
-		options: { throwOnError?: boolean } = {},
+		{ throwOnError = false }: { throwOnError?: boolean } = {},
 	) => {
-		if (saveTimeout.current) {
-			clearTimeout(saveTimeout.current);
-			saveTimeout.current = null;
+		if (saveTimeout.current) clearTimeout(saveTimeout.current);
+		saveTimeout.current = null;
+		try {
+			while (activeCampaignSave.current || pendingCampaignUpdatesRef.current) {
+				if (activeCampaignSave.current) {
+					await activeCampaignSave.current;
+					continue;
+				}
+				const updates = pendingCampaignUpdatesRef.current;
+				if (!updates) break;
+				pendingCampaignUpdatesRef.current = null;
+				setIsCampaignSaving(true);
+				const write = api.updateCampaign(campaign.slug, updates).then(() => {});
+				activeCampaignSave.current = write;
+				try {
+					await write;
+				} catch (error) {
+					pendingCampaignUpdatesRef.current = Object.assign({}, updates, pendingCampaignUpdatesRef.current);
+					throw error;
+				} finally {
+					activeCampaignSave.current = null;
+					setIsCampaignSaving(false);
+				}
+			}
+		} catch (error) {
+			if (throwOnError) throw error;
+			showMessage({ title: lang.t("Error"), message: getErrorMessage(error) });
 		}
-
-		const updates = pendingCampaignUpdatesRef.current;
-		pendingCampaignUpdatesRef.current = null;
-		if (updates) await saveToServer(updates, options);
-	}, [saveToServer]);
+	}, [campaign.slug, showMessage]);
 
 	const beforeHistoryRestore = useCallback(async () => {
 		await flushCampaignSave({ throwOnError: true });
@@ -330,6 +330,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 		}
 		if (!affected || affected.sessions.length > 0) {
 			reloads.push(loadSessions());
+			graphController.current?.abort();
 			setSessionDetails({});
 			sessionDetailsRef.current = {};
 		}
@@ -385,14 +386,9 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 			};
 			if (saveTimeout.current) clearTimeout(saveTimeout.current);
 
-			saveTimeout.current = setTimeout(async () => {
-				saveTimeout.current = null;
-				const pendingUpdates = pendingCampaignUpdatesRef.current;
-				pendingCampaignUpdatesRef.current = null;
-				void saveToServer(pendingUpdates);
-			}, 500);
+			saveTimeout.current = setTimeout(() => void flushCampaignSave(), 500);
 		},
-		[saveToServer],
+		[flushCampaignSave],
 	);
 
 	const applyMentionRenameToLocalState = useCallback(
@@ -616,6 +612,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 			},
 			reloadSessions: () => {
 			loadSessions();
+			graphController.current?.abort();
 			setSessionDetails({});
 			sessionDetailsRef.current = {};
 			},
@@ -634,18 +631,26 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 			(session): session is SessionRecord & { fileName: string } =>
 				Boolean(session?.fileName && !sessionDetails[session.fileName]),
 		);
-		if (missingSessions.length === 0 || isGraphDataLoadingRef.current) return;
+		if (missingSessions.length === 0 || (graphController.current && !graphController.current.signal.aborted)) return;
 
-		isGraphDataLoadingRef.current = true;
+		const controller = new AbortController();
+		graphController.current = controller;
 		setIsGraphDataLoading(true);
 		setGraphDataError("");
 		try {
-			const loadedEntries: Array<[string, CampaignSessionDetail]> = await Promise.all(
-				missingSessions.map(async (session) => [
-					session.fileName,
-					(await api.getSession(campaign.slug, session.fileName)) as CampaignSessionDetail,
-				]),
-			);
+			const loadedEntries: Array<[string, CampaignSessionDetail]> = [];
+			const failures: unknown[] = [];
+			await mapWithConcurrency(missingSessions, 5, async ({ fileName }) => {
+				if (controller.signal.aborted) return;
+				try {
+					const loaded = await api.getSession(campaign.slug, fileName, { signal: controller.signal });
+					if (loaded) loadedEntries.push([fileName, loaded as CampaignSessionDetail]);
+				} catch (error) {
+					failures.push(error);
+				}
+			});
+			if (controller.signal.aborted) return;
+			if (!loadedEntries.length) throw failures[0];
 			setSessionDetails((prev) => ({
 				...prev,
 				...Object.fromEntries(loadedEntries),
@@ -654,12 +659,15 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 				...sessionDetailsRef.current,
 				...Object.fromEntries(loadedEntries),
 			};
+			if (failures.length) throw failures[0];
 		} catch (err) {
 			console.error("Failed to load campaign graph session details", err);
 			setGraphDataError(getErrorMessage(err) || lang.t("Failed to load sessions"));
 		} finally {
-			isGraphDataLoadingRef.current = false;
-			setIsGraphDataLoading(false);
+			if (graphController.current === controller) {
+				graphController.current = null;
+				setIsGraphDataLoading(false);
+			}
 		}
 	}, [campaign.slug, sessionDetails, sessions]);
 
@@ -691,7 +699,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 				campaignSlug: campaign.slug,
 				plan,
 				currentSession: sessionDetailsRef.current[plan.fileName],
-				updateSession: api.updateSession,
+				updateSession: api.updateNote,
 				onLocalUpdate: (fileName, nextSession) => {
 					sessionDetailsRef.current = {
 						...sessionDetailsRef.current,
@@ -817,6 +825,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 
 	const handleExport = async () => {
 		try {
+			await beforeHistoryRestore();
 			const blob = await api.exportCampaignArchive(campaign.slug);
 			downloadBlob(
 				blob,
@@ -834,6 +843,7 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 		sections: CampaignPartialArchiveSection[] = [],
 	) => {
 		try {
+			await beforeHistoryRestore();
 			const blob = await api.exportCampaignPartialArchive(
 				campaign.slug,
 				sections,
@@ -855,10 +865,12 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 		sections: CampaignPartialArchiveSection[] = [],
 	) => {
 		try {
+			await beforeHistoryRestore();
 			await api.importCampaignPartialArchive(campaign.slug, file, sections);
 			await Promise.all([loadCharacters(), loadNpcs(), loadLocations()]);
 			const sessionsData = await api.listSessions(campaign.slug);
 			setSessions(sessionsData || []);
+			graphController.current?.abort();
 			setSessionDetails({});
 			sessionDetailsRef.current = {};
 			requestCampaignReload();
@@ -876,9 +888,12 @@ export default function useCampaignView(props: UseCampaignViewProps) {
 			nextSessions.forEach((item, idx) => {
 				if (item.fileName) orders[item.fileName] = idx;
 			});
-			api.reorderSessions(campaign.slug, orders);
+			void api.reorderSessions(campaign.slug, orders).catch((error) => {
+				showMessage({ title: lang.t("Error"), message: getErrorMessage(error) });
+				void loadSessions();
+			});
 		},
-		[sessions, campaign.slug],
+		[sessions, campaign.slug, loadSessions, showMessage],
 	);
 
 	useEffect(() => {

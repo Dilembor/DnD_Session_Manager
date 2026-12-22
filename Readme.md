@@ -157,6 +157,8 @@ Gemini requires a `GEMINI_API_KEY`.
 - Encounter view preferences.
 - Persistent settings stored in `data/prm.sqlite` (`settings` table).
 
+By default the API listens on 127.0.0.1. For a trusted LAN, set PRM_HOST to the intended interface address in .env. The campaign API has no user accounts. Keep it off public networks.
+
 ## Requirements
 
 - Node.js 22.18+ (verified on 25.7.0)

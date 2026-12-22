@@ -11,10 +11,8 @@ const appPort = process.env.PORT || "5000";
 const appUrl = `http://localhost:${appPort}/`;
 const sourceEntries = [
 	"src",
-	"server",
-	"database",
-	"data",
-	"scripts",
+	"shared",
+	"database/questions.json",
 	"public",
 	"index.html",
 	"package.json",

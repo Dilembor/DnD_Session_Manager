@@ -110,6 +110,7 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 				...args,
 			),
 		normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
+		readSessionBundle: sessionsStorage.readSessionBundle,
 		listSessions: (...args) =>
 			(storageRef.listSessions as typeof sessionsStorage.listSessions)(...args),
 		readSession: (...args) =>
@@ -378,7 +379,7 @@ export type SqliteStorage = {
 	}>>;
 	listCampaignsDetailed: () => Promise<Record<string, unknown>[]>;
 	withArchiveLock: <T>(operation: () => Promise<T>) => Promise<T>;
-	exportCampaignBundle: (slug: string) => Promise<Record<string, unknown>>;
+	exportCampaignBundle: (slug: string, includeAiResponses?: boolean) => Promise<Record<string, unknown>>;
 	exportCampaignArchiveBundle: (slug: string) => Promise<Record<string, unknown>>;
 	exportApplicationDataArchiveBundle: (campaignSlugs?: string[]) => Promise<Record<string, unknown>>;
 	exportCampaignPartialArchiveBundle: (

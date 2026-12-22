@@ -160,6 +160,7 @@ function CampaignRoute() {
 }
 
 function SessionRoute() {
+	const { pathname } = useLocation();
 	const campaign = useAppSelector(
 		(state) => state.active.campaign as CampaignRecord | null,
 	);
@@ -167,7 +168,7 @@ function SessionRoute() {
 
 	return (
 		<SessionPageRuntimeHost>
-			<SessionPage />
+			<SessionPage key={pathname} />
 		</SessionPageRuntimeHost>
 	);
 }

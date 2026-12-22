@@ -2,7 +2,6 @@ import "./loadEnv.ts";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { recoverPendingChatPlans } from "./aiResponseHistoryService.ts";
@@ -138,21 +137,9 @@ storage
 		modelLibrary();
 		const server = http.createServer(app);
 		setupRealtime(server);
-		server.listen(PORT, "0.0.0.0", () => {
-			const networkInterfaces = os.networkInterfaces();
-			let localIp = "localhost";
-
-			for (const name of Object.keys(networkInterfaces)) {
-				for (const iface of networkInterfaces[name] || []) {
-					if (iface.family === "IPv4" && !iface.internal) {
-						localIp = iface.address;
-						break;
-					}
-				}
-			}
-			console.log(
-				`Server running on http://localhost:${PORT} and http://${localIp}:${PORT}`,
-			);
+		const host = process.env.PRM_HOST || "127.0.0.1";
+		server.listen(PORT, host, () => {
+			console.log(`Server running on http://${host}:${PORT}`);
 		});
 	})
 	.catch((error: unknown) => {

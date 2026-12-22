@@ -37,7 +37,7 @@ function reloadForUpdate() {
 async function clearWindowCaches() {
 	if (!("caches" in window)) return;
 	const cacheNames = await caches.keys();
-	await Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)));
+	await Promise.all(cacheNames.filter((name) => name.startsWith("prm-api-cache-")).map((cacheName) => caches.delete(cacheName)));
 }
 
 async function applyServiceWorkerUpdate(

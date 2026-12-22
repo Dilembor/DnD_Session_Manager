@@ -1,8 +1,6 @@
 import type {
 	CardNote,
-	CharacterData,
 	DomainId,
-	LocationData,
 } from "../../../entities/campaign/index.js";
 import type { SessionRecord } from "../../../entities/session/index.js";
 import {
@@ -475,14 +473,6 @@ export function normalizeCampaignCardNote(note: unknown): CardNote {
 		text: "",
 		collapsed: false,
 	};
-}
-
-export function toCharacterCardData(entity: CampaignPageEntity): CharacterData {
-	return { ...entity, notes: normalizeCampaignCardNotes(entity.notes) };
-}
-
-export function toLocationCardData(entity: CampaignPageEntity): LocationData {
-	return { ...entity, notes: normalizeCampaignCardNotes(entity.notes) };
 }
 
 export function getCampaignEntityId(entity: CampaignPageEntity): DomainId | null {

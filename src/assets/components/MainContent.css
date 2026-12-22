@@ -15,36 +15,6 @@
 	overflow: hidden;
 }
 
-.WorkspaceHeader {
-	display: flex;
-	align-items: center;
-	gap: var(--space-3);
-	min-width: 0;
-	padding: var(--space-3) var(--space-6);
-	background: var(--panel);
-}
-
-.WorkspaceHeader__breadcrumbs {
-	display: flex;
-	align-items: center;
-	gap: var(--space-3);
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 19px;
-	min-width: 0;
-}
-
-.WorkspaceHeader__current {
-	color: var(--text);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.WorkspaceHeader__brand {
-	display: none;
-}
-
 .WorkspaceEyebrow {
 	font-size: 10px;
 	line-height: 16px;
@@ -101,22 +71,6 @@
 @media (max-width: 767px) {
 	:root {
 		--content-padding: var(--space-5);
-	}
-
-	.WorkspaceHeader {
-		flex-basis: 64px;
-		padding: var(--space-5);
-		padding-left: calc(var(--size-10) + var(--space-0-5));
-	}
-
-	.WorkspaceHeader__brand {
-		display: block;
-		font-weight: 700;
-		font-size: 16px;
-	}
-
-	.WorkspaceHeader__breadcrumbs {
-		display: none;
 	}
 
 	.CampaignView>.Panel__header,

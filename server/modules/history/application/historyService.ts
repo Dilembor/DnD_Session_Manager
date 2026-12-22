@@ -159,17 +159,29 @@ export type HistoryBeginContext =
 	| BeginCampaignContext
 	| BeginApplicationContext;
 
-function createMutationQueue(): () => Promise<() => void> {
-	let tail = Promise.resolve();
-	return async function acquire() {
+function createMutationQueue() {
+	// Application changes span all campaigns. Reserve their place before
+	// waiting so later campaign requests cannot overtake them.
+	let application = Promise.resolve();
+	const campaigns = new Map<string, Promise<void>>();
+	return async function acquire(slug?: string) {
 		let release!: () => void;
 		const turn = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const previous = tail;
-		tail = tail.catch(() => {}).then(() => turn);
-		await previous.catch(() => {});
-		return release;
+		if (slug === undefined) {
+			const previous = Promise.all([application, ...campaigns.values()]);
+			application = turn;
+			await previous;
+			return release;
+		}
+		const previous = campaigns.get(slug);
+		campaigns.set(slug, turn);
+		await Promise.all([application, previous]);
+		return () => {
+			if (campaigns.get(slug) === turn) campaigns.delete(slug);
+			release();
+		};
 	};
 }
 
@@ -788,6 +800,13 @@ function historyFocusTarget(
 export function createHistoryService(storage: SqliteStorage) {
 	const repository = createSqliteHistoryRepository(storage);
 	const acquire = createMutationQueue();
+	let recovery: Promise<HistoryDocument> | undefined;
+	function checkApplicationHistory() {
+		recovery ??= recoverApplicationPending().finally(() => {
+			recovery = undefined;
+		});
+		return recovery;
+	}
 
 	async function captureCampaign(
 		slug: string,
@@ -795,7 +814,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	): Promise<CampaignBundleSnapshot | null> {
 		if (!(await storage.campaignExists(slug))) return null;
 		const bundle = (await storage.exportCampaignBundle(
-			slug,
+			slug, includeAiResponses,
 		)) as unknown as CampaignBundleSnapshot;
 		const result: CampaignBundleSnapshot = {
 			meta: bundle.meta,
@@ -1504,10 +1523,10 @@ export function createHistoryService(storage: SqliteStorage) {
 		operation: string,
 		params?: Record<string, unknown>,
 	): Promise<BeginCampaignContext> {
-		const release = await acquire();
+		const release = await acquire(slug);
 		let pending: PendingContextState | undefined;
 		try {
-			if ((await recoverApplicationPending()).restoring) {
+			if ((await checkApplicationHistory()).restoring) {
 				throw historyConflict(
 					"Finish the application history restoration before editing a campaign.",
 				);
@@ -2118,7 +2137,7 @@ export function createHistoryService(storage: SqliteStorage) {
 		direction: "undo" | "redo",
 		expectedRevision?: number,
 	) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			const history = await recoverCampaignPending(slug);
 			const prepared = prepareHistoryRestore(history, direction, expectedRevision);
@@ -2425,7 +2444,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	}
 
 	async function getCampaignJournal(slug: string, entryId?: string) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			const history = await recoverCampaignPending(slug);
 			if (!entryId) return {
@@ -2476,7 +2495,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	}
 
 	async function getCampaignStatus(slug: string) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			return getHistoryStatus(await recoverCampaignPending(slug));
 		} finally {
@@ -2494,7 +2513,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	}
 
 	async function clearCampaignHistory(slug: string) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			await repository.removeCampaign(slug);
 		} finally {

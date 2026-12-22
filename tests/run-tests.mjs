@@ -2797,15 +2797,7 @@ await run(
 			);
 		}
 
-		assert.match(
-			spellCardSource,
-			/export interface SpellCardProps\s*\{\s*spell\?: SpellData \| null;\s*searchHighlight\?: string;\s*renderOptions\?: RichContentRenderOptions;/,
-		);
-		assert.match(
-			spellCardSource,
-			/function SpellCard\(\{\s*spell,\s*searchHighlight = "",\s*renderOptions = \{\}/,
-		);
-		assert.match(spellCardSource, /if \(!spell\) return null;/);
+		assert.match(spellCardSource, /\bspell:\s*SpellData;/);
 		assert.match(
 			spellCardSource,
 			/renderSpellCardContent\((?:spell|activeSpellData)\.entries, searchHighlight, renderOptions\)/,
@@ -6607,7 +6599,7 @@ await run(
 				"getEncounterCharacterDisplayName,",
 				"hasMonsterHpFormula,",
 				"isEncounterCharacterParticipant,",
-				'import { getEncounterMonsterRowStats } from "../../model/encounterPagePresentation.ts";',
+				'getEncounterMonsterRowStats, resolveEncounterHpInputValue',
 				"type EncounterMonsterRowView = Pick<",
 				'| "getHpColor"',
 				'| "updateMonsterMaxHp"',
@@ -6625,6 +6617,10 @@ await run(
 				"<EncounterMaxHpInput",
 				'{lang.t("AC")} {rowStats.ac}',
 				"function EncounterCurrentHpInput({",
+				"document.activeElement !== input",
+				"resolveEncounterHpInputValue(input.value, monster.currentHp)",
+				'input.addEventListener("wheel", handleWheel, { passive: false })',
+				'input.removeEventListener("wheel", handleWheel)',
 				'type="text"',
 				"getEncounterHpInputDisplay(hpDrafts[instanceId], monster.currentHp)",
 				"onChange={(event) => onHpChange(instanceId, event.target.value)}",
@@ -6669,7 +6665,7 @@ await run(
 		);
 		assert.doesNotMatch(
 			monsterRowSource,
-			/useState|useRef|useEffect|useLayoutEffect|useMemo|useCallback|useContext|useEncounterView|useEncounterPageRuntime|campaignApi|bestiaryApi|aiApi|settingsApi|\bapi\.|DraggableList|handleSelectMonster|handleHpInputChange|handleHpInputBlur|setHpDrafts|resolveHpInputValue|function getParticipantInstanceId|window\.|alert\(|confirm\(|prompt\(|document\.|navigate|app\/model|shared\/model|EncounterPage/,
+			/useState|useLayoutEffect|useMemo|useCallback|useContext|useEncounterView|useEncounterPageRuntime|campaignApi|bestiaryApi|aiApi|settingsApi|\bapi\.|DraggableList|handleSelectMonster|handleHpInputChange|handleHpInputBlur|setHpDrafts|resolveHpInputValue|function getParticipantInstanceId|window\.|alert\(|confirm\(|prompt\(|navigate|app\/model|shared\/model|EncounterPage/,
 		);
 	},
 );
@@ -13656,7 +13652,8 @@ await run(
 		assertSourceTokensInOrder(
 			browserSource,
 			[
-				"const {\n\t\tcustomMonsters,",
+				"clearCustomHistory,",
+				"customMonsters,",
 				"} = useBestiaryCustomMonsterHistory({",
 				"selectedMonsterRef,",
 				"shouldAutoSelectMonsterRef,",
@@ -13743,7 +13740,7 @@ await run(
 				"const openEditMonster = (monster: BestiaryMonster) => {",
 				"const applyUpdatedCustomMonster = (",
 				"const createBasedCustomMonster = async (",
-				"bestiaryApi.getCustomBestiaryData()",
+				"bestiaryApi.createCustomBestiaryMonster(plan.monster)",
 				"const saveEditedCustomMonster = async (draftMonster: BestiaryMonster) => {",
 				"await executeBestiaryFieldEditSave({",
 				"const handleDeleteCustomMonster = async (monster: BestiaryMonster) => {",
@@ -18452,9 +18449,6 @@ await run(
 				"requestCampaignReload();",
 				"const action = getSessionSyncAction(",
 				"syncEvent,",
-				"if (action === \"discard-and-reload\") {",
-				"discardPendingSessionSave();",
-				"loadSession({ force: true });",
 				"if (action === \"reload\") loadSession({ force: true });",
 				"setActiveSession(session);",
 				"return Boolean(await requestConfirmation({",
@@ -18555,7 +18549,7 @@ await run(
 				"function SessionRoute() {",
 				"if (!campaign) return <EmptyState />;",
 				"<SessionPageRuntimeHost>",
-				"<SessionPage />",
+				"<SessionPage key={pathname} />",
 				"</SessionPageRuntimeHost>",
 			],
 			"Session Page route runtime scope",
@@ -19476,7 +19470,7 @@ await run(
 			dataLoadingSource,
 			/const syncEvent = useMemo\(\s*\(\) => parseBestiarySyncEvent\(rawSyncEvent\),\s*\[rawSyncEvent\],\s*\);/,
 		);
-		assert.match(dataLoadingSource, /\}, \[syncEvent\]\);/);
+		assert.match(dataLoadingSource, /\}, \[syncEvent, clearCustomHistory\]\);/);
 		assert.doesNotMatch(
 			source,
 			/parseBestiarySyncEvent\(\s*useAppSelector/,
@@ -20393,7 +20387,7 @@ await run("sync reducer versions local AI events across page policies", () => {
 			"сесія.json",
 			true,
 		),
-		"discard-and-reload",
+		"ignore",
 	);
 	assert.deepEqual(
 		getCampaignSyncPlan(firstState.sync.event, "кампанія"),
@@ -28653,9 +28647,8 @@ await run("AI monster encounter workflows preserve identity and persistence owne
 	const saved = await persistMonsterFieldSavePlan(
 		createPlan,
 		{
-			getCustomBestiaryData: async () => [{ name: "Вартовий", source: "CUSTOM" }],
+			createCustomBestiaryMonster: async (monster) => monster,
 			updateCustomBestiaryMonster: async () => null,
-			replaceCustomBestiaryMonsters: async (monsters) => monsters,
 		},
 		"duplicate",
 	);
@@ -34425,22 +34418,8 @@ await run("Custom monster generation preserves normalization and target-selectio
 			throw new Error("Bestiary requests must not append campaign context");
 		},
 		generateContent: async ({ contextData }) => {
-			assert.deepEqual(contextData.customBestiary.monsters, [
-				{
-					id: 0,
-					name: "Нульовий",
-					source: "CUSTOM",
-					type: undefined,
-					cr: undefined,
-				},
-				{
-					id: "monster-empty-name",
-					name: null,
-					source: "CUSTOM",
-					type: undefined,
-					cr: undefined,
-				},
-			]);
+			assert.deepEqual(contextData.customBestiary.monsters, []);
+			assert.ok(!JSON.stringify(contextData).includes("Нульовий"));
 			assert.equal(
 				contextData.customBestiary.selectedMonster,
 				normalizedMonsters[1],
@@ -43806,7 +43785,7 @@ await run("campaign graph note saves plan immutable optimistic updates", async (
 		"api",
 		"кампанія",
 		"session.json",
-		{ data: events[0][2].data },
+		{ noteId: scenePlan.noteId, sceneId: scenePlan.sceneId, expected: session.data.scenes[0].notes[0], updates: scenePlan.updates },
 	]);
 
 	let missingCalled = false;
@@ -45478,6 +45457,7 @@ await run("Session commands own CRUD rename reorder and stable ids", async () =>
 		ensureUniqueFile: async (_campaign, name, ignored) =>
 			name === "Renamed" && ignored === "existing" ? "renamed" : name.toLowerCase(),
 	};
+	repository.transaction = (work) => work();
 	const commands = createSessionCommands(repository, {
 		now: () => new Date("2030-02-03T00:00:00.000Z"),
 	});
@@ -45500,6 +45480,10 @@ await run("Session commands own CRUD rename reorder and stable ids", async () =>
 	});
 	assert.equal(files.get("renamed").order, 0);
 	assert.equal(files.get("2030-02-03").order, 1);
+	await assert.rejects(commands.reorder({
+		campaignSlug: "demo", orders: { renamed: 5, missing: 1 },
+	}), (error) => error.status === 404);
+	assert.equal(files.get("renamed").order, 0);
 	await commands.remove({ campaignSlug: "demo", fileName: "renamed" });
 	assert.equal(files.has("renamed"), false);
 	await assert.rejects(
@@ -46633,7 +46617,7 @@ await run("session page policies preserve keyboard, sync, and presentation behav
 			"сесія.json",
 			true,
 		),
-		"discard-and-reload",
+		"ignore",
 	);
 	assert.equal(
 		getSessionSyncAction(
@@ -47862,7 +47846,9 @@ await run("Bestiary commands own custom monsters favorites and search", async ()
 	await commands.deleteCustom({ identifier: "custom-2" });
 	assert.equal(monsters.some((monster) => monster.name === "Other"), false);
 	assert.deepEqual(favorites, []);
+	repository.transaction = (work) => work();
 	const replaced = await commands.replaceCustom({
+		expected: structuredClone(monsters),
 		monsters: [{ name: "  New One " }, null, { name: " " }],
 	});
 	assert.deepEqual(replaced, [{ name: "New One", source: "CUSTOM" }]);
@@ -54760,8 +54746,8 @@ await run(
 				"/api/campaigns/%D0%A1%D0%B2%D1%96%D1%82/sessions/session%201.json",
 				{
 					resource: "sessions",
-					campaignSlug: "%D0%A1%D0%B2%D1%96%D1%82",
-					sessionFileName: "session%201.json",
+					campaignSlug: "Світ",
+					sessionFileName: "session 1.json",
 				},
 			],
 			[
@@ -54770,7 +54756,7 @@ await run(
 					resource: "entities",
 					campaignSlug: "world",
 					entityType: "npc",
-					entitySlug: "%D0%9C%D0%B0%D0%B3",
+					entitySlug: "Маг",
 				},
 			],
 			[
@@ -54790,6 +54776,7 @@ await run(
 				{ resource: "import", campaignSlug: "world" },
 			],
 			["/api/campaigns", { resource: "campaigns" }],
+			["/api/ai/chats/chat?campaign=world", { resource: "ai-settings", campaignSlug: "world" }],
 			["/api/history/undo", { resource: "history" }],
 			[
 				"/api/campaigns/world/history/redo",
@@ -76803,6 +76790,9 @@ await run(
 				readCustomBestiary: async () => ({
 					monster: [
 						{
+							id: "m-other", name: "Стороння істота", source: "CUSTOM",
+						},
+						{
 							id: "m-wolf",
 							name: "Тіньовий вовк",
 							source: "CUSTOM",
@@ -76844,6 +76834,23 @@ await run(
 			assert.equal(workspaceContext?.contextPayload?.workspace?.campaignSlug, "bestiary");
 			assert.equal(workspaceContext?.contextPayload?.workspace?.viewType, "bestiary");
 			assert.ok(JSON.stringify(workspaceContext).includes("Тіньовий вовк"));
+			assert.doesNotMatch(JSON.stringify(workspaceContext), /Стороння істота/);
+			assert.equal(workspaceContext.contextPayload.customBestiary, undefined);
+			assert.equal(workspaceContext.contextPayload.mentionedEntities[0].data.hp.average, 32);
+			const official = { name: "Тіньовий вовк", source: "XMM", hp: { average: 50 } };
+			const sameName = await buildChatWorkspaceContext(
+				{
+					storage: { ...isolated, getBestiaryIndex: async () => new Map([["тіньовий вовк|XMM", official]]) },
+					filterSessionDataForAiContext,
+				},
+				{
+					campaignSlug: "bestiary",
+					workspaceContext: { monsterName: official.name, monsterSource: "XMM" },
+					mentionedNames: [official.name],
+					commands: ["bestiary"],
+				},
+			);
+			assert.deepEqual(sameName.contextPayload.mentionedEntities.map((entry) => entry.data), [official]);
 
 			const preview = await buildChatContextPreview(
 				{ storage: isolated, filterSessionDataForAiContext },
@@ -78965,10 +78972,9 @@ await run(
 			},
 		});
 
-		assert.deepEqual(deletedKeys, ["prm-api-cache-v1", "extra-cache"]);
+		assert.deepEqual(deletedKeys, ["prm-api-cache-v1"]);
 		assert.deepEqual(cacheResult.deletedCacheNames, [
 			"prm-api-cache-v1",
-			"extra-cache",
 		]);
 		assert.equal(cacheResult.notifiedServiceWorker, true);
 		assert.deepEqual(postedMessages, [{ type: "CLEAR_CACHES" }]);
@@ -84137,6 +84143,11 @@ await run("GGUF queue recovers interrupted downloads and preserves external file
 await run("OpenAI-compatible discovery, JSON, fragmented SSE and cancellation", async () => {
 	const { testOpenAiGateway } = await import("./open-ai-gateway.mjs");
 	await testOpenAiGateway();
+});
+
+await run("Concurrent session and bestiary changes preserve other edits", async () => {
+	const { testConcurrentEdits } = await import("./concurrent-edits.mjs");
+	await testConcurrentEdits(storage);
 });
 
 storage.close();

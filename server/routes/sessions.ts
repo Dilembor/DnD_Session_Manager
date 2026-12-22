@@ -86,6 +86,21 @@ router.post(
 	},
 );
 
+router.patch("/:fileName/notes/:noteId", async (req, res, next) => {
+	try {
+		res.json(await sessionCommands.updateNote({
+			campaignSlug: req.campaignSlug!,
+			fileName: req.params.fileName,
+			noteId: req.params.noteId,
+			sceneId: req.body?.sceneId == null ? undefined : String(req.body.sceneId),
+			expected: req.body?.expected,
+			updates: req.body?.updates,
+		}));
+	} catch (error) {
+		next(error);
+	}
+});
+
 router.patch("/:fileName/encounters/:encounterId", async (req, res, next) => {
 	try {
 		res.json(
@@ -167,7 +182,7 @@ router.post(
 	validateBody(validateSessionReorder),
 	async (req, res, next) => {
 		try {
-			const body = req.validatedBody as { orders: never };
+			const body = req.validatedBody as { orders: Record<string, number> };
 			res.json(
 				await sessionCommands.reorder({
 					campaignSlug: req.campaignSlug!,

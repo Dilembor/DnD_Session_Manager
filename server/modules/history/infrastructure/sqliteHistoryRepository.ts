@@ -18,8 +18,6 @@ import {
 
 export const APPLICATION_HISTORY_FILE = "_applicationChangeHistory.json";
 export const CAMPAIGN_HISTORY_FILE = "_changeHistory.json";
-export const TOMBSTONE_DIRECTORY = "_history-tombstones";
-export const PENDING_DIRECTORY = "_history-pending";
 
 const TREE_RESOURCES = new Set([
 	"campaign-directory",

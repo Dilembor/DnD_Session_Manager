@@ -539,13 +539,19 @@ export async function buildChatWorkspaceContext(
 		}
 	}
 
-	if (
+	// Named creatures are already supplied in full through mentionedEntities.
+	const focusedBestiary =
+		(commands.includes("bestiary") || viewType === "bestiary") &&
+		mentionedNames.length > 0 &&
+		!commands.includes("encounter") &&
+		!Array.isArray(contextSettings.selectedBestiaryIds);
+	if (!focusedBestiary && (
 		contextSettings.includeBestiary ||
 		commands.includes("encounter") ||
 		commands.includes("bestiary") ||
 		viewType === "encounter" ||
 		viewType === "bestiary"
-	) {
+	)) {
 		const hasExplicitBestiary = Array.isArray(
 			contextSettings.selectedBestiaryIds,
 		);
@@ -576,14 +582,27 @@ export async function buildChatWorkspaceContext(
 		session && currentSessionData !== session.data
 			? { ...session, data: currentSessionData }
 			: session;
+	const targetName = String(workspaceContext.monsterName || "").trim().toLowerCase();
+	const targetSource = String(workspaceContext.monsterSource || "").trim().toUpperCase();
+	const isTarget = (name: unknown) => Boolean(targetSource && targetName) &&
+		String(name || "").trim().toLowerCase() === targetName;
 	const mentionedEntities = resolveMentionedEntities({
-		mentionedNames,
+		mentionedNames: mentionedNames.filter((name) => !isTarget(name)),
 		characters,
 		npcs,
 		locations,
 		session: mentionedSession,
 		customMonsters,
 	});
+	if (targetSource === "CUSTOM" && mentionedNames.some(isTarget)) {
+		const target = customMonsters.find((monster) => isTarget(monster.name));
+		if (target) {
+			mentionedEntities.push({
+				id: target.id, name: String(target.name), scope: "bestiary",
+				entityType: "monster", source: targetSource, data: stripIgnoredNotesFromEntity(target),
+			});
+		}
+	}
 	const matchedKeys = new Set<string>();
 	for (const entry of mentionedEntities) {
 		for (const key of collectEntityMatchKeys(entry?.data)) {
@@ -603,7 +622,9 @@ export async function buildChatWorkspaceContext(
 		const bestiaryIndex = await storage.getBestiaryIndex().catch(() => null);
 		const seenBestiary = new Set<string>();
 		for (const name of unmatchedMentionNames) {
-			const monster = findBestiaryIndexMonster(bestiaryIndex, name);
+			const monster = isTarget(name)
+				? bestiaryIndex?.get(`${targetName}|${targetSource}`)
+				: findBestiaryIndexMonster(bestiaryIndex, name);
 			if (!monster?.name) continue;
 			const uniqueKey = `${String(monster.name).trim().toLowerCase()}|${String(monster.source || "").toUpperCase()}`;
 			if (seenBestiary.has(uniqueKey)) continue;

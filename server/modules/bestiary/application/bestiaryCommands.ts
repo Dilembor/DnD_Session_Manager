@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createRequire } from "node:module";
 import type { HttpError } from "../../../shared/types.ts";
 import { sortByNameQuery } from "../../search/application/searchResults.ts";
@@ -493,6 +494,10 @@ function appendBestiarySearchResults(
 }
 
 export function createBestiaryCommands(repository: BestiaryRepository) {
+	function mutate<T>(work: () => Promise<T>): Promise<T> {
+		return repository.transaction ? repository.transaction(work) : work();
+	}
+
 	async function requireCustomTarget(
 		identifier: unknown,
 	): Promise<{ monsters: BestiaryMonster[]; index: number }> {
@@ -589,17 +594,19 @@ export function createBestiaryCommands(repository: BestiaryRepository) {
 			name: string;
 			source: string;
 		}): Promise<BestiaryFavorite[]> {
-			const normalizedSource = normalizeSource(source);
-			const favorites = await repository.readFavorites();
-			const index = favorites.findIndex(
-				(favorite) =>
-					favorite.name === name &&
-					normalizeSource(favorite.source) === normalizedSource,
-			);
-			if (index >= 0) favorites.splice(index, 1);
-			else favorites.push({ name, source: normalizedSource });
-			await repository.writeFavorites(favorites);
-			return favorites;
+			return mutate(async () => {
+				const normalizedSource = normalizeSource(source);
+				const favorites = await repository.readFavorites();
+				const index = favorites.findIndex(
+					(favorite) =>
+						favorite.name === name &&
+						normalizeSource(favorite.source) === normalizedSource,
+				);
+				if (index >= 0) favorites.splice(index, 1);
+				else favorites.push({ name, source: normalizedSource });
+				await repository.writeFavorites(favorites);
+				return favorites;
+			});
 		},
 
 		async updateCustom({
@@ -609,61 +616,95 @@ export function createBestiaryCommands(repository: BestiaryRepository) {
 			identifier: unknown;
 			payload?: Record<string, unknown>;
 		}): Promise<BestiaryMonster> {
-			const { monsters, index } = await requireCustomTarget(identifier);
-			const previous = monsters[index];
-			const previousNameKey = monsterNameKey(previous);
-			const previousId = monsterId(previous);
-			if (hasReplacementCustomMonster(payload)) {
-				return replaceCustomMonster({
+			return mutate(async () => {
+				const { monsters, index } = await requireCustomTarget(identifier);
+				const previous = monsters[index];
+				const previousNameKey = monsterNameKey(previous);
+				const previousId = monsterId(previous);
+				if (hasReplacementCustomMonster(payload)) {
+					return replaceCustomMonster({
+						repository,
+						monsters,
+						index,
+						previous,
+						previousNameKey,
+						rawMonster: payload.monster,
+					});
+				}
+				return updateCustomMonsterImage({
 					repository,
 					monsters,
 					index,
 					previous,
+					previousId,
 					previousNameKey,
-					rawMonster: payload.monster,
+					payload,
 				});
-			}
-			return updateCustomMonsterImage({
-				repository,
-				monsters,
-				index,
-				previous,
-				previousId,
-				previousNameKey,
-				payload,
 			});
 		},
 
-		async replaceCustom({ monsters = [] }: { monsters?: unknown[] }): Promise<BestiaryMonster[]> {
-			const normalized = (Array.isArray(monsters) ? monsters : [])
-				.filter((monster): monster is BestiaryMonster => Boolean(monster) && typeof monster === "object")
-				.map((monster) => ({
-					...monster,
-					name: String(monster.name || "").trim(),
-					source: CUSTOM_SOURCE,
-				}))
-				.filter((monster) => Boolean(monster.name));
-			return repository.writeCustomMonsters(normalized) as Promise<BestiaryMonster[]>;
+		async createCustom(monster: BestiaryMonster): Promise<BestiaryMonster> {
+			if (typeof monster?.name !== "string" || !monster.name.trim()) fail("Creature name is required.", 400);
+			return repository.transaction(async () => {
+				const current = await repository.readCustomMonsters();
+				const key = monsterNameKey(monster);
+				if (current.some((row) => monsterNameKey(row) === key)) {
+					fail("Custom creature with this name already exists.", 409);
+				}
+				const { id: _id, ...fields } = monster;
+				const saved = await repository.writeCustomMonsters([...current, { ...fields, source: CUSTOM_SOURCE }]) as BestiaryMonster[];
+				const created = saved.find((row) => monsterNameKey(row) === key);
+				if (!created) fail("Monster creation returned no result.", 400);
+				return created;
+			});
+		},
+
+		async replaceCustom({ monsters, expected }: { monsters: unknown[]; expected: BestiaryMonster[] }): Promise<BestiaryMonster[]> {
+			if (!Array.isArray(monsters) || !Array.isArray(expected) ||
+				expected.some((row) =>
+					!row || typeof row !== "object" || Array.isArray(row) ||
+					!("name" in row) || typeof row.name !== "string" || !row.name.trim()
+				)) {
+				fail("Expected a bestiary snapshot.", 400);
+			}
+			return repository.transaction(async () => {
+				const current = await repository.readCustomMonsters();
+				const byId = (a: BestiaryMonster, b: BestiaryMonster) => String(a.id).localeCompare(String(b.id));
+				if (!isDeepStrictEqual([...current].sort(byId), [...expected].sort(byId))) {
+					fail("The bestiary changed elsewhere. Reload before replacing creatures.", 409);
+				}
+				const normalized = monsters
+					.filter((monster): monster is BestiaryMonster => Boolean(monster) && typeof monster === "object")
+					.map((monster) => ({
+						...monster,
+						name: String(monster.name || "").trim(),
+						source: CUSTOM_SOURCE,
+					}))
+					.filter((monster) => Boolean(monster.name));
+				return repository.writeCustomMonsters(normalized) as Promise<BestiaryMonster[]>;
+			});
 		},
 
 		async deleteCustom({ identifier }: { identifier: unknown }): Promise<BestiaryMonster[]> {
-			const { monsters, index } = await requireCustomTarget(identifier);
-			const nameKey = monsterNameKey(monsters[index]);
-			const updated = (await repository.writeCustomMonsters(
-				monsters.filter((_monster, monsterIndex) => monsterIndex !== index),
-			)) as BestiaryMonster[];
-			const favorites = await repository.readFavorites();
-			const nextFavorites = favorites.filter(
-				(favorite) =>
-					!(
-						monsterNameKey(favorite) === nameKey &&
-						normalizeSource(favorite.source) === CUSTOM_SOURCE
-					),
-			);
-			if (nextFavorites.length !== favorites.length) {
-				await repository.writeFavorites(nextFavorites);
-			}
-			return updated;
+			return mutate(async () => {
+				const { monsters, index } = await requireCustomTarget(identifier);
+				const nameKey = monsterNameKey(monsters[index]);
+				const updated = (await repository.writeCustomMonsters(
+					monsters.filter((_monster, monsterIndex) => monsterIndex !== index),
+				)) as BestiaryMonster[];
+				const favorites = await repository.readFavorites();
+				const nextFavorites = favorites.filter(
+					(favorite) =>
+						!(
+							monsterNameKey(favorite) === nameKey &&
+							normalizeSource(favorite.source) === CUSTOM_SOURCE
+						),
+				);
+				if (nextFavorites.length !== favorites.length) {
+					await repository.writeFavorites(nextFavorites);
+				}
+				return updated;
+			});
 		},
 	};
 }

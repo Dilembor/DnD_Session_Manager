@@ -1,4 +1,7 @@
 {
+	"Could not copy to the clipboard.": "Не вдалося скопіювати до буфера обміну.",
+	"The bestiary changed elsewhere. Reload before replacing creatures.": "Бестіарій змінено в іншому вікні. Оновіть список перед заміною істот.",
+	"The session changed elsewhere. Your local changes have not been saved.": "Сесію змінено в іншому вікні. Ваші локальні правки ще не збережено.",
 	"Unknown": "Невідомо",
 	"Tool calling": "Виклики інструментів",
 	"Test and link model": "Перевірити й прив’язати модель",

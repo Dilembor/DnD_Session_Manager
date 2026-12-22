@@ -73,14 +73,11 @@ export interface MonsterAiGenerationPlan {
 }
 
 export interface MonsterFieldPersistencePort {
-	getCustomBestiaryData(): Promise<BestiaryMonster[] | null>;
+	createCustomBestiaryMonster(monster: BestiaryMonster): Promise<BestiaryMonster | null>;
 	updateCustomBestiaryMonster(
 		name: string,
 		payload: { monster: BestiaryMonster },
 	): Promise<BestiaryMonster | null>;
-	replaceCustomBestiaryMonsters(
-		monsters: BestiaryMonster[],
-	): Promise<BestiaryMonster[] | null>;
 }
 
 export interface MonsterAiRequestLifecycle<TResult> {
@@ -242,24 +239,6 @@ function getNamedCustomMonster(
 
 export function normalizeMonsterName(value: unknown): string {
 	return String(value || "").trim().toLowerCase();
-}
-
-export function hasCustomMonsterName(
-	monsters: readonly BestiaryMonster[],
-	normalizedName: string,
-): boolean {
-	return monsters.some((monster) => normalizeMonsterName(monster.name) === normalizedName);
-}
-
-export function findCustomMonsterByName(
-	monsters: readonly BestiaryMonster[],
-	normalizedName: string,
-	fallback: BestiaryMonster,
-): BestiaryMonster {
-	return (
-		monsters.find((monster) => normalizeMonsterName(monster.name) === normalizedName) ||
-		fallback
-	);
 }
 
 export function getMonsterAiGenerationPlan(
@@ -424,20 +403,14 @@ async function persistCreatedMonster(
 	port: MonsterFieldPersistencePort,
 	duplicateMessage: string,
 ): Promise<BestiaryMonster> {
-	const monsters = normalizeCustomMonsterList(await port.getCustomBestiaryData());
-	if (hasCustomMonsterName(monsters, plan.normalizedName)) {
-		throw new Error(duplicateMessage);
+	try {
+		const created = await port.createCustomBestiaryMonster(plan.monster);
+		if (!created) throw new Error("Monster creation returned no result");
+		return created;
+	} catch (error) {
+		if ((error as { status?: number })?.status === 409) throw new Error(duplicateMessage);
+		throw error;
 	}
-	const updated = normalizeCustomMonsterList(
-		await port.replaceCustomBestiaryMonsters([...monsters, plan.monster]),
-	);
-	return findCustomMonsterByName(updated, plan.normalizedName, plan.monster);
-}
-
-function normalizeCustomMonsterList(
-	monsters: BestiaryMonster[] | null,
-): BestiaryMonster[] {
-	return monsters || [];
 }
 
 export async function executeMonsterFieldSavePlan(

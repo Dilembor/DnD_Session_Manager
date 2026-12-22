@@ -39,7 +39,7 @@ interface ExecuteCampaignGraphSessionNoteSaveOptions {
 	updateSession: (
 		campaignSlug: string,
 		fileName: string,
-		payload: Pick<CampaignSessionDetail, "data">,
+		payload: { noteId: string | number; sceneId?: string | number; expected: unknown; updates: Partial<SharedNote> },
 	) => Promise<SessionRecord | null>;
 	onLocalUpdate: (fileName: string, session: CampaignSessionDetail) => void;
 	onError: (error: unknown) => void;
@@ -166,7 +166,11 @@ export async function executeCampaignGraphSessionNoteSave({
 	const nextSession = applyCampaignGraphSessionNoteSave(currentSession, plan);
 	onLocalUpdate(plan.fileName, nextSession);
 	try {
-		await updateSession(campaignSlug, plan.fileName, { data: nextSession.data });
+		const sceneId = plan.kind === "scene-note" ? plan.sceneId : undefined;
+		const target = sceneId === undefined ? currentSession.data
+			: currentSession.data?.scenes?.find((scene) => String(scene.id) === String(sceneId));
+		const expected = target?.notes?.find((note) => String(note.id) === String(plan.noteId));
+		await updateSession(campaignSlug, plan.fileName, { noteId: plan.noteId, sceneId, expected, updates: plan.updates });
 		return "saved";
 	} catch (error) {
 		onError(error);

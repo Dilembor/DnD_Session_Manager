@@ -359,7 +359,14 @@ function RulesLink({
 		<Tooltip content={resolvedContent} interactive>
 			<span
 				className={previewOnly ? undefined : classNames("RulesLink", type && `RulesLink__${type}`)}
-				tabIndex={previewOnly ? 0 : undefined}
+				tabIndex={0}
+				role={previewOnly ? undefined : "button"}
+				onKeyDown={previewOnly ? undefined : (event) => {
+					if (event.key !== "Enter" && event.key !== " ") return;
+					event.preventDefault();
+					event.stopPropagation();
+					void handleClick();
+				}}
 				onClick={previewOnly ? undefined : handleClick}
 				onMouseEnter={handleMouseEnter}
 				onFocus={handleMouseEnter}

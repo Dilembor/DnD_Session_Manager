@@ -1,5 +1,5 @@
-const CACHE_NAME = "prm-api-cache-v1";
-const CACHED_API_PATHS = ["/api/bestiary", "/api/spells"];
+const CACHE_NAME = "prm-api-cache-v2";
+const REFERENCE_PATH = /^\/api\/(?:bestiary|spells)\/(?:all|sources|legendarygroups)$/;
 
 const ONE_WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -21,7 +21,7 @@ self.addEventListener("activate", (event) => {
 
 function clearAllCaches() {
 	return caches.keys().then((cacheNames) => {
-		return Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)));
+		return Promise.all(cacheNames.filter((name) => name.startsWith("prm-api-cache-")).map((cacheName) => caches.delete(cacheName)));
 	});
 }
 
@@ -35,125 +35,43 @@ self.addEventListener("message", (event) => {
 	}
 });
 
-self.addEventListener("fetch", (event) => {
-	const url = event.request.url;
-	const isTargetApi =
-		CACHED_API_PATHS.some((path) => url.includes(path)) &&
-		!url.includes("/favorites");
-
-	if (isTargetApi && event.request.method === "GET") {
-		event.respondWith(
-			caches.open(CACHE_NAME).then((cache) => {
-				return cache.match(event.request).then(async (cachedResponse) => {
-					if (cachedResponse) {
-						const fetchedAt = cachedResponse.headers.get("sw-fetched-on");
-						const isFresh =
-							fetchedAt && Date.now() - parseInt(fetchedAt, 10) < ONE_WEEK;
-
-						const isStub = await cachedResponse
-							.clone()
-							.json()
-							.then((data) => !data.desc)
-							.catch(() => true);
-
-						if (isFresh && !url.includes("/virtual/spells/")) {
-							return cachedResponse;
-						}
-
-						if (isFresh && url.includes("/virtual/spells/") && !isStub) {
-							return cachedResponse;
-						}
-					}
-
-					return fetch(event.request)
-						.then((networkResponse) => {
-							if (!networkResponse.ok) return networkResponse;
-
-							const headers = getCleanHeaders(networkResponse.headers);
-							const responseToCache = new Response(
-								networkResponse.clone().body,
-								{
-									status: networkResponse.status,
-									headers,
-								},
-							);
-
-							cache.put(event.request, responseToCache);
-
-							if (url.includes("/api/bestiary/") && !url.includes("/sources")) {
-								networkResponse
-									.clone()
-									.json()
-									.then((data) => {
-										const monsters = Array.isArray(data)
-											? data
-											: data.results || [];
-										if (monsters.length > 0) {
-											monsters.forEach((monster) => {
-												const identifier = monster.slug || monster.name;
-												const monsterUrl = `${new URL(url).origin}/api/bestiary/virtual/${encodeURIComponent(identifier)}`;
-												const stubHeaders = new Headers();
-												stubHeaders.append("content-type", "application/json");
-												stubHeaders.append(
-													"sw-fetched-on",
-													Date.now().toString(),
-												);
-
-												cache.put(
-													monsterUrl,
-													new Response(JSON.stringify(monster), {
-														headers: stubHeaders,
-													}),
-												);
-											});
-										}
-									})
-									.catch(() => {});
-							}
-
-							if (
-								url.includes("/api/spells/") &&
-								!url.includes("/sources") &&
-								!url.includes("/search")
-							) {
-								networkResponse
-									.clone()
-									.json()
-									.then((data) => {
-										const spells = Array.isArray(data)
-											? data
-											: data.spell || data.spells || data.results || [];
-										if (spells.length > 0) {
-											spells.forEach((spell) => {
-												const slug = (spell.slug || spell.name)
-													.toLowerCase()
-													.replace(/[^\p{L}\p{N}]+/gu, "-")
-													.replace(/^-+|-+$/g, "");
-												const spellUrl = `${new URL(url).origin}/api/spells/virtual/${slug}`;
-												const stubHeaders = new Headers();
-												stubHeaders.append("content-type", "application/json");
-												stubHeaders.append(
-													"sw-fetched-on",
-													Date.now().toString(),
-												);
-
-												cache.put(
-													spellUrl,
-													new Response(JSON.stringify(spell), {
-														headers: stubHeaders,
-													}),
-												);
-											});
-										}
-									})
-									.catch(() => {});
-							}
-
-							return networkResponse;
-						})
-						.catch(() => cachedResponse || Response.error());
-				});
-			}),
-		);
+async function referenceResponse(request) {
+	let cache;
+	let cached;
+	try {
+		cache = await caches.open(CACHE_NAME);
+		cached = await cache.match(request);
+		if (cached && Date.now() - Number(cached.headers.get("sw-fetched-on")) < ONE_WEEK) {
+			return cached;
+		}
+	} catch {
+		return fetch(request);
 	}
+	let response;
+	try {
+		response = await fetch(request);
+	} catch (error) {
+		if (cached) return cached;
+		throw error;
+	}
+	if (response.status === 200 && !/no-store|no-cache/i.test(response.headers.get("cache-control") || "")) {
+		try {
+			await cache.put(request, new Response(response.clone().body, {
+				headers: getCleanHeaders(response.headers),
+			}));
+		} catch {
+			// Cache quota failures must not prevent reading the network response.
+		}
+	}
+	return response;
+}
+
+self.addEventListener("fetch", (event) => {
+	const { request } = event;
+	const url = new URL(request.url);
+	if (request.method !== "GET" || url.origin !== self.location.origin ||
+		url.search || !REFERENCE_PATH.test(url.pathname) ||
+		["reload", "no-cache", "no-store"].includes(request.cache) ||
+		/no-cache|no-store/i.test(request.headers.get("cache-control") || "")) return;
+	event.respondWith(referenceResponse(request));
 });

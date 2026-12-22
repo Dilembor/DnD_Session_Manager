@@ -1,7 +1,6 @@
 export { default as MonsterAiActionModal } from "./ui/MonsterAiActionModal.tsx";
 export {
 	applyMonsterAiDraftSaveResult,
-	findCustomMonsterByName,
 	buildMonsterAiRequestPayload,
 	executeMonsterAiRequest,
 	executeMonsterFieldSavePlan,
@@ -13,7 +12,6 @@ export {
 	getMonsterAiRestoreScope,
 	getMonsterFieldEditPlan,
 	getMonsterFieldSavePlan,
-	hasCustomMonsterName,
 	normalizeMonsterName,
 	persistMonsterFieldSavePlan,
 } from "./model.ts";

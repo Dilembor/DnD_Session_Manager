@@ -30,6 +30,13 @@ function getSyncClientHeader(): Record<string, string> {
 	}
 }
 
+function requestHeaders(options: RequestInit, json: boolean): Headers {
+	const headers = new Headers(options.headers);
+	for (const [name, value] of Object.entries(getSyncClientHeader())) headers.set(name, value);
+	if (json && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+	return headers;
+}
+
 function getErrorText(value: unknown): string {
 	if (!value || typeof value !== "object") return "Request error";
 	const error = (value as { error?: unknown }).error;
@@ -42,14 +49,8 @@ export async function request<TResult = unknown>(
 ): Promise<TResult | null> {
 	const isFormData = options.body instanceof FormData;
 	const response = await fetch(`${API_BASE}${path}`, {
-		headers: isFormData
-			? { ...getSyncClientHeader(), ...(options.headers || {}) }
-			: {
-					"Content-Type": "application/json",
-					...getSyncClientHeader(),
-					...(options.headers || {}),
-				},
 		...options,
+		headers: requestHeaders(options, !isFormData),
 	});
 	const notifyMutation = () => {
 		if (
@@ -68,7 +69,10 @@ export async function request<TResult = unknown>(
 		notifyMutation();
 		return null;
 	}
-	const data: unknown = await response.json().catch(() => null);
+	const data: unknown = await response.json().catch((cause) => {
+		if (response.ok) throw new Error(lang.t("Invalid server response."), { cause });
+		return null;
+	});
 	if (!response.ok) {
 		const error = new Error(lang.t(getErrorText(data))) as HttpRequestError;
 		error.status = response.status;
@@ -85,7 +89,7 @@ export async function requestBlob(
 ): Promise<Blob> {
 	const response = await fetch(`${API_BASE}${path}`, {
 		...options,
-		headers: { ...getSyncClientHeader(), ...(options.headers || {}) },
+		headers: requestHeaders(options, false),
 	});
 	if (!response.ok) {
 		let message = lang.t("Request error");
@@ -105,5 +109,3 @@ export async function requestBlob(
 export function isAbortError(error: unknown): boolean {
 	return (error as { name?: unknown } | null | undefined)?.name === "AbortError";
 }
-
-export const httpClient = { request, requestBlob };

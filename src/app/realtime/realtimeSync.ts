@@ -24,6 +24,7 @@ let socket: WebSocket | null = null;
 let reconnectTimer: number | null = null;
 let reconnectDelay = RECONNECT_BASE_DELAY;
 let initialized = false;
+let connectedBefore = false;
 
 function getSyncClientId() {
 	if (clientId) return clientId;
@@ -98,7 +99,16 @@ function connect() {
 	});
 	socket.addEventListener("message", (event) => {
 		try {
-			handleDataChanged(JSON.parse(event.data));
+			const payload = JSON.parse(event.data);
+			if (payload?.type === "sync:connected") {
+				if (connectedBefore) {
+					handleDataChanged({ type: "data:changed", resource: "import" });
+					appStore.dispatch(refreshEntitiesAction());
+				}
+				connectedBefore = true;
+				return;
+			}
+			handleDataChanged(payload);
 		} catch (error) {
 			console.error("Failed to parse realtime sync event", error);
 		}

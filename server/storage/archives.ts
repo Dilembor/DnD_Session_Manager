@@ -420,6 +420,7 @@ export interface ArchivesStorageDeps {
 	findCampaignSlugById: (id: unknown) => Promise<string | null>;
 	findCampaignSlugsById?: (id: unknown) => Promise<string[]>;
 	normalizeCustomBestiaryMonster?: (monster: AnyRecord) => AnyRecord;
+	readSessionBundle: (slug: string) => Array<{ fileName: string; content: AnyRecord }>;
 	listSessions: (slug: string) => Promise<SessionSummary[]>;
 	readSession: (slug: string, fileName: string) => Promise<AnyRecord>;
 	writeSession: (slug: string, fileName: string, session: AnyRecord) => Promise<AnyRecord>;
@@ -453,6 +454,7 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		findCampaignSlugById,
 		findCampaignSlugsById,
 		normalizeCustomBestiaryMonster,
+		readSessionBundle,
 		listSessions,
 		readSession,
 		listEntities,
@@ -647,21 +649,15 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		return files;
 	}
 
-	async function exportCampaignBundle(slug: string): Promise<AnyRecord> {
+	async function exportCampaignBundle(slug: string, includeAiResponses = true): Promise<AnyRecord> {
 		const meta = await readCampaign(slug);
-		const sessionFiles = await listSessions(slug);
-		const sessions = await Promise.all(
-			sessionFiles.map(async (s) => ({
-				fileName: s.fileName,
-				content: await readSession(slug, s.fileName),
-			})),
-		);
+		const sessions = readSessionBundle(slug);
 		const entities = Object.fromEntries(
 			await Promise.all(
 				ENTITY_TYPES.map(async (type) => [type, await listEntities(slug, type)]),
 			),
 		);
-		const aiResponses = await readAiResponses(slug);
+		const aiResponses = includeAiResponses ? await readAiResponses(slug) : [];
 		return { meta, sessions, entities, aiResponses };
 	}
 

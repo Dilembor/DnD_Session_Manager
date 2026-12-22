@@ -173,7 +173,7 @@ export async function clearApplicationCaches(options?: {
 		try {
 			const keys = await cachesApi.keys();
 			await Promise.all(
-				keys.map(async (cacheName) => {
+				keys.filter((name) => name.startsWith("prm-api-cache-")).map(async (cacheName) => {
 					const deleted = await cachesApi.delete(cacheName);
 					if (deleted !== false) {
 						deletedCacheNames.push(cacheName);

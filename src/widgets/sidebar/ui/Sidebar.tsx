@@ -176,7 +176,11 @@ export default function Sidebar({
 		newGroupList: SidebarCampaign[],
 	) => {
 		const next = mergeCampaignGroup(group, newGroupList);
-		void campaignApi.reorderCampaigns(buildSidebarCampaignOrder(next));
+		void campaignApi.reorderCampaigns(buildSidebarCampaignOrder(next)).catch((error) => {
+			setLocalCampaigns(campaigns);
+			reportApplicationHistoryError(error);
+			void reloadApplicationCampaigns().catch(reportApplicationHistoryError);
+		});
 	};
 
 	const handleSelectImportStrategy = (strategy: BackupImportStrategy) => {

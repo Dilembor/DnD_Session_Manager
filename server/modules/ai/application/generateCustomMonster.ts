@@ -61,15 +61,17 @@ function findFullCustomMonsterTarget(
 	customMonsterTarget: AnyRecord,
 ): AnyRecord | undefined {
 	const bestiaryRef = customMonsterTarget.bestiaryRef as AnyRecord | undefined;
+	const source = asText(bestiaryRef?.source || customMonsterTarget.source).toUpperCase();
+	if (source && source !== "CUSTOM") return undefined;
 	const targetId = asText(bestiaryRef?.id ?? customMonsterTarget.id);
+	if (targetId) {
+		const match = monsters.find((monster) => asText(monster.id) === targetId);
+		if (match) return match;
+	}
 	const targetName = asText(
 		bestiaryRef?.name || customMonsterTarget.name,
 	).toLowerCase();
-	return monsters.find(
-		(monster) =>
-			(targetId && asText(monster?.id) === targetId) ||
-			asText(monster?.name).toLowerCase() === targetName,
-	);
+	return monsters.find((monster) => asText(monster.name).toLowerCase() === targetName);
 }
 
 function attachSelectedMonster({
@@ -190,7 +192,10 @@ async function loadGenerationContext({
 		writeCustomBestiaryMonsters,
 	});
 	const beforeCustomMonsters = getCustomMonsters(customBestiary);
-	const customContextData = createCustomContextData(beforeCustomMonsters);
+	// Keep the complete snapshot for draft validation, outside the model's input.
+	const customContextData = createCustomContextData(
+		isCustomMonsterTarget(payload.customMonsterTarget) ? [] : beforeCustomMonsters,
+	);
 	attachSelectedMonster({
 		customContextData,
 		beforeCustomMonsters,

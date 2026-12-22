@@ -9,6 +9,7 @@ export function createSqliteSessionRepository(
 	storage: SqliteStorage,
 ): Readonly<SessionRepository> {
 	return createSessionRepositoryPort({
+		transaction: (work) => storage.getDb().asyncTransaction(work),
 		exists: (campaignSlug: string, fileName: string) =>
 			storage.sessionExists(campaignSlug, fileName),
 		list: (campaignSlug: string) =>
@@ -16,8 +17,8 @@ export function createSqliteSessionRepository(
 		read: (campaignSlug: string, fileName: string) =>
 			storage.readSession(campaignSlug, fileName) as Promise<SessionRecord>,
 		write: async (campaignSlug: string, fileName: string, session: SessionRecord) => {
-			await storage.writeSession(campaignSlug, fileName, session);
-			return { ...session, fileName };
+			const saved = await storage.writeSession(campaignSlug, fileName, session);
+			return { ...(saved as SessionRecord), fileName };
 		},
 		remove: (campaignSlug: string, fileName: string) =>
 			storage.deleteSession(campaignSlug, fileName),
