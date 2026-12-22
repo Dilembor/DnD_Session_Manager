@@ -23,6 +23,7 @@ interface ToolGateway {
 		contents: Content[];
 		signal?: AbortSignal;
 		stream?: boolean;
+		onText?: (text: string) => void;
 	}): Promise<Content>;
 }
 
@@ -460,6 +461,14 @@ export async function runChatToolTurn({
 			contents,
 			signal,
 			stream: typeof onStreamEvent === "function",
+			onText: text => {
+				if (correction || operations.length || /^\s*[{\[`]/.test(text)) return;
+				onStreamEvent?.({
+					type: "delta",
+					text: stripMonsterOnlyTags(text, cleanLang),
+					replyComplete: false,
+				});
+			},
 		});
 		const parts = content.parts || [];
 		const roundText = parts

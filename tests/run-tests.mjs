@@ -74853,6 +74853,31 @@ await run("AI chat typed tools validate arguments and stage dependent commands a
 	assert.equal(unrecoveredRounds.length, 1);
 });
 
+await run("Gemini tool streaming forwards visible text without thoughts or tool arguments", async () => {
+	const previews = [];
+	const gateway = createGeminiGateway({
+		createClient: () => ({
+			getGenerativeModel: () => ({
+				generateContentStream: async () => ({
+					stream: (async function* () {
+						for (const part of [
+							{ thought: true, text: "private" },
+							{ text: "Старе" },
+							{ text: " місто" },
+							{ functionCall: { name: "read_workspace", args: { section: "campaign" } } },
+						]) yield { candidates: [{ content: { role: "model", parts: [part] } }] };
+					})(),
+					response: Promise.resolve({ candidates: [{ finishReason: "STOP", content: { role: "model" } }] }),
+				}),
+			}),
+		}),
+	});
+	await gateway.generateChatToolTurn({
+		modelName: "test", declarations: [], contents: [], stream: true, onText: text => previews.push(text),
+	});
+	assert.deepEqual(previews, ["Старе", "Старе місто"]);
+});
+
 await run("AI Gemini tool streams retain call metadata and reject incomplete turns", async () => {
 	const part = { functionCall: { name: "read_workspace", args: { section: "campaign" } }, thoughtSignature: "signature" };
 	let finishReason = "STOP";
@@ -81237,6 +81262,46 @@ await run(
 				const imgStats = await requestJson("GET", `/responses?campaign=${slug}`);
 				assert.ok(imgStats.some((r) => r.type === "generated-image"));
 
+				// Disconnect from a partial reply and reconnect before the provider finishes.
+				const gate = Promise.withResolvers();
+				geminiGateway.generateChatToolTurn = async ({ onText, stream }) => {
+					assert.equal(stream, true);
+					onText("Місто");
+					await gate.promise;
+					return { role: "model", parts: [{ text: "Місто прокидається." }] };
+				};
+				const watch = async () => {
+					const res = await fetch(`${baseUrl}/jobs/events?campaign=${slug}`, { signal: AbortSignal.timeout(5000) });
+					assert.match(res.headers.get("content-type"), /event-stream/);
+					const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+					let buffer = "";
+					return {
+						close: () => reader.cancel(),
+						async until(expected) {
+							while (!buffer.includes(expected)) {
+								const { value, done } = await reader.read();
+								assert.equal(done, false);
+								buffer += value;
+							}
+						},
+					};
+				};
+				const first = await watch();
+				try {
+					await requestJson("POST", `/jobs/${createdChat.id}?campaign=${slug}`, { content: "Опиши місто" });
+					await first.until("Місто");
+					await first.close();
+					const second = await watch();
+					await second.until("Місто");
+					gate.resolve();
+					await second.until('"status":"completed"');
+					await second.close();
+					const saved = await requestJson("GET", `/chats/${createdChat.id}?campaign=${slug}`);
+					assert.equal(saved.messages.at(-1).content, "Місто прокидається.");
+				} finally {
+					gate.resolve();
+				}
+
 				// 7. Delete chat
 				await requestJson("DELETE", `/chats/${createdChat.id}?campaign=${slug}`);
 			} finally {
@@ -83787,17 +83852,17 @@ async function withLocalChat(callback) {
 			attempts.push(request);
 			assert.ok(replies.length, "Unexpected generation attempt");
 			const response = replies.shift();
-			const json = typeof response === "function" ? response() :
+			const json = typeof response === "function" ? response(request) :
 				typeof response === "string" ? response : JSON.stringify(response);
 			request.onChunk?.(json, json);
 			return json;
 		};
 		const gateway = { generateText: generate, generateTextStream: generate };
-		const makeCommands = () => createAiChatCommands({
+		const makeCommands = (stream = true) => createAiChatCommands({
 			chatRepository: repository,
 			storage,
 			aiService: { listAvailableModels: async () => ({
-				source: "ollama", defaultModel: model, models: [{ name: model, inputTokenLimit: 16384 }],
+				source: "ollama", defaultModel: model, models: [{ name: model, inputTokenLimit: 16384, capabilities: { stream } }],
 			}) },
 			geminiGateway: gateway,
 			ollamaGateway: gateway,
@@ -83832,6 +83897,25 @@ async function withLocalChat(callback) {
 		});
 	});
 }
+
+await run("Local chat streams only visible reply fragments and honors disabled streaming", async () => {
+	await withLocalChat(async ({ send, replies, events, makeCommands }) => {
+		replies.push(({ onChunk }) => {
+			const partial = '{"chatTitle":"title","reply":"Вітаю';
+			onChunk(partial, partial);
+			assert.equal(events.at(-1).text, "Вітаю");
+			return partial + '!","actions":[]}';
+		});
+		await send({}, { onStreamEvent: event => events.push(event) });
+		assert.equal(events.at(-1).text, "Вітаю!");
+		replies.push(({ onChunk }) => {
+			assert.equal(onChunk, undefined);
+			return '{"reply":"Біля воріт стоїть варта.","actions":[]}';
+		});
+		await send({}, { onStreamEvent: event => events.push(event) }, makeCommands(false));
+		assert.equal(extractStreamingReplyPreview('{"actions":[{"reply":"private"}],"reply":"public').text, "public");
+	});
+});
 
 await run("Local chat repairs missing targets before streaming or saving one linked draft", async () => {
 	await withLocalChat(async ({ send, slug, repository, commands, replies, attempts, events, read }) => {

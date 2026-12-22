@@ -48,7 +48,7 @@ import {
 	estimateChatHistoryTokens,
 	estimateTokensFromText,
 } from "./chatPromptBuilder.ts";
-import { describeLocalResult, runLocalChatTurn, type ChatReply } from "./localChatTurn.ts";
+import { claimsWrite, describeLocalResult, runLocalChatTurn, type ChatReply } from "./localChatTurn.ts";
 import { runChatToolTurn } from "./chatToolTurn.ts";
 import { hydrateEncounterContext } from "./encounterBestiaryContext.ts";
 
@@ -203,14 +203,27 @@ export function extractStreamingReplyPreview(rawText: unknown): {
 		};
 	}
 
-	const match = /(?:^|[{,\s])"reply"\s*:\s*"/.exec(raw);
-	if (!match) {
+	// Only the outer reply belongs in the chat. Skip quoted strings and nested tool data.
+	let depth = 0;
+	let replyStart = -1;
+	const tokens = /"(?:\\.|[^"\\])*"(?:\s*:\s*)?|[{}[\]]/g;
+	let token: RegExpExecArray | null;
+	while ((token = tokens.exec(raw))) {
+		const value = token[0];
+		if (value === "{" || value === "[") depth++;
+		else if (value === "}" || value === "]") depth--;
+		else if (depth === 1 && value.startsWith('"reply"') && value.includes(":") && raw[tokens.lastIndex] === '"') {
+			replyStart = tokens.lastIndex + 1;
+			break;
+		}
+	}
+	if (replyStart < 0) {
 		return { text: "", replyComplete: false };
 	}
 
 	let out = "";
 	let replyComplete = false;
-	for (let i = match.index + match[0].length; i < raw.length; i += 1) {
+	for (let i = replyStart; i < raw.length; i += 1) {
 		const ch = raw[i];
 		if (ch === '"') {
 			replyComplete = true;
@@ -867,7 +880,8 @@ export function createAiChatCommands({
 		);
 		const gateway = textGateway(selectedModel);
 		const selectedDescriptor = availableModels.models?.find(item =>
-			(item as { name?: string }).name === selectedModel) as { adapter?: string } | undefined;
+			(item as { name?: string }).name === selectedModel) as { adapter?: string; capabilities?: { stream?: boolean } } | undefined;
+		const streamEnabled = selectedDescriptor?.capabilities?.stream !== false;
 		const externalText = ["ollama", "openai"].includes(String(selectedDescriptor?.adapter ?? availableModels.source));
 		const maxTokens = resolveModelMaxTokens(
 			availableModels as AnyRecord,
@@ -1090,7 +1104,7 @@ export function createAiChatCommands({
 				workspace: contextPayload,
 				bestiaryOnly: campaignSlug === "bestiary",
 				signal: signal ?? undefined,
-				onStreamEvent: onStreamEvent ?? undefined,
+				onStreamEvent: streamEnabled ? onStreamEvent ?? undefined : undefined,
 				language: responseLanguage,
 				rulesEdition: String(effectiveContextSettings.rulesEdition || "5.5e"),
 				suggestBestiaryMonsters,
@@ -1176,7 +1190,7 @@ export function createAiChatCommands({
 				userPrompt, attachmentParts, signal,
 			};
 			if (
-				typeof onStreamEvent === "function" &&
+				streamEnabled && typeof onStreamEvent === "function" &&
 				typeof gateway.generateTextStream === "function"
 			) {
 				let lastEmittedText = "";
@@ -1187,8 +1201,11 @@ export function createAiChatCommands({
 				return generateTextStream({
 					...request,
 					onChunk: (_delta: string, fullText: string) => {
-						if (isLocal) return;
+						// A local turn can require repair. Keep completed drafts and operation data private.
+						if (isLocal && (!/^(?:\x60{3}(?:json)?\s*)?\{/.test(fullText.trimStart())
+							|| /"actions"\s*:\s*\[\s*\{/.test(fullText))) return;
 						const preview = extractStreamingReplyPreview(fullText);
+						if (isLocal && (preview.replyComplete || claimsWrite(preview.text))) return;
 						const cleanPreviewText = stripMonsterOnlyTags(
 							preview.text,
 							responseLanguage,

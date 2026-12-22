@@ -31,6 +31,7 @@ export interface GeminiToolTurnRequest {
 	contents: Content[];
 	signal?: AbortSignal;
 	stream?: boolean;
+	onText?: (text: string) => void;
 }
 
 export function createGeminiGateway({
@@ -185,6 +186,7 @@ export function createGeminiGateway({
 		contents,
 		signal,
 		stream = false,
+		onText,
 	}: GeminiToolTurnRequest): Promise<Content> {
 		signal?.throwIfAborted();
 		const model = getClient().getGenerativeModel({
@@ -193,6 +195,8 @@ export function createGeminiGateway({
 			tools: [{ functionDeclarations: declarations }],
 		});
 		const parts: Part[] = [];
+		let visible = "";
+		let hasTool = false;
 		let response;
 		if (stream) {
 			try {
@@ -206,7 +210,15 @@ export function createGeminiGateway({
 				for await (const chunk of streamResult.stream) {
 					signal?.throwIfAborted();
 					// Retain provider metadata, including signatures on function calls.
-					parts.push(...(chunk.candidates?.[0]?.content?.parts || []));
+					const incoming = chunk.candidates?.[0]?.content?.parts || [];
+					parts.push(...incoming);
+					if (incoming.some(part => part.functionCall)) hasTool = true;
+					const delta = incoming.filter(part => !(part as { thought?: boolean }).thought)
+						.map(part => part.text || "").join("");
+					if (!hasTool && delta) {
+						visible += delta;
+						onText?.(visible);
+					}
 				}
 				response = await streamResult.response;
 			} catch (streamError) {

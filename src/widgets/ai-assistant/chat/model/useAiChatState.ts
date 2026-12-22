@@ -546,7 +546,7 @@ export function useAiChatState({
 				{ id: activeJob.id + "-user", role: "user", content: activeJob.prompt, timestamp: activeJob.started, status: "done" },
 				{ id: activeJob.id, role: "assistant", timestamp: activeJob.started + 1, status: "streaming",
 					content: activeJob.text || (activeJob.status === "queued" ? "⏳" : ""),
-					streamPhase: activeJob.text ? "streaming" : "thinking" },
+					streamPhase: activeJob.phase ?? "thinking" },
 			] };
 		}
 		const now = Date.now();
@@ -986,63 +986,72 @@ export function useAiChatState({
 
 	useEffect(() => {
 		let disposed = false;
-		let timer: number;
-		async function poll() {
-			let delay = 3000;
-			try {
-				const list = await aiApi.listJobs(campaignSlug);
-				if (disposed || !list) return;
-				if (list.some(pending)) delay = 500;
-				for (const job of list) {
-					if (pending(job) || processed.current.has(job.id)) continue;
-					if (localStorage.getItem("ai-read:" + job.chatId) === job.id && !submitted.current.has(job.id)) continue;
-					const record = await aiApi.getAiChat(campaignSlug, job.chatId).catch(() => null);
+		if (starting) return;
+		let latest: Job[] = [];
+		const observed = new Set<string>();
+		let retry: number | undefined;
+		const loading = new Set<string>();
+		function update(list: Job[]) {
+			if (disposed) return;
+			latest = list;
+			setJobs(previous => list.map(job => {
+				if (job.status !== "completed" || processed.current.has(job.id)) return job;
+				return previous.find(old => old.id === job.id && pending(old)) ?? job;
+			}));
+			for (const job of list) {
+				if (pending(job)) observed.add(job.id);
+				if (pending(job) || processed.current.has(job.id) || loading.has(job.id)) continue;
+				if (!observed.has(job.id) && !submitted.current.has(job.id) && localStorage.getItem("ai-read:" + job.chatId) === job.id) continue;
+				loading.add(job.id);
+				void refresh(job).catch(() => {
 					if (disposed) return;
-					processed.current.add(job.id);
-					if (!record) continue;
-					const session = toFrontendSession(record);
-					setSessions(prev => upsertSummaryList(prev, toSummaryFromSession(session)));
-					setActiveSessionRecord(prev => prev?.id === job.chatId ? session : prev);
-					const view = current.current;
-					const saved = submitted.current.get(job.id);
-					submitted.current.delete(job.id);
-					if (saved && job.status !== "completed") {
-						const key = JSON.stringify([campaignSlug, job.chatId]);
-						if (!drafts.current.has(key)) {
-							drafts.current.set(key, saved);
-							if (view.id === job.chatId) {
-								setInputValue(saved.text);
-								setAttachments(saved.files);
-								if (job.image) setIsImageMode(true);
-							}
-						}
-					}
-					if ((!view.visible || view.id !== job.chatId) && job.status !== "cancelled" && localStorage.getItem("ai-read:" + job.chatId) !== job.id) {
-						setUnread(prev => new Set(prev).add(job.chatId));
-					}
-					if (job.applied) {
-						view.runtime.requestCampaignReload();
-						view.runtime.refreshEntities();
-						view.runtime.publishSyncEvent({ resource: "ai", campaignSlug });
-					}
-					if (job.image && job.status === "completed") view.runtime.publishSyncEvent({
-						resource: "images", campaignSlug: campaignSlug === "bestiary" ? "general" : campaignSlug,
-					});
-					if (job.error && isMissingApiKeyError(new Error(job.error))) setIsApiKeyMissing(true);
-				}
-				setJobs(list);
-			} catch {
-				// Retry after a disconnect.
-			} finally {
-				if (!disposed) timer = window.setTimeout(poll, delay);
+					window.clearTimeout(retry);
+					retry = window.setTimeout(() => update(latest), 2000);
+				}).finally(() => loading.delete(job.id));
 			}
 		}
-		if (!starting) void poll();
-		return () => { disposed = true; window.clearTimeout(timer); };
+		async function refresh(job: Job) {
+			const record = await aiApi.getAiChat(campaignSlug, job.chatId);
+			if (disposed || !latest.some(item => item.id === job.id)) return;
+			processed.current.add(job.id);
+			setJobs(prev => prev.map(item => item.id === job.id ? job : item));
+			if (!record) return;
+			const session = toFrontendSession(record);
+			setSessions(prev => upsertSummaryList(prev, toSummaryFromSession(session)));
+			setActiveSessionRecord(prev => prev?.id === job.chatId ? session : prev);
+			const view = current.current;
+			const saved = submitted.current.get(job.id);
+			submitted.current.delete(job.id);
+			if (saved && job.status !== "completed") {
+				const key = JSON.stringify([campaignSlug, job.chatId]);
+				if (!drafts.current.has(key)) {
+					drafts.current.set(key, saved);
+					if (view.id === job.chatId) {
+						setInputValue(saved.text);
+						setAttachments(saved.files);
+						if (job.image) setIsImageMode(true);
+					}
+				}
+			}
+			if ((!view.visible || view.id !== job.chatId) && job.status !== "cancelled" && localStorage.getItem("ai-read:" + job.chatId) !== job.id) {
+				setUnread(prev => new Set(prev).add(job.chatId));
+			}
+			if (job.applied) {
+				view.runtime.requestCampaignReload();
+				view.runtime.refreshEntities();
+				view.runtime.publishSyncEvent({ resource: "ai", campaignSlug });
+			}
+			if (job.image && job.status === "completed") view.runtime.publishSyncEvent({
+				resource: "images", campaignSlug: campaignSlug === "bestiary" ? "general" : campaignSlug,
+			});
+			if (job.error && isMissingApiKeyError(new Error(job.error))) setIsApiKeyMissing(true);
+		}
+		const disconnect = aiApi.watchJobs(campaignSlug, update);
+		return () => { disposed = true; disconnect(); window.clearTimeout(retry); };
 	}, [campaignSlug, starting]);
 
 	useEffect(() => {
-		if (visible && activeJob && !pending(activeJob)) {
+		if (visible && activeJob && processed.current.has(activeJob.id)) {
 			localStorage.setItem("ai-read:" + activeJob.chatId, activeJob.id);
 		}
 		if (visible && activeSessionRecord && unread.has(activeSessionRecord.id)) {

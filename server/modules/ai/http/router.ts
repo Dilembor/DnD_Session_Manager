@@ -469,6 +469,40 @@ async function handleAiChatRequest(
 
 const jobs = createChatJobs(aiChatCommands, historyService, storage,
 	model => connectionRepository(storage.getDb()).owner(model)?.category === "local");
+router.get("/jobs/events", (req, res) => {
+	const scope = getAiHistoryCampaignSlug(req);
+	if (!scope) return res.status(400).json({ error: "campaign is required." });
+	const initial = jobs.list(scope);
+	res.set({
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-transform",
+		"X-Accel-Buffering": "no",
+	});
+	res.write(`data: ${JSON.stringify({ initial })}\n\n`);
+	// Coalesce rapid token updates and retain only the latest snapshot per chat under backpressure.
+	const pending = new Map<string, (typeof initial)[number]>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function flush() {
+		timer = undefined;
+		if (!pending.size || res.destroyed || res.writableNeedDrain) return;
+		res.write(`data: ${JSON.stringify({ changes: [...pending.values()] })}\n\n`);
+		pending.clear();
+	}
+	const unsubscribe = jobs.subscribe(scope, job => {
+		pending.set(job.chatId, job);
+		if (!timer) timer = setTimeout(flush, 35);
+	});
+	const heartbeat = setInterval(() => {
+		if (!res.writableNeedDrain) res.write(": keepalive\n\n");
+	}, 15000);
+	res.on("drain", flush);
+	res.once("close", () => {
+		unsubscribe();
+		clearTimeout(timer);
+		clearInterval(heartbeat);
+		res.off("drain", flush);
+	});
+});
 router.get("/jobs", (req, res, next) =>
 	handleAiChatRequest(req, res, next, async scope => jobs.list(scope)),
 );

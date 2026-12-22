@@ -12,6 +12,7 @@ type Job = {
 	prompt: string;
 	truncate?: string;
 	text: string;
+	phase?: "thinking" | "streaming" | "preparing_actions";
 	error?: string;
 	applied?: boolean;
 	started: number;
@@ -36,6 +37,12 @@ export function createChatJobs(
 ) {
 	const tasks = new Map<string, Task>();
 	const latest = new Map<string, Job>();
+	const listeners = new Map<string, Set<(job: Job) => void>>();
+	function publish(job: Job) {
+		for (const notify of listeners.get(job.scope) ?? []) {
+			try { notify(job); } catch { listeners.get(job.scope)?.delete(notify); }
+		}
+	}
 	const total = limit(process.env.AI_MAX_PARALLEL, 3);
 	const limits: Record<string, number> = {
 		image: limit(process.env.AI_MAX_IMAGES, 1),
@@ -61,9 +68,11 @@ export function createChatJobs(
 	function finish(task: Task, status: Job["status"]) {
 		const { job } = task;
 		job.status = status;
+		delete job.phase;
 		job.text = "";
 		job.prompt = "";
 		tasks.delete(key(job.scope, job.chatId));
+		publish(job);
 		try {
 			store.getDb().run("DELETE FROM ai_pending_jobs WHERE id = ?", job.id);
 		} catch (error) {
@@ -105,7 +114,13 @@ export function createChatJobs(
 					const result = await commands.sendMessage({
 						...input, signal,
 						onStreamEvent(event) {
-							if (event.type === "delta") job.text = String(event.text || "");
+							if (event.type === "delta") {
+								job.text = String(event.text || "");
+								job.phase = event.replyComplete ? "preparing_actions" : "streaming";
+							} else if (event.phase === "thinking" || event.phase === "preparing_actions") {
+								job.phase = event.phase;
+							} else return;
+							publish(job);
 						},
 					});
 					job.applied = Boolean(result.appliedActionIds?.length);
@@ -126,12 +141,22 @@ export function createChatJobs(
 			if (running.length >= total) break;
 			if (task.job.status !== "queued" || running.filter(t => t.lane === task.lane).length >= limits[task.lane]) continue;
 			task.job.status = "running";
+			publish(task.job);
 			running.push(task);
 			void run(task);
 		}
 	}
 	return {
 		busy,
+		subscribe(scope: string, notify: (job: Job) => void) {
+			const group = listeners.get(scope) ?? new Set<(job: Job) => void>();
+			group.add(notify);
+			listeners.set(scope, group);
+			return () => {
+				group.delete(notify);
+				if (!group.size) listeners.delete(scope);
+			};
+		},
 		list(scope: string) {
 			initialize();
 			return [...latest.values()].filter(job => job.scope === scope);
@@ -151,6 +176,7 @@ export function createChatJobs(
 			latest.set(key(scope, chatId), job);
 			tasks.set(key(scope, chatId), { job, payload, lane, controller: new AbortController(), committing: false });
 			pump();
+			if (job.status === "queued") publish(job);
 			return job;
 		},
 		cancel(scope: string, id: string) {

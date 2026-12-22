@@ -361,6 +361,7 @@ const chatPath = (campaign: string, chatId?: string, suffix = "") =>
 	`/ai/chats${chatId === undefined ? "" : `/${encodeURIComponent(String(chatId))}`}${suffix}?campaign=${encodeURIComponent(campaign)}`;
 
 interface ChatJob {
+	phase?: AiChatStreamPhase;
 	id: string;
 	scope: string;
 	chatId: string;
@@ -379,7 +380,38 @@ function jobPath(scope: string, id?: string) {
 }
 
 export const aiApi = {
-	listJobs: (scope: string) => request<ChatJob[]>(jobPath(scope), { cache: "no-store" }),
+	watchJobs(scope: string, onJobs: (jobs: ChatJob[]) => void) {
+		const jobs = new Map<string, ChatJob>();
+		const source = new EventSource(jobPath(scope, "events"));
+		let disposed = false;
+		let fallback: number | undefined;
+		async function poll() {
+			try {
+				const list = await request<ChatJob[]>(jobPath(scope), { cache: "no-store" });
+				if (!disposed && source.readyState !== EventSource.OPEN && list) onJobs(list);
+			} catch {
+				// EventSource reconnects automatically after transient errors.
+			} finally {
+				if (!disposed && source.readyState !== EventSource.OPEN) fallback = window.setTimeout(poll, 2000);
+			}
+		}
+		source.onerror = () => {
+			if (fallback === undefined) fallback = window.setTimeout(poll, 500);
+		};
+		source.onmessage = event => {
+			window.clearTimeout(fallback);
+			fallback = undefined;
+			const { initial, changes } = JSON.parse(event.data) as { initial?: ChatJob[]; changes?: ChatJob[] };
+			if (initial) jobs.clear();
+			for (const job of initial ?? changes ?? []) jobs.set(job.chatId, job);
+			onJobs([...jobs.values()]);
+		};
+		return () => {
+			disposed = true;
+			window.clearTimeout(fallback);
+			source.close();
+		};
+	},
 	startJob: (scope: string, id: string, payload: Record<string, unknown>) =>
 		request<ChatJob>(jobPath(scope, id), { method: "POST", body: JSON.stringify(payload) }),
 	cancelJob: (scope: string, id: string) => request(jobPath(scope, id), { method: "DELETE" }),
