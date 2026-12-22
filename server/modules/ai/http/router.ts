@@ -1,3 +1,6 @@
+import { connectionRepository } from "../infrastructure/connectionRepository.ts";
+import { createChatJobs } from "../application/chatJobs.ts";
+import { historyService } from "../../history/runtime.ts";
 import crypto from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
@@ -463,6 +466,26 @@ async function handleAiChatRequest(
 		next(error);
 	}
 }
+
+const jobs = createChatJobs(aiChatCommands, historyService, storage,
+	model => connectionRepository(storage.getDb()).owner(model)?.category === "local");
+router.get("/jobs", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope => jobs.list(scope)),
+);
+router.post("/jobs/:chatId", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope =>
+		jobs.start(scope, String(req.params.chatId), req.body), 202),
+);
+router.delete("/jobs/:id", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope => jobs.cancel(scope, String(req.params.id))),
+);
+router.use("/chats/:chatId", (req, res, next) => {
+	if (req.method !== "GET" && jobs.busy(getAiHistoryCampaignSlug(req), String(req.params.chatId))) {
+		res.status(409).json({ error: "Chat is busy." });
+		return;
+	}
+	next();
+});
 
 router.get("/chats", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>

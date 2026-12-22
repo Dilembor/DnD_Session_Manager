@@ -333,6 +333,17 @@ export default function AiAssistantPanelV2({
 				onCollapse={onClose}
 			/>
 
+			{(state.unreadCount > 0 || state.runningCount > 0) && (
+				<button type="button" className="AiAssistantPanelV2__jobs" aria-live="polite"
+					onClick={() => {
+						const next = sessions.find(session => session.unread);
+						if (next) void selectSession(next.id);
+						else setIsHistoryOpen(true);
+					}}>
+					{state.runningCount > 0 && <span>{lang.t("Background chats")} · {state.runningCount}</span>}
+					{state.unreadCount > 0 && <strong>{lang.t("New replies")} · {state.unreadCount} →</strong>}
+				</button>
+			)}
 			<AiChatHistoryDropdownV2
 				isOpen={isHistoryOpen}
 				onClose={() => setIsHistoryOpen(false)}

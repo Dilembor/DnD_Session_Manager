@@ -3011,3 +3011,15 @@ button.AiActionCardV2__statPill { cursor: pointer; }
 :root:is([data-motion="reduced"], [data-power-save="active"]) .AiAssistantPanelV2__dropOverlay {
 	animation: none;
 }
+
+.AiAssistantPanelV2__jobs {
+	display: flex;
+	justify-content: center;
+	gap: 12px;
+	padding: 6px 10px;
+	color: inherit;
+	background: color-mix(in srgb, currentColor 6%, transparent);
+	border: 0;
+	font-size: 12px;
+	cursor: pointer;
+}

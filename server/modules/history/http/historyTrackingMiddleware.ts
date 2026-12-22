@@ -123,6 +123,7 @@ function getTrackingTarget(req: Request): TrackingTarget {
 	const pathname = req.path;
 	if (isHistoryPath(pathname)) return null;
 	if (/^\/api\/campaigns\/[^/]+\/import\/partial-archive\/?$/.test(pathname)) return null;
+	if (/^\/api\/ai\/jobs(?:\/|$)/.test(pathname)) return null;
 	if (pathname === "/api/ai/chats/context-preview") return null;
 	if (/^\/api\/campaigns\/[^/]+\/images(?:\/|$)/.test(pathname)) return null;
 	if (isApplicationMutation(req, pathname)) return { kind: "application" };

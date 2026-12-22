@@ -160,6 +160,8 @@ export interface AiChatSession {
 }
 
 export interface AiChatSessionSummary {
+	jobStatus?: string;
+	unread?: boolean;
 	id: string;
 	campaignSlug?: string;
 	title: string;

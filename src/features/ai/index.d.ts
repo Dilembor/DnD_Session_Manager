@@ -24,7 +24,6 @@ export {
 	type GenerateAiChatImageResult,
 	type SendAiChatMessagePayload,
 	type SendAiChatMessageResult,
-	type SendAiChatMessageStreamOptions,
 } from "./api/aiApi.ts";
 export {
 	AI_FILE_ACCEPT,

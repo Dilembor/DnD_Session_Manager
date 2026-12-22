@@ -194,11 +194,8 @@ function upsertSummaryList(
 	return merged.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-function isAbortError(error: unknown): boolean {
-	return error instanceof DOMException
-		? error.name === "AbortError"
-		: Boolean((error as { name?: string })?.name === "AbortError");
-}
+type Job = NonNullable<Awaited<ReturnType<typeof aiApi.startJob>>>;
+const pending = (job: Job) => job.status === "queued" || job.status === "running";
 
 function isMissingApiKeyError(error: unknown): boolean {
 	const rec = error as { status?: number; code?: string; message?: string } | null;
@@ -218,7 +215,9 @@ export function useAiChatState({
 	campaignTitle,
 	sessionTitle,
 	sceneTitle,
+	visible = true,
 }: {
+	visible?: boolean;
 	campaignTitle?: string;
 	sessionTitle?: string;
 	sceneTitle?: string;
@@ -336,13 +335,33 @@ export function useAiChatState({
 	);
 
 	// Request & API key states
-	const [isSending, setIsSending] = useState(false);
+	const processed = useRef(new Set<string>());
+	const [starting, setStarting] = useState(false);
+	const [jobs, setJobs] = useState<Job[]>([]);
+	const [unread, setUnread] = useState(new Set<string>());
+	const activeJob = jobs.find(j => j.scope === campaignSlug && j.chatId === activeSessionRecord?.id);
+	const isSending = starting || Boolean(activeJob && pending(activeJob));
 	const [busyActionIds, setBusyActionIds] = useState<Set<string>>(() => new Set());
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [isApiKeyMissing, setIsApiKeyMissing] = useState(false);
 	const [isSavingApiKey, setIsSavingApiKey] = useState(false);
 	const monsterTargetRef = useRef<{ monsterName: string; monsterSource: string } | null>(null);
-	const sendAbortRef = useRef<AbortController | null>(null);
+	const current = useRef({ campaignSlug, id: activeSessionRecord?.id, visible, runtime });
+	current.current = { campaignSlug, id: activeSessionRecord?.id, visible, runtime };
+	const drafts = useRef(new Map<string, { text: string; files: AiChatAttachment[] }>());
+	const draftKey = JSON.stringify([campaignSlug, activeSessionRecord?.id]);
+	const previousKey = useRef(draftKey);
+	useEffect(() => {
+		if (previousKey.current !== draftKey) {
+			previousKey.current = draftKey;
+			const saved = drafts.current.get(draftKey);
+			setInputValue(saved?.text ?? "");
+			setAttachments(saved?.files ?? []);
+			monsterTargetRef.current = null;
+		} else if (inputValue || attachments.length) {
+			drafts.current.set(draftKey, { text: inputValue, files: attachments });
+		} else drafts.current.delete(draftKey);
+	}, [draftKey, inputValue, attachments]);
 
 	// Anchor pin state for unsaved or active chats
 	const [draftAnchor, setDraftAnchor] = useState<AiChatAnchorData | null>(null);
@@ -400,8 +419,10 @@ export function useAiChatState({
 	// Load chats when active campaign changes
 	useEffect(() => {
 		let cancelled = false;
-		sendAbortRef.current?.abort();
-		setIsSending(false);
+		processed.current.clear();
+		setUnread(new Set());
+		setJobs([]);
+		setActiveSessionRecord(null);
 		setErrorMessage(null);
 		setAttachments([]);
 		setDraftAnchor(null);
@@ -517,7 +538,17 @@ export function useAiChatState({
 
 	// Compute active displayed session object (always returns valid shape even when unsaved draft)
 	const activeSession = useMemo<AiChatSession>(() => {
-		if (activeSessionRecord) return activeSessionRecord;
+		if (activeSessionRecord) {
+			if (!activeJob || !pending(activeJob)) return activeSessionRecord;
+			const cut = activeSessionRecord.messages.findIndex(m => m.id === activeJob.truncate);
+			return { ...activeSessionRecord, messages: [
+				...activeSessionRecord.messages.slice(0, cut < 0 ? undefined : cut),
+				{ id: activeJob.id + "-user", role: "user", content: activeJob.prompt, timestamp: activeJob.started, status: "done" },
+				{ id: activeJob.id, role: "assistant", timestamp: activeJob.started + 1, status: "streaming",
+					content: activeJob.text || (activeJob.status === "queued" ? "⏳" : ""),
+					streamPhase: activeJob.text ? "streaming" : "thinking" },
+			] };
+		}
 		const now = Date.now();
 		return {
 			id: "draft-new",
@@ -534,6 +565,7 @@ export function useAiChatState({
 			maxTokens: 1000000,
 		};
 	}, [
+		activeJob,
 		activeSessionRecord,
 		campaignSlug,
 		selectedModel,
@@ -733,8 +765,7 @@ export function useAiChatState({
 	);
 
 	const createNewChat = useCallback(() => {
-		sendAbortRef.current?.abort();
-		setIsSending(false);
+
 		setActiveSessionRecord(null);
 		setContextSettingsState(INITIAL_CONTEXT_SETTINGS);
 		setCompactContextFeedback(null);
@@ -749,8 +780,7 @@ export function useAiChatState({
 				setIsHistoryOpen(false);
 				return;
 			}
-			sendAbortRef.current?.abort();
-			setIsSending(false);
+
 			setIsLoadingChats(true);
 			setCompactContextFeedback(null);
 			setErrorMessage(null);
@@ -952,59 +982,119 @@ export function useAiChatState({
 		[applyUpdatedAiData, runtime, campaignSlug, activeSessionFileName],
 	);
 
+	const submitted = useRef(new Map<string, { text: string; files: AiChatAttachment[] }>());
+
+	useEffect(() => {
+		let disposed = false;
+		let timer: number;
+		async function poll() {
+			let delay = 3000;
+			try {
+				const list = await aiApi.listJobs(campaignSlug);
+				if (disposed || !list) return;
+				if (list.some(pending)) delay = 500;
+				for (const job of list) {
+					if (pending(job) || processed.current.has(job.id)) continue;
+					if (localStorage.getItem("ai-read:" + job.chatId) === job.id && !submitted.current.has(job.id)) continue;
+					const record = await aiApi.getAiChat(campaignSlug, job.chatId).catch(() => null);
+					if (disposed) return;
+					processed.current.add(job.id);
+					if (!record) continue;
+					const session = toFrontendSession(record);
+					setSessions(prev => upsertSummaryList(prev, toSummaryFromSession(session)));
+					setActiveSessionRecord(prev => prev?.id === job.chatId ? session : prev);
+					const view = current.current;
+					const saved = submitted.current.get(job.id);
+					submitted.current.delete(job.id);
+					if (saved && job.status !== "completed") {
+						const key = JSON.stringify([campaignSlug, job.chatId]);
+						if (!drafts.current.has(key)) {
+							drafts.current.set(key, saved);
+							if (view.id === job.chatId) {
+								setInputValue(saved.text);
+								setAttachments(saved.files);
+								if (job.image) setIsImageMode(true);
+							}
+						}
+					}
+					if ((!view.visible || view.id !== job.chatId) && job.status !== "cancelled" && localStorage.getItem("ai-read:" + job.chatId) !== job.id) {
+						setUnread(prev => new Set(prev).add(job.chatId));
+					}
+					if (job.applied) {
+						view.runtime.requestCampaignReload();
+						view.runtime.refreshEntities();
+						view.runtime.publishSyncEvent({ resource: "ai", campaignSlug });
+					}
+					if (job.image && job.status === "completed") view.runtime.publishSyncEvent({
+						resource: "images", campaignSlug: campaignSlug === "bestiary" ? "general" : campaignSlug,
+					});
+					if (job.error && isMissingApiKeyError(new Error(job.error))) setIsApiKeyMissing(true);
+				}
+				setJobs(list);
+			} catch {
+				// Retry after a disconnect.
+			} finally {
+				if (!disposed) timer = window.setTimeout(poll, delay);
+			}
+		}
+		if (!starting) void poll();
+		return () => { disposed = true; window.clearTimeout(timer); };
+	}, [campaignSlug, starting]);
+
+	useEffect(() => {
+		if (visible && activeJob && !pending(activeJob)) {
+			localStorage.setItem("ai-read:" + activeJob.chatId, activeJob.id);
+		}
+		if (visible && activeSessionRecord && unread.has(activeSessionRecord.id)) {
+			setUnread(prev => { const next = new Set(prev); next.delete(activeSessionRecord.id); return next; });
+		}
+	}, [visible, activeJob, activeSessionRecord, unread]);
+
 	const cancelSending = useCallback(() => {
-		sendAbortRef.current?.abort();
-	}, []);
+		if (activeJob) void aiApi.cancelJob(campaignSlug, activeJob.id).catch(error =>
+			setErrorMessage(getErrorMessage(error, lang.t("Chat is busy."))));
+	}, [campaignSlug, activeJob]);
 
-	const streamOptions = useCallback((
-		signal: AbortSignal,
-		id: ChatMessage["id"],
-	): NonNullable<Parameters<typeof aiApi.sendAiChatMessageStream>[3]> => {
-		const update = (patch: Partial<ChatMessage>) => {
-			setActiveSessionRecord((prev) => prev && ({
-				...prev,
-				messages: prev.messages.map((msg) => msg.id === id ? { ...msg, ...patch } : msg),
-			}));
-		};
-		return {
-			signal,
-			onStatus: (streamPhase) => update({ streamPhase }),
-			onDelta: (content, complete) => update({
-				content,
-				streamPhase: complete ? "preparing_actions" : "streaming",
-			}),
-		};
-	}, []);
-
-	const applyChatResult = useCallback(
-		(result: Awaited<ReturnType<typeof aiApi.sendAiChatMessageStream>>) => {
-			if (!result?.chat) throw new Error(lang.t("Invalid server response."));
-
-			const persistedSession = toFrontendSession(result.chat);
-			setActiveSessionRecord(persistedSession);
-			setSessions((prev) =>
-				upsertSummaryList(prev, toSummaryFromSession(persistedSession)),
-			);
-			const appliedCards = persistedSession.messages.flatMap((m) => m.actionCards || []);
-			const appliedCard = appliedCards.find((c) =>
-				result.appliedActionIds?.includes(c.id),
-			);
-			syncMutationResultToWorkspace({
-				updated: result.updated,
-				changedEntityTypes: result.changedEntityTypes,
-				actionCard: appliedCard,
+	const startJob = useCallback(async (payload: Record<string, unknown>, clear: boolean) => {
+		setStarting(true);
+		setErrorMessage(null);
+		setIsAttachMenuOpen(false);
+		setIsModelPickerOpen(false);
+		setIsCommandsInfoOpen(false);
+		try {
+			const created = activeSessionRecord ? null : await aiApi.createAiChat(campaignSlug, {
+				model: selectedModel, language: currentLanguage, autoApply, contextSettings,
+				title: String(payload.content || payload.displayPrompt || "").slice(0, 50),
 			});
-		},
-		[syncMutationResultToWorkspace],
-	);
+			const chat = activeSessionRecord ?? (created && toFrontendSession(created));
+			if (!chat) throw new Error(lang.t("Invalid server response."));
+			const job = await aiApi.startJob(campaignSlug, chat.id, payload);
+			if (!job) throw new Error(lang.t("Invalid server response."));
+			if (clear) {
+				submitted.current.set(job.id, { text: inputValue, files: attachments });
+				drafts.current.delete(draftKey);
+			}
+			if (current.current.campaignSlug !== campaignSlug) return;
+			setSessions(prev => upsertSummaryList(prev, toSummaryFromSession(chat)));
+			setJobs(prev => [...prev.filter(j => j.chatId !== chat.id), job]);
+			if (current.current.id !== activeSessionRecord?.id) return;
+			setActiveSessionRecord(chat);
+			if (clear) setInputValue("");
+			if (!payload.truncateFromMessageId) setAttachments([]);
+			setIsImageMode(false);
+		} catch (error) {
+			setErrorMessage(getErrorMessage(error, lang.t("Failed to get a response from the AI assistant.")));
+		} finally {
+			setStarting(false);
+		}
+	}, [activeSessionRecord, campaignSlug, selectedModel, currentLanguage, autoApply, contextSettings, draftKey, inputValue, attachments]);
 
 	const sendMessage = useCallback(
 		async (
 			contentToSend?: string,
 			options?: {
 				clearDraft?: boolean;
-				restoreDraft?: string | null;
-				restoreImageMode?: boolean;
+
 			},
 		) => {
 			if (!campaignSlug || isSending) return;
@@ -1021,110 +1111,19 @@ export function useAiChatState({
 			}
 			if (!text && pendingAttachments.length === 0) return;
 
-			setErrorMessage(null);
-			setIsSending(true);
-			setIsAttachMenuOpen(false);
-			setIsModelPickerOpen(false);
-			setIsCommandsInfoOpen(false);
-			const shouldClearDraft = options?.clearDraft ?? contentToSend === undefined;
-			const previousDraft =
-				options?.restoreDraft !== undefined
-					? options.restoreDraft
-					: contentToSend === undefined
-						? inputValue
-						: null;
-			if (shouldClearDraft) setInputValue("");
-			setAttachments([]);
-
-			const now = Date.now();
-			const optimisticUserMsg: ChatMessage = {
-				id: `temp-user-${now}`,
-				role: "user",
+			await startJob({
 				content: text,
-				timestamp: now,
-				status: "done",
-				...(pendingAttachments.length > 0 ? { attachments: pendingAttachments } : {}),
-			};
-			const streamingPlaceholder: ChatMessage = {
-				id: `temp-assistant-${now + 1}`,
-				role: "assistant",
-				content: "",
-				timestamp: now + 1,
-				status: "streaming",
-				streamPhase: "thinking",
-			};
-
-			const prevRecordSnapshot = activeSessionRecord;
-			setActiveSessionRecord((prev) => ({
-				...(prev || {
-					id: "draft-new",
-					campaignSlug,
-					title: lang.t("New chat"),
-					createdAt: now,
-					updatedAt: now,
-					model: selectedModel,
-					autoApply,
-					contextSettings,
-					anchor: draftAnchor || liveWorkspaceAnchor,
-					messages: [],
-				}),
-				messages: [
-					...(prev?.messages || []),
-					optimisticUserMsg,
-					streamingPlaceholder,
-				],
-			}));
-
-			const controller = new AbortController();
-			sendAbortRef.current = controller;
-
-			try {
-				const targetChatId =
-					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
-						? activeSessionRecord.id
-						: "new";
-
-				const attachedImages = pendingAttachments.filter((a) => a.kind === "image");
-				const attachedFiles = pendingAttachments.filter((a) => a.kind !== "image");
-
-				const result = await aiApi.sendAiChatMessageStream(
-					campaignSlug,
-					targetChatId,
-					{
-						content: text,
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: contextAnchor.pinned
-							? activeSessionRecord?.anchor || draftAnchor
-							: liveWorkspaceAnchor,
-						workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
-						language: currentLanguage,
-						attachedImages,
-						attachedFiles,
-					},
-					streamOptions(controller.signal, streamingPlaceholder.id),
-				);
-				applyChatResult(result);
-			} catch (error) {
-				setActiveSessionRecord(prevRecordSnapshot);
-				if (previousDraft !== null) setInputValue(previousDraft);
-				if (options?.restoreImageMode) setIsImageMode(true);
-				setAttachments(pendingAttachments);
-				if (!isAbortError(error)) {
-					if (isMissingApiKeyError(error)) {
-						setIsApiKeyMissing(true);
-					}
-					setErrorMessage(
-						getErrorMessage(error, lang.t("Failed to get a response from the AI assistant.")),
-					);
-				}
-			} finally {
-				if (sendAbortRef.current === controller) {
-					sendAbortRef.current = null;
-				}
-				setIsSending(false);
-			}
+				model: selectedModel,
+				autoApply,
+				contextSettings,
+				anchor: contextAnchor.pinned
+					? activeSessionRecord?.anchor || draftAnchor
+					: liveWorkspaceAnchor,
+				workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
+				language: currentLanguage,
+				attachedImages: pendingAttachments.filter(a => a.kind === "image"),
+				attachedFiles: pendingAttachments.filter(a => a.kind !== "image"),
+			}, options?.clearDraft ?? contentToSend === undefined);
 		},
 		[
 			campaignSlug,
@@ -1141,8 +1140,7 @@ export function useAiChatState({
 			contextAnchor.pinned,
 			workspaceContext,
 			currentLanguage,
-			applyChatResult,
-			streamOptions,
+			startJob,
 		],
 	);
 
@@ -1171,82 +1169,20 @@ export function useAiChatState({
 				if (!confirmed) return;
 			}
 
-			setErrorMessage(null);
-			setIsSending(true);
-
-			const now = Date.now();
-			const targetMsg = messages[cutIndex];
-			const optimisticUserMsg: ChatMessage = {
-				id: `temp-user-${now}`,
-				role: "user",
+			await startJob({
 				content: trimmed,
-				timestamp: now,
-				status: "done",
-				...(targetMsg?.attachments?.length ? { attachments: targetMsg.attachments } : {}),
-			};
-			const streamingPlaceholder: ChatMessage = {
-				id: `temp-assistant-${now + 1}`,
-				role: "assistant",
-				content: "",
-				timestamp: now + 1,
-				status: "streaming",
-				streamPhase: "thinking",
-			};
-
-			const prevRecordSnapshot = activeSessionRecord;
-			setActiveSessionRecord((prev) =>
-				prev
-					? {
-							...prev,
-							messages: [
-								...prev.messages.slice(0, cutIndex),
-								optimisticUserMsg,
-								streamingPlaceholder,
-							],
-						}
-					: prev,
-			);
-
-			const controller = new AbortController();
-			sendAbortRef.current = controller;
-
-			try {
-				const result = await aiApi.sendAiChatMessageStream(
-					campaignSlug,
-					activeSessionRecord.id,
-					{
-						content: trimmed,
-						model: selectedModel,
-						autoApply,
-						contextSettings,
-						anchor: contextAnchor.pinned
-							? activeSessionRecord.anchor || draftAnchor
-							: liveWorkspaceAnchor,
-						workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
-						language: currentLanguage,
-						truncateFromMessageId: userMessageId,
-						attachedImages: [],
-						attachedFiles: [],
-					},
-					streamOptions(controller.signal, streamingPlaceholder.id),
-				);
-				applyChatResult(result);
-			} catch (error) {
-				setActiveSessionRecord(prevRecordSnapshot);
-				if (!isAbortError(error)) {
-					if (isMissingApiKeyError(error)) {
-						setIsApiKeyMissing(true);
-					}
-					setErrorMessage(
-						getErrorMessage(error, lang.t("Failed to get a response from the AI assistant.")),
-					);
-				}
-			} finally {
-				if (sendAbortRef.current === controller) {
-					sendAbortRef.current = null;
-				}
-				setIsSending(false);
-			}
+				model: selectedModel,
+				autoApply,
+				contextSettings,
+				anchor: contextAnchor.pinned
+					? activeSessionRecord.anchor || draftAnchor
+					: liveWorkspaceAnchor,
+				workspaceContext: { ...workspaceContext, ...monsterTargetRef.current },
+				language: currentLanguage,
+				truncateFromMessageId: userMessageId,
+				attachedImages: [],
+				attachedFiles: [],
+			}, false);
 		},
 		[
 			campaignSlug,
@@ -1261,8 +1197,7 @@ export function useAiChatState({
 			liveWorkspaceAnchor,
 			workspaceContext,
 			currentLanguage,
-			applyChatResult,
-			streamOptions,
+			startJob,
 		],
 	);
 
@@ -1344,112 +1279,24 @@ export function useAiChatState({
 			const trimmed = promptText.trim();
 			if (!trimmed) return;
 
-			setErrorMessage(null);
-			setIsSending(true);
-			const shouldClearDraft = trimmed === inputValue.trim() && inputValue.length > 0;
-			const previousDraft = shouldClearDraft ? inputValue : null;
-			if (shouldClearDraft) {
-				setInputValue("");
-			}
-			setIsImageMode(false);
-			setIsAttachMenuOpen(false);
-			setIsModelPickerOpen(false);
-			setIsCommandsInfoOpen(false);
-			const pendingImages = attachments.filter((a) => a.kind === "image");
-			setAttachments((prev) => prev.filter((a) => a.kind !== "image"));
-
-			const now = Date.now();
-			const optimisticUserMsg: ChatMessage = {
-				id: `temp-user-img-${now}`,
-				role: "user",
-				content: `@image ${trimmed}`,
-				timestamp: now,
-				status: "done",
-				...(pendingImages.length > 0 ? { attachments: pendingImages } : {}),
-			};
-			const loadingAssistantMsg: ChatMessage = {
-				id: `temp-assistant-img-${now + 1}`,
-				role: "assistant",
-				content: lang.t("Generating image..."),
-				timestamp: now + 1,
-				status: "streaming",
-				streamPhase: "thinking",
-			};
-
-			const prevRecordSnapshot = activeSessionRecord;
-			setActiveSessionRecord((prev) => ({
-				...(prev || {
-					id: "draft-new",
-					campaignSlug,
-					title: lang.t("New chat"),
-					createdAt: now,
-					updatedAt: now,
-					model: selectedModel,
-					autoApply,
-					contextSettings,
-					anchor: draftAnchor || liveWorkspaceAnchor,
-					messages: [],
-				}),
-				messages: [
-					...(prev?.messages || []),
-					optimisticUserMsg,
-					loadingAssistantMsg,
-				],
-			}));
-
-			try {
-				const targetChatId =
-					activeSessionRecord?.id && activeSessionRecord.id !== "draft-new"
-						? activeSessionRecord.id
-						: "new";
-
-				const result = await aiApi.generateAiChatImage(campaignSlug, targetChatId, {
-					prompt: trimmed,
-					displayPrompt: `@image ${trimmed}`,
-					modelName: modelName || selectedImageModel,
-					chatModel: selectedModel,
-					autoApply,
-					contextSettings,
-					anchor: contextAnchor.pinned
-						? activeSessionRecord?.anchor || draftAnchor
-						: liveWorkspaceAnchor,
-					language: currentLanguage,
-					attachedImages: pendingImages,
-				});
-				if (!result?.chat) throw new Error(lang.t("Invalid image generator response."));
-
-				const persistedSession = toFrontendSession(result.chat);
-				setActiveSessionRecord(persistedSession);
-				setSessions((prev) =>
-					upsertSummaryList(prev, toSummaryFromSession(persistedSession)),
-				);
-				runtime.publishSyncEvent({
-					resource: "images",
-					campaignSlug: isBestiaryScope ? "general" : campaignSlug,
-				});
-			} catch (error) {
-				setActiveSessionRecord(prevRecordSnapshot);
-				if (previousDraft !== null) {
-					setInputValue(previousDraft);
-				}
-				setIsImageMode(true);
-				setImageModeAction("generate");
-				if (pendingImages.length > 0) {
-					setAttachments((prev) => [...pendingImages, ...prev]);
-				}
-				if (isMissingApiKeyError(error)) {
-					setIsApiKeyMissing(true);
-				}
-				setErrorMessage(
-					getErrorMessage(error, lang.t("Failed to generate image.")),
-				);
-			} finally {
-				setIsSending(false);
-			}
+			await startJob({
+				image: true,
+				prompt: trimmed,
+				displayPrompt: `@image ${trimmed}`,
+				modelName: modelName || selectedImageModel,
+				chatModel: selectedModel,
+				autoApply,
+				contextSettings,
+				anchor: contextAnchor.pinned
+					? activeSessionRecord?.anchor || draftAnchor
+					: liveWorkspaceAnchor,
+				language: currentLanguage,
+				attachedImages: attachments.filter(a => a.kind === "image"),
+			}, trimmed === inputValue.trim());
 		},
 		[
 			campaignSlug,
-			isBestiaryScope,
+			startJob,
 			isSending,
 			attachments,
 			activeSessionRecord,
@@ -1487,8 +1334,6 @@ export function useAiChatState({
 		setIsImageMode(false);
 		await sendMessage(prefixedPrompt, {
 			clearDraft: true,
-			restoreDraft: inputValue,
-			restoreImageMode: true,
 		});
 	}, [
 		isSending,
@@ -1834,7 +1679,11 @@ export function useAiChatState({
 		campaignSlug,
 		isBestiaryScope,
 		workspaceContext,
-		sessions,
+		sessions: sessions.map(session => ({
+			...session, jobStatus: jobs.find(j => j.chatId === session.id)?.status, unread: unread.has(session.id),
+		})),
+		unreadCount: unread.size,
+		runningCount: jobs.filter(pending).length,
 		activeSession,
 		activeSessionId: activeSession.id,
 		availableModels,
@@ -1856,7 +1705,7 @@ export function useAiChatState({
 		isSending,
 		isLoadingChats,
 		busyActionIds,
-		errorMessage,
+		errorMessage: errorMessage || (activeJob?.error && lang.t(activeJob.error)) || (activeJob?.status === "interrupted" ? lang.t("Generation interrupted") : null),
 		isApiKeyMissing,
 		isSavingApiKey,
 		isHistoryOpen,

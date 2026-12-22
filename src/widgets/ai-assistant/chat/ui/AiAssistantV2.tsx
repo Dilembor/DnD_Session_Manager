@@ -24,6 +24,7 @@ export default function AiAssistantV2({
 }: AiAssistantV2Props) {
 	const layout = useAiChatLayout();
 	const chatState = useAiChatState({
+		visible: layout.isDesktop ? !layout.isCollapsed : layout.isMobileOpen,
 		campaignTitle,
 		sessionTitle,
 		sceneTitle,
@@ -41,7 +42,7 @@ export default function AiAssistantV2({
 
 	if (isDesktop) {
 		if (isCollapsed) {
-			return <AiCollapsedRailV2 onExpand={expandDesktop} />;
+			return <AiCollapsedRailV2 running={chatState.runningCount} unreadCount={chatState.unreadCount} onExpand={expandDesktop} />;
 		}
 
 		return (
@@ -59,7 +60,7 @@ export default function AiAssistantV2({
 	// Mobile and narrower viewports (<= 1400px)
 	return (
 		<>
-			{!isMobileOpen && <AiFloatingTriggerV2 onClick={openMobile} isOpen={false} />}
+			{!isMobileOpen && <AiFloatingTriggerV2 count={chatState.runningCount + chatState.unreadCount} onClick={openMobile} isOpen={false} />}
 			<AiAssistantModalV2
 				isOpen={isMobileOpen}
 				onClose={closeMobile}

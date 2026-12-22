@@ -728,6 +728,7 @@ export function createAiChatCommands({
 	}
 
 	async function sendMessage({
+		beginCommit,
 		campaignSlug,
 		chatId,
 		payload = {},
@@ -737,6 +738,7 @@ export function createAiChatCommands({
 		campaignSlug: string;
 		chatId: string;
 		payload?: AnyRecord;
+		beginCommit?: () => Promise<boolean>;
 		onStreamEvent?: ((event: AnyRecord) => void) | null;
 		signal?: AbortSignal | null;
 	}) {
@@ -1248,6 +1250,7 @@ export function createAiChatCommands({
 
 			const mismatch = choice && choice.kind !== "ambiguous" && parsed.actions.length > 0
 				&& !usesCreatureChoice(parsed.actions, choice);
+			const unchanged = await beginCommit?.() ?? true;
 			const actionResult = await prepareChatActionCards(
 				{
 					storage,
@@ -1268,8 +1271,8 @@ export function createAiChatCommands({
 					modelName: selectedModel,
 					language: responseLanguage,
 					simplifiedNotes,
-					autoApply: Boolean(effectiveAutoApply),
-					mutationPermission: effectiveContextSettings.mutationPermission as
+					autoApply: unchanged && Boolean(effectiveAutoApply),
+					mutationPermission: !unchanged ? "diff_only" : effectiveContextSettings.mutationPermission as
 						| string
 						| undefined,
 					mentionCandidateNames: allMentionCandidates,
@@ -1430,12 +1433,14 @@ export function createAiChatCommands({
 	}
 
 	async function generateImage({
+		beginCommit,
 		campaignSlug,
 		chatId,
 		payload = {},
 	}: {
 		campaignSlug: string;
 		chatId: string;
+		beginCommit?: () => Promise<boolean>;
 		payload?: AnyRecord;
 	}) {
 		if (!isApiKeyConfigured()) {
@@ -1507,6 +1512,7 @@ export function createAiChatCommands({
 			attachmentParts,
 		});
 
+		await beginCommit?.();
 		const imageBuffer = Buffer.from(String(result?.data || ""), "base64");
 		if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) {
 			throw createHttpError("Generated image is empty or too large.", 500);

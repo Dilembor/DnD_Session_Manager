@@ -90,7 +90,10 @@ export default function AiChatHistoryDropdownV2({
 					sessions.map((session) => {
 						const isActive = session.id === activeSessionId;
 						const count = session.userMessageCount ?? 0;
-						const displayTitle = getLocalizedChatTitle(session);
+						const busy = session.jobStatus === "running" || session.jobStatus === "queued";
+						const badge = session.jobStatus === "running" ? "◌ " : session.jobStatus === "queued" ? "⏳ "
+							: session.jobStatus === "failed" || session.jobStatus === "interrupted" ? "⚠ " : session.unread ? "🔵 " : "";
+						const displayTitle = badge + getLocalizedChatTitle(session);
 						return (
 							<div
 								key={session.id}
@@ -119,6 +122,7 @@ export default function AiChatHistoryDropdownV2({
 
 								<button
 									type="button"
+									disabled={busy}
 									className="AiChatHistoryDropdownV2__deleteBtn"
 									onClick={(e) => {
 										e.stopPropagation();
