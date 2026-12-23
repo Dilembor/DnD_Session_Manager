@@ -1,3 +1,7 @@
+import { createPortal } from "react-dom";
+import { lang } from "../../../../shared/lib/index.js";
+import { Notification } from "../../../../shared/ui/index.js";
+import { getLocalizedChatTitle } from "../model/aiChatLocalization.ts";
 import "../../../../assets/components/AiAssistantV2.css";
 import type { AiResponseModalComponent } from "../../../../features/ai/ui/index.js";
 import { useAiChatLayout } from "../model/useAiChatLayout.ts";
@@ -40,34 +44,55 @@ export default function AiAssistantV2({
 		closeMobile,
 	} = layout;
 
-	if (isDesktop) {
-		if (isCollapsed) {
-			return <AiCollapsedRailV2 running={chatState.runningCount} unreadCount={chatState.unreadCount} onExpand={expandDesktop} />;
-		}
+	const { notification, dismissNotification } = chatState;
+	const target = chatState.sessions.find(session => session.id === notification?.chatId);
+	const toast = notification && target && createPortal(
+		<Notification
+			key={notification.id}
+			duration={7000}
+			onClose={dismissNotification}
+			onClick={() => {
+				dismissNotification();
+				if (isDesktop) expandDesktop();
+				else openMobile();
+				void chatState.selectSession(target.id);
+			}}
+			message={<>
+				<strong>{lang.t("AI reply ready")} →</strong>
+				<span>{getLocalizedChatTitle(target)}</span>
+			</>}
+		/>,
+		document.body,
+	);
 
-		return (
-			<aside className="AiAssistantSidebarV2">
-				<AiAssistantPanelV2
-					state={chatState}
-					onClose={collapseDesktop}
-					onOpenBestiaryCreature={onOpenBestiaryCreature}
-					ResponseModal={ResponseModal}
-				/>
-			</aside>
-		);
-	}
-
-	// Mobile and narrower viewports (<= 1400px)
 	return (
 		<>
-			{!isMobileOpen && <AiFloatingTriggerV2 count={chatState.runningCount + chatState.unreadCount} onClick={openMobile} isOpen={false} />}
-			<AiAssistantModalV2
-				isOpen={isMobileOpen}
-				onClose={closeMobile}
-				state={chatState}
-				onOpenBestiaryCreature={onOpenBestiaryCreature}
-				ResponseModal={ResponseModal}
-			/>
+			{toast}
+			{isDesktop ? (
+				isCollapsed ? (
+					<AiCollapsedRailV2 running={chatState.runningCount} unreadCount={chatState.unreadCount} onExpand={expandDesktop} />
+				) : (
+					<aside className="AiAssistantSidebarV2">
+						<AiAssistantPanelV2
+							state={chatState}
+							onClose={collapseDesktop}
+							onOpenBestiaryCreature={onOpenBestiaryCreature}
+							ResponseModal={ResponseModal}
+						/>
+					</aside>
+				)
+			) : (
+				<>
+					{!isMobileOpen && <AiFloatingTriggerV2 count={chatState.runningCount + chatState.unreadCount} onClick={openMobile} isOpen={false} />}
+					<AiAssistantModalV2
+						isOpen={isMobileOpen}
+						onClose={closeMobile}
+						state={chatState}
+						onOpenBestiaryCreature={onOpenBestiaryCreature}
+						ResponseModal={ResponseModal}
+					/>
+				</>
+			)}
 		</>
 	);
 }

@@ -339,6 +339,9 @@ export function useAiChatState({
 	);
 
 	// Request & API key states
+	const observed = useRef(new Set<string>());
+	const [notifications, setNotifications] = useState<{ id: string; chatId: string; scope: string }[]>([]);
+	const dismissNotification = useCallback(() => setNotifications(queue => queue.slice(1)), []);
 	const processed = useRef(new Set<string>());
 	const stopDuringStart = useRef(false);
 	const [starting, setStarting] = useState(false);
@@ -425,6 +428,7 @@ export function useAiChatState({
 	useEffect(() => {
 		let cancelled = false;
 		processed.current.clear();
+		setNotifications([]);
 		setUnread(new Set());
 		setJobs([]);
 		setActiveSessionRecord(null);
@@ -814,6 +818,7 @@ export function useAiChatState({
 				const nextSummaries = await aiApi.deleteAiChat(campaignSlug, chatId);
 				const mappedSummaries = (Array.isArray(nextSummaries) ? nextSummaries : []) as AiChatSessionSummary[];
 				setSessions(mappedSummaries);
+				setNotifications(queue => queue.filter(item => item.chatId !== chatId));
 				if (activeSessionRecord?.id === chatId) {
 					setCompactContextFeedback(null);
 					if (mappedSummaries.length > 0) {
@@ -993,7 +998,6 @@ export function useAiChatState({
 		let disposed = false;
 		if (starting) return;
 		let latest: Job[] = [];
-		const observed = new Set<string>();
 		let retry: number | undefined;
 		const loading = new Set<string>();
 		function update(list: Job[]) {
@@ -1004,9 +1008,9 @@ export function useAiChatState({
 				return previous.find(old => old.id === job.id && pending(old)) ?? job;
 			}));
 			for (const job of list) {
-				if (pending(job)) observed.add(job.id);
+				if (pending(job)) observed.current.add(job.id);
 				if (pending(job) || processed.current.has(job.id) || loading.has(job.id)) continue;
-				if (!observed.has(job.id) && !submitted.current.has(job.id) && localStorage.getItem("ai-read:" + job.chatId) === job.id) continue;
+				if (!observed.current.has(job.id) && !submitted.current.has(job.id) && localStorage.getItem("ai-read:" + job.chatId) === job.id) continue;
 				loading.add(job.id);
 				void refresh(job).catch(() => {
 					if (disposed) return;
@@ -1019,6 +1023,7 @@ export function useAiChatState({
 			const record = await aiApi.getAiChat(campaignSlug, job.chatId);
 			if (disposed || !latest.some(item => item.id === job.id)) return;
 			processed.current.add(job.id);
+			const wasPending = observed.current.delete(job.id);
 			setJobs(prev => prev.map(item => item.id === job.id ? job : item));
 			if (!record) return;
 			const session = toFrontendSession(record);
@@ -1040,6 +1045,9 @@ export function useAiChatState({
 			}
 			if ((!view.visible || view.id !== job.chatId) && job.status !== "cancelled" && localStorage.getItem("ai-read:" + job.chatId) !== job.id) {
 				setUnread(prev => new Set(prev).add(job.chatId));
+				if (wasPending && job.status === "completed") {
+					setNotifications(queue => [...queue, { id: job.id, chatId: job.chatId, scope: campaignSlug }]);
+				}
 			}
 			if (job.applied) {
 				view.runtime.requestCampaignReload();
@@ -1060,6 +1068,7 @@ export function useAiChatState({
 			localStorage.setItem("ai-read:" + activeJob.chatId, activeJob.id);
 		}
 		if (visible && activeSessionRecord && unread.has(activeSessionRecord.id)) {
+			setNotifications(queue => queue.filter(item => item.chatId !== activeSessionRecord.id));
 			setUnread(prev => { const next = new Set(prev); next.delete(activeSessionRecord.id); return next; });
 		}
 	}, [visible, activeJob, activeSessionRecord, unread]);
@@ -1101,6 +1110,7 @@ export function useAiChatState({
 			if (stopDuringStart.current) return;
 			const job = await aiApi.startJob(campaignSlug, chat.id, payload);
 			if (!job) throw new Error(lang.t("Invalid server response."));
+			observed.current.add(job.id);
 			if (stopDuringStart.current) {
 				await stopJob(job);
 				return;
@@ -1717,6 +1727,8 @@ export function useAiChatState({
 		sessions: sessions.map(session => ({
 			...session, jobStatus: jobs.find(j => j.chatId === session.id)?.status, unread: unread.has(session.id),
 		})),
+		notification: notifications[0]?.scope === campaignSlug ? notifications[0] : undefined,
+		dismissNotification,
 		unreadCount: unread.size,
 		runningCount: jobs.filter(pending).length,
 		activeSession,

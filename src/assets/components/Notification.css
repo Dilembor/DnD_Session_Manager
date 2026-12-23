@@ -24,3 +24,33 @@
 		opacity: 1;
 	}
 }
+
+.Notification--action {
+	pointer-events: auto;
+	padding: 0;
+	max-width: min(340px, calc(100vw - var(--space-4) * 2));
+}
+
+.Notification--action > button {
+	display: grid;
+	gap: 4px;
+	max-width: 100%;
+	padding: var(--space-3) var(--space-4);
+	background: transparent;
+	border: 0;
+	border-radius: inherit;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.Notification--action > button:hover {
+	background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.Notification--action > button > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
