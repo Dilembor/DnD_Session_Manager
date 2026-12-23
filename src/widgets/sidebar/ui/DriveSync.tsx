@@ -92,7 +92,7 @@ export default function DriveSync() {
   <Button disabled={locked||!client||!secret} onClick={login}>Sign in with Google</Button>
  </>}
  {status.exitError && <div role="alert">Previous exit sync failed: {status.exitError}</div>}
- <div role="status">{status.busy?"Syncing...":busy?"Working…":error||(status.dirty && !status.failed && !status.changed && !status.message?.startsWith("Backup restored") ? label : status.message)}</div>
+ <div role="status">{status.busy?"Syncing...":busy?"Working…":error||(status.dirty && !status.failed && !status.message?.startsWith("Backup restored") ? label : status.message)}</div>
  <Button variant="ghost" onClick={()=>dialog.current?.close()}>Close</Button>
  </dialog></>;
 }

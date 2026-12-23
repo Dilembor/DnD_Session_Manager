@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+export const syncImageReader = new AsyncLocalStorage<(file: string) => Promise<string>>();
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
@@ -635,10 +637,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				}
 				if (!entry.isFile()) continue;
 				const relPath = path.relative(root, fullPath).split(path.sep).join("/");
-				const buf = await fs.readFile(fullPath);
+				const reader = syncImageReader.getStore();
 				files.push({
 					relativePath: relPath,
-					base64: buf.toString("base64"),
+					base64: reader ? await reader(fullPath) : (await fs.readFile(fullPath)).toString("base64"),
 				});
 			}
 		}

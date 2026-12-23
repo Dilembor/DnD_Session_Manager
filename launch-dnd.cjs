@@ -5,29 +5,15 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const url = 'http://localhost:5000/';
 async function ready() {
-  let response;
   try {
-    response = await fetch(url, {signal: AbortSignal.timeout(2000)});
-  } catch (error) {
-    if (error.cause?.code === 'ECONNREFUSED' || error.cause?.errors?.every(item => item.code === 'ECONNREFUSED')) return false;
+    const response=await fetch(url+'api/dnd-ready',{signal:AbortSignal.timeout(3000)});
+    if(response.ok && (await response.json().catch(()=>null))?.engine==="sqlite-sync-4") return true;
+    throw Object.assign(Error('Different DnD server is running.'), {exitCode:42});
+  } catch(error) {
+    if(error.cause?.code==='ECONNREFUSED' || error.cause?.errors?.every(e=>e.code==='ECONNREFUSED')) return false;
+    if(error.name==='TimeoutError' || error.cause?.code==='ECONNRESET') return null;
     throw error;
   }
-  if (!response.ok || !(await response.text()).includes('DnD Session Manager')) {
-    throw Error('Port 5000 is busy.');
-  }
-  const drive = await fetch(url + 'api/drive/status', {
-    method: 'POST',
-    headers: { Origin: new URL(url).origin, 'X-DnD': '1' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(5000)
-  });
-  if (drive.status === 404) {
-    throw Object.assign(Error('Running server lacks Google Drive support.'), { exitCode: 42 });
-  }
-  if (!drive.ok || (await drive.json()).engine !== "sqlite-sync-3") {
-    throw Object.assign(Error('Different DnD server is running.'), {exitCode:42});
-  }
-  return true;
 }
 async function main() {
   const chrome = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
@@ -35,15 +21,19 @@ async function main() {
   if (!chrome) throw Error('Google Chrome was not found.');
   let server;
   try {
-    if (!await ready()) {
+    const initial=await ready();
+    if (initial===false) {
       server = spawn(process.execPath, ['server/server.ts'], {
         cwd: __dirname, windowsHide: true, stdio: 'ignore', env: {...process.env, PORT: '5000', DND_TAB_LAUNCH: '1'}
       });
-      for (let attempt = 0; attempt < 80 && !await ready(); attempt++) {
-        if (server.exitCode !== null) throw Error('Server failed to start.');
+    }
+    if(!initial) {
+      const end=Date.now()+90000;
+      while(!await ready()) {
+        if(server && server.exitCode!==null) throw Error('Server failed to start.');
+        if(Date.now()>end) throw Error('Local HTTP server unavailable after 90 seconds.');
         await delay(250);
       }
-      if (!await ready()) throw Error('Server startup timed out.');
     }
     const browser = spawn(chrome, [url], {stdio: 'ignore', detached: true});
     await once(browser, 'spawn');

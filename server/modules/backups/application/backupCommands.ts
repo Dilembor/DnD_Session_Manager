@@ -199,6 +199,17 @@ export function createBackupCommands(
 		}
 	}
 
+	async function allPayload() {
+		const [campaigns, applicationData] = await snapshot(async () => {
+			const slugs = await repository.listCampaignSlugs();
+			return Promise.all([
+				Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
+				repository.exportApplicationDataArchiveBundle(slugs),
+			]);
+		});
+		return buildArchivePayload("all", campaigns, now(), applicationData);
+	}
+
 	return {
 		exportAll() {
 			return snapshot(async () => {
@@ -206,18 +217,9 @@ export function createBackupCommands(
 				return Promise.all(slugs.map(repository.exportCampaignBundle));
 			});
 		},
+		exportSyncPayload: allPayload,
 		async exportAllArchive() {
-			const [campaigns, applicationData] = await snapshot(async () => {
-				const slugs = await repository.listCampaignSlugs();
-				return Promise.all([
-					Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
-					repository.exportApplicationDataArchiveBundle(slugs),
-				]);
-			});
-			return createDownload(
-				buildArchivePayload("all", campaigns, now(), applicationData),
-				`prm-full-backup-${date()}.prma.gz`,
-			);
+			return createDownload(await allPayload(), `prm-full-backup-${date()}.prma.gz`);
 		},
 		async exportCampaignArchive({ slug }: { slug: string }) {
 			const campaign = await snapshot(() => repository.exportCampaignArchiveBundle(slug));
