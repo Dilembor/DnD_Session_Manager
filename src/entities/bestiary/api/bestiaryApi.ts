@@ -28,6 +28,7 @@ function withNoCache(options: RequestInit): RequestInit {
 }
 
 export const bestiaryApi = {
+ searchByName:(name:string,signal:AbortSignal)=>request<BestiaryMonster[]>("/bestiary/search?name="+encodeURIComponent(name),{signal}),
 	resolveReferences: (refs: BestiaryRef[], signal?: AbortSignal) =>
 		request<(BestiaryMonster | null)[]>("/bestiary/resolve-references", {
 			method: "POST",

@@ -461,7 +461,9 @@ export default function Sidebar({
 		}
 	};
 
-	const isSidebarExpanded =
+	const [folded,fold]=useState(()=>localStorage.getItem("notebook.folded")==="1");
+ const toggleNotebook=()=>{localStorage.setItem("notebook.folded",folded?"0":"1");fold(!folded)};
+ const isSidebarExpanded =
 		isSidebarHovered ||
 		isSidebarPinnedOpen ||
 		isSidebarFocusExpanded ||
@@ -469,7 +471,8 @@ export default function Sidebar({
 
 	return (
 		<>
-			<aside
+			<button className={"notebookToggle"+(folded?" folded":"")} aria-expanded={!folded} title={folded?"Show Session notebook":"Hide Session notebook"} onClick={toggleNotebook}>{folded?"\u203a":"\u2039"}</button>
+ <aside
 				ref={asideRef}
 				className={getSidebarClassName(isSidebarExpanded, isMobileOpen)}
 				onPointerEnter={handleSidebarPointerEnter}

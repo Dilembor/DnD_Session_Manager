@@ -6618,7 +6618,7 @@ await run(
 				"<EncounterCurrentHpInput",
 				"maxHp={rowStats.maxHp}",
 				"<EncounterMaxHpInput",
-				'{lang.t("AC")} {rowStats.ac}',
+				'aria-label="Armor class"', 'placeholder={String(rowStats.ac)}',
 				"function EncounterCurrentHpInput({",
 				'type="text"',
 				"getEncounterHpInputDisplay(hpDrafts[instanceId], monster.currentHp)",
@@ -7495,6 +7495,30 @@ await run("Phase 207 isolates Encounter character modal in page model", async ()
 	assertSourceTokensInOrder(hook, ["export function useEncounterCharacterModal", "onUpdate(instanceId, nextCharacter);", 'participantType: "character"', "instanceId", "return { value, open, close, getOnChange }"], "Encounter page-model character modal");
 });
 
+await run("DM screen keeps copies independent and advances optional phases", async () => {
+ const {initial,place,step,resources,fits}=await import("../src/pages/encounter/model/board.ts");
+ const goblin={name:"Goblin",legendary:[{}],trait:[{name:"Legendary Resistance (3/Day)"}]};
+ const b=place(initial,[goblin,{...goblin,name:"Goblin #2"}]);
+ assert.equal(b.tiles.length,1);
+ assert.equal(b.cols*b.rows,8);
+ assert.equal(fits(b,{...b.tiles[0],id:"second"}),false);
+ b.resources={a:resources(goblin),b:resources(goblin)};
+ b.resources.a[0].left=0;
+ b.resources.a[1].left=1;
+ assert.equal(b.resources.b[0].left,3);
+ b.phases=[...initial.phases,{id:"lava",name:"Volcano",start:2,every:0}];
+ const dm=step(b,1);
+ assert.equal(dm.active,"dm");
+ assert.deepEqual(dm.resources.a.map(x=>x.left),[3,1]);
+ const second=step(step(dm,1),1);
+ assert.equal(second.round,2);
+ assert.equal(second.active,"p1");
+ const lava=step(step(step(second,1),1),1);
+ assert.equal(lava.active,"lava");
+ assert.equal(step(lava,-1).active,"p2");
+ assert.equal(step(lava,1).round,3);
+});
+
 await run("Phase 208 isolates Encounter display settings in page model", async () => {
 	const [page, hook, entry, types] = await Promise.all([
 		getEncounterPageCompositionSource(),
@@ -8147,11 +8171,11 @@ await run(
 				'onClick={() => onDisplayMode("single")}',
 				'variant={displayMode === "grid" ? "primary" : "ghost"}',
 				'onClick={() => onDisplayMode("grid")}',
-				"disabled={displayedMonsterCount === 1}",
+				'aria-label={`${lang.t("All")} (${displayedMonsterCount})`}',
 				"function EncounterGridColumnControls({",
 				'if (displayMode !== "grid") return null;',
-				'"EncounterView__gridColumnsSwitch"',
-				"[1, 2, 3, 4].map((columns) => (",
+				'<details className="dmLayout">',
+				'["Columns","Rows"].map((name,i)=>',
 				"function EncounterHistoryControls({",
 				"disabled={!view.canUndo || view.isSaving || view.isHistoryRestoring}",
 				"title={view.undoLabel}",
@@ -54730,7 +54754,7 @@ await run(
 	"realtime classifies mutation routes and excludes the source client",
 	() => {
 		const server = new EventEmitter();
-		setupRealtime(server);
+		setupRealtime(server, {markDirty() {}, awaitingGoogle: () => false, start: async () => {}});
 		const source = connectRealtimeTestClient(server, "source");
 		const target = connectRealtimeTestClient(server, "target");
 		const initialSourcePayloads = getRealtimePayloads(source).length;
@@ -54840,7 +54864,7 @@ await run(
 
 await run("realtime middleware gates notifications after response finish", () => {
 	const server = new EventEmitter();
-	setupRealtime(server);
+	setupRealtime(server, {markDirty() {}, awaitingGoogle: () => false, start: async () => {}});
 	const target = connectRealtimeTestClient(server, "gate-target");
 	const initialPayloads = getRealtimePayloads(target).length;
 	const request = (method, originalUrl, url = originalUrl) => ({

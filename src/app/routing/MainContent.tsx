@@ -165,6 +165,7 @@ export default function MainContent() {
 		<Routes>
 			<Route path="/" element={<EmptyState showAssistant />} />
 			<Route element={<MainContentLayout />}>
+<Route path="/dm-screen" element={<EncounterPageRuntimeHost><EncounterPage/></EncounterPageRuntimeHost>}/>
 				<Route path="/campaign/:slug" element={<CampaignRoute />} />
 				<Route
 					path="/campaign/:slug/session/:fileName"

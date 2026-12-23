@@ -1,0 +1,616 @@
+.dmBoard {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+	color: var(--text);
+	background: var(--bg);
+	font-size: 13px;
+}
+.dmBoard > .Panel__header {
+	padding: 8px 14px;
+	background: var(--panel);
+}
+.dmWorkspace {
+	flex: 1;
+	display: flex;
+	min-height: 0;
+	gap: 8px;
+	padding: 8px;
+}
+.dmWorkspace > aside {
+	width: 268px;
+	flex-shrink: 0;
+	min-height: 0;
+}
+.dmBoard .EncounterParticipantList {
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 0 4px 0 0;
+	max-height: none;
+	gap: 5px;
+}
+.dmBoard .EncounterParticipantList__actions {
+	margin: 0;
+	gap: 4px;
+	display: grid;
+}
+.dmBoard .EncounterParticipantList__addButton {
+	padding: 4px;
+	font-size: 12px;
+	min-height: 28px;
+}
+.dmBoard .EncounterMonsterRow {
+	padding: 7px;
+}
+.dmCustom .EncounterMonsterRow__initiative {
+	display: none;
+}
+.dmBoard .EncounterView__turnBar {
+	margin: 0;
+	gap: 6px;
+	padding: 5px 12px;
+	border-radius: 0;
+	font-size: 12px;
+}
+.dmBoard .EncounterView__turnBarActions {
+	flex-wrap: wrap;
+	gap: 3px;
+}
+.dmBoard .EncounterView__turnBarActions button {
+	padding: 3px 6px;
+	font-size: 12px;
+	min-height: 26px;
+}
+.dmGrid {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	overflow: auto;
+	gap: 6px;
+}
+.dmTile,
+.dmEmpty {
+	min-width: 0;
+	min-height: 0;
+	border-radius: 8px;
+	border: 1px solid var(--border);
+	background: var(--panel);
+	overflow: hidden;
+}
+.dmTile {
+	display: flex;
+	flex-direction: column;
+}
+.dmTile:focus-within,
+.dmTile:has(.is_focused) {
+	border-color: var(--accent);
+}
+.dmEmpty {
+	color: var(--muted);
+	font: 300 48px/1 var(--font-heading);
+	border-style: dashed;
+	cursor: pointer;
+	background: color-mix(in srgb, var(--panel) 72%, transparent);
+}
+.dmEmpty:hover {
+	color: var(--accent);
+	border-color: currentColor;
+	background: var(--panel-2);
+}
+.dmLine,
+.dmPhases,
+.dmResources,
+.dmForm {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+.dmTools,
+.dmPhases {
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+	padding: 6px 12px;
+	gap: 8px;
+}
+.dmTools label {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+.dmTools input[type="checkbox"] {
+	accent-color: var(--accent);
+}
+.dmTools input[type="number"] {
+	width: 55px;
+}
+.dmLine button,
+.dmForm button,
+.dmExit,
+.dmAdd,
+.dmForm input,
+.dmForm select,
+.dmForm textarea,
+.dmNote textarea,
+.dmNote input,
+.dmTools input[type="number"] {
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	color: var(--text);
+	background: var(--panel-2);
+	font: inherit;
+	padding: 5px 8px;
+}
+.dmLine button,
+.dmForm button,
+.dmExit,
+.dmAdd {
+	cursor: pointer;
+	font-size: 12px;
+}
+.dmLine button:hover,
+.dmForm button:hover,
+.dmLine button[aria-pressed="true"] {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.dmLine button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.dmLine .dmActive,
+.dmForm .dmActive {
+	background: color-mix(in srgb, var(--accent) 17%, var(--panel));
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.dmHandle {
+	padding: 3px 5px;
+	border-bottom: 1px solid var(--border);
+	background: var(--panel-2);
+	flex-wrap: nowrap;
+	gap: 1px;
+	min-height: 27px;
+}
+.dmHandle[draggable="true"] {
+	cursor: grab;
+}
+.dmHandle strong {
+	flex: 1;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	font-size: 12px;
+}
+.dmHandle button {
+	font-size: 15px;
+	padding: 0 5px;
+	border: 0;
+	background: none;
+	color: var(--muted);
+}
+.dmScroll {
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	min-height: 0;
+}
+.dmEmbedded {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	padding: 6px;
+	gap: 6px;
+}
+.dmEmbedded .EncounterParticipantList {
+	flex: 1;
+	min-height: 100px;
+}
+.dmEmbedded .dmPhases {
+	padding: 3px;
+}
+.dmResources {
+	gap: 3px;
+	margin: 0 5px 5px;
+	font-size: 11px;
+}
+.dmResources .dmLine {
+	width: 100%;
+	gap: 3px;
+}
+.dmResources button {
+	padding: 1px 5px;
+	font-size: 11px;
+}
+.dmResources .dmLabel,
+.dmResources .dmAdd {
+	border: 0;
+	background: none;
+	color: var(--accent);
+	text-align: left;
+}
+.dmResources .dmLabel {
+	flex: 1;
+}
+.dmForm {
+	align-items: stretch;
+	flex-direction: column;
+	gap: 12px;
+	width: min(440px, 80vw);
+	margin: 12px auto;
+	color: var(--text);
+}
+.dmForm label {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+}
+.dmForm textarea,
+.dmNote textarea {
+	min-height: 110px;
+	resize: vertical;
+}
+.dmNote {
+	padding: 10px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: 1.5;
+}
+.dmNote textarea,
+.dmNote input {
+	display: block;
+	width: 100%;
+	margin: 8px 0;
+}
+.dmDescription {
+	white-space: pre-wrap;
+	max-height: 85px;
+	overflow: auto;
+}
+.dmNotice {
+	position: fixed;
+	top: 10px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 12px;
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid var(--accent);
+	z-index: 99999;
+	border-radius: 8px;
+}
+.App:has(.dmNoBook),
+.App:has(.dmFocus) {
+	margin-left: 0 !important;
+}
+.App:has(.dmNoBook) .Sidebar,
+.App:has(.dmFocus) .Sidebar,
+.App:has(.dmFocus) .AiAssistantPanelV2 {
+	display: none !important;
+}
+.dmFocus {
+	position: fixed;
+	inset: 0;
+	z-index: 1150;
+}
+.dmExit {
+	position: absolute;
+	bottom: 12px;
+	left: 12px;
+	z-index: 2;
+}
+.dmTile .EncounterView__detailView,
+.dmTile .EncounterView__gridItem,
+.dmTile .EncounterView__monsterCard,
+.dmTile .MonsterStatBlock {
+	width: 100%;
+	height: auto;
+	min-width: 0;
+	max-height: none;
+	border: 0;
+	padding: 0;
+	overflow: visible;
+	margin: 0;
+}
+.dmTile .EncounterView__grid {
+	display: block;
+}
+.dmTile .MonsterStatBlock {
+	--monster-token-size: 34px !important;
+	padding: 7px;
+	font-size: 12px;
+	line-height: 1.4;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__header {
+	display: grid;
+	grid-template-columns: 36px minmax(0, 1fr);
+	gap: 5px;
+	margin: 0 0 5px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__header__details {
+	display: contents;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__token_wrapper,
+.dmTile .MonsterStatBlock .MonsterStatBlock__tokenDragProxy,
+.dmTile .MonsterStatBlock .MonsterStatBlock__token {
+	width: 34px !important;
+	height: 34px !important;
+	min-height: 0;
+	min-width: 0;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__replaceTokenButton {
+	font-size: 0;
+	padding: 0;
+	min-height: 0;
+	height: 7px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__name {
+	font-size: 15px;
+	line-height: 1.15;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__nameRow {
+	gap: 3px;
+	flex-wrap: wrap;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__metaLine {
+	margin: 0;
+	font-size: 11px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__metaLine ~ .MonsterStatBlock__metaLine,
+.dmTile .EncounterView__monsterConditions,
+.dmTile .EncounterView__bestiaryBadge {
+	display: none;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__stats__wrap {
+	grid-column: 1/-1;
+	display: block;
+	margin: 0;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px 9px;
+	margin: 0;
+	padding: 5px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__properties {
+	padding: 4px;
+	margin: 3px 0;
+	line-height: 1.25;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__abilities {
+	gap: 2px;
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	margin: 4px 0;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__ability_box {
+	padding: 3px 0;
+	min-width: 0;
+	gap: 0;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__abilityModifier {
+	font-size: 13px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__section,
+.dmTile .MonsterStatBlock .MonsterStatBlock__action {
+	margin: 6px 0;
+}
+@media (max-width: 760px) {
+	.dmWorkspace > aside {
+		width: 225px;
+	}
+	.dmWorkspace {
+		overflow: auto;
+	}
+	.dmGrid {
+		min-width: 230px;
+	}
+	.dmBoard .EncounterView__metrics {
+		display: none;
+	}
+	.dmBoard {
+		overflow: auto;
+	}
+}
+
+.dmTile .MonsterStatBlock .MonsterStatBlock__stats {
+	flex-direction: row;
+	align-items: center;
+}
+.dmImage {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__editButton {
+	font-size: 0;
+	gap: 0;
+	min-width: 0;
+	border: 0;
+	padding: 3px;
+}
+.dmBoard .EncounterMonsterRow__ac input {
+	width: 32px;
+	background: none;
+	color: inherit;
+	border: none;
+	font: inherit;
+	text-align: center;
+	appearance: textfield;
+}
+.dmBoard .EncounterMonsterRow__ac input::-webkit-inner-spin-button {
+	appearance: none;
+}
+.dmBoard .EncounterMonsterRow__stats {
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.dmBoard .dmResources {
+	margin: 0;
+}
+.dmBoard .dmResources .dmLine {
+	flex-wrap: nowrap;
+}
+.dmBoard .dmResources .dmLabel {
+	overflow-wrap: anywhere;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__metaLine {
+	white-space: normal;
+}
+.dmBoard .EncounterMonsterRow__content {
+	min-width: 0;
+}
+.dmBoard .dmTools {
+	flex-shrink: 0;
+}
+.dmFocus .dmScroll {
+	scrollbar-gutter: stable;
+}
+body:has(.dmFocus) .AiFloatingTriggerV2,
+body:has(.dmFocus) .AiAssistantSidebarV2 {
+	display: none !important;
+}
+
+.dmTile {
+	position: relative;
+}
+.dmTile .dmHandle {
+	position: absolute;
+	z-index: 5;
+	top: 2px;
+	right: 5px;
+	min-height: 0;
+	height: 19px;
+	padding: 0 1px;
+	border: 0;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--panel) 86%, transparent);
+	opacity: 0.55;
+	gap: 0;
+}
+.dmTile .dmHandle[hidden],
+.dmTile .dmHandle:empty {
+	display: none;
+}
+.dmTile .dmHandle:hover,
+.dmTile .dmHandle:focus-within {
+	opacity: 1;
+}
+.dmTile .dmHandle button {
+	padding: 0;
+	width: 18px;
+	height: 18px;
+	line-height: 16px;
+	font-size: 14px;
+	color: var(--text);
+}
+.dmTile .dmMove {
+	cursor: grab;
+}
+.dmTile .dmResize {
+	cursor: nwse-resize;
+	touch-action: none;
+}
+
+.dmViewport {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+}
+.dmViewport .dmScroll {
+	height: 100%;
+	scrollbar-gutter: auto;
+	scrollbar-width: none;
+}
+.dmViewport .EncounterParticipantList,
+.dmPlain {
+	scrollbar-width: none;
+}
+.dmThumb {
+	position: absolute;
+	right: 0;
+	width: 6px;
+	border-radius: 5px;
+	background: var(--muted);
+	opacity: 0.45;
+	z-index: 4;
+	touch-action: none;
+	cursor: ns-resize;
+}
+.dmThumb:hover,
+.dmThumb:active {
+	background: var(--accent);
+	opacity: 1;
+	width: 8px;
+}
+.dmPlain {
+	display: block;
+	border: 0;
+	resize: none;
+	width: 100%;
+	height: 100%;
+	padding: 10px 8px;
+	outline-offset: -2px;
+	font: inherit;
+	color: var(--text);
+	background: transparent;
+	line-height: 1.5;
+}
+.dmSearch {
+	width: 100%;
+	padding: 10px;
+	border: 1px solid var(--accent);
+	color: var(--text);
+	background: var(--panel-2);
+	border-radius: 6px;
+}
+.dmHits {
+	display: grid;
+	gap: 3px;
+	max-height: 40vh;
+	overflow: auto;
+}
+.dmHits button {
+	display: flex;
+	align-items: center;
+	text-align: left;
+	justify-content: space-between;
+	gap: 10px;
+}
+.dmHits small {
+	color: var(--muted);
+	text-transform: capitalize;
+}
+.dmEmbedded .dmPhases {
+	padding-right: 50px;
+}
+.dmTile .MonsterStatBlock .MonsterStatBlock__nameRow {
+	padding-right: 48px;
+}
+
+.dmTile .SpellCard {
+	padding: 7px;
+}
+.dmViewport .dmScroll {
+	scrollbar-gutter: auto !important;
+}
+
+.dmBoard.dmFocus>.Panel__header{position:absolute;top:4px;right:6px;padding:0;border:0;z-index:30;background:transparent}
+.dmFocus .EncounterView__header,.dmFocus .EncounterView__metricsTooltipTrigger{display:none!important}
+.dmFocus .EncounterView__headerActionsToggle,.dmFocus .dmExit{width:26px;height:26px;min-height:0;padding:0;opacity:.8}
+.dmFocus .dmExit{top:4px;left:5px;bottom:auto;z-index:30}
+.dmFocus .dmTile:first-child .MonsterStatBlock__header{padding-left:22px}
+.dmFocus .dmWorkspace{padding-top:8px}
+.dmFocus .dmTile.dmCorner .dmHandle{right:30px}
+.dmLayout{position:relative;white-space:nowrap}
+.dmLayout summary{cursor:pointer;color:var(--accent);padding:6px}
+.dmLayout>div{position:absolute;top:100%;right:0;background:var(--panel);padding:10px;border:1px solid var(--border);border-radius:8px;min-width:145px;z-index:40}
+.dmLayout label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px}
+.dmLayout select{color:var(--text);background:var(--panel-2);padding:4px}
+.dmBoard .EncounterView__headerActionsMenu{overflow:visible;z-index:35}

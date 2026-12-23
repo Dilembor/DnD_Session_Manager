@@ -35,6 +35,7 @@ export function useEncounterParticipantSynchronization({
 	);
 
 	useEffect(() => {
+		if (!campaignSlug) return;
 		let active = true;
 		loadParticipantEntitySources(campaignSlug)
 			.then(([characters, npcs]) => {

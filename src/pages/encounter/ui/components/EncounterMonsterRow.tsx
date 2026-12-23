@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useHpWheel } from "../../model/useHpWheel.ts";
 import { classNames, lang, makeDomId } from "../../../../shared/lib/index.js";
 import "../../../../assets/components/EncounterMonsterRow.css";
 import { Button, Icon, Tooltip } from "../../../../shared/ui/index.js";
@@ -8,7 +8,7 @@ import {
 	hasMonsterHpFormula,
 	isEncounterCharacterParticipant,
 } from "../../../../entities/encounter/index.js";
-import { getEncounterMonsterRowStats, resolveEncounterHpInputValue } from "../../model/encounterPagePresentation.ts";
+import { getEncounterMonsterRowStats } from "../../model/encounterPagePresentation.ts";
 import type {
 	EncounterViewModel,
 	EncounterViewParticipant,
@@ -37,6 +37,9 @@ interface EncounterMonsterRowProps {
 	hpDrafts: Record<string, string>;
 	selectedInstanceId?: string;
 	isCurrentTurn?: boolean;
+	trackers?: React.ReactNode;
+	ac?: number;
+	changeAc?:(value:number)=>void;
 	view: EncounterMonsterRowView;
 	onSelect: (monster: EncounterViewParticipant) => void;
 	onHpChange: (instanceId: string, value: string) => void;
@@ -47,7 +50,7 @@ interface EncounterMonsterRowProps {
 
 type EncounterMonsterCombatStatsProps = Pick<
 	EncounterMonsterRowProps,
-	"monster" | "hpDrafts" | "view" | "onHpChange" | "onHpBlur"
+	"ac" | "changeAc" | "monster" | "hpDrafts" | "view" | "onHpChange" | "onHpBlur"
 > & {
 	instanceId: string;
 };
@@ -101,6 +104,7 @@ function EncounterInitiativeInput({
 }
 
 function EncounterMonsterCombatStats({
+	ac,changeAc,
 	monster,
 	instanceId,
 	hpDrafts,
@@ -116,25 +120,13 @@ function EncounterMonsterCombatStats({
 				<span className="muted">/</span>
 				<EncounterMaxHpInput {...{ instanceId, view }} name={String(monster.name || "")} maxHp={rowStats.maxHp} linked={Boolean(monster.bestiaryRef)} disabled={Boolean(monster.bestiaryRef && (monster.bestiaryMissing || monster.hit_points === undefined))} />
 			</div>
-			<div className="EncounterMonsterRow__ac">{lang.t("AC")} {rowStats.ac}</div>
+			<div className="EncounterMonsterRow__ac">{lang.t("AC")} <input aria-label="Armor class" type="number" min={0} placeholder={String(rowStats.ac)} value={ac??""} onClick={e=>e.stopPropagation()} onChange={e=>changeAc?.(e.target.value===""?-1:Math.max(0,+e.target.value))}/></div>
 		</>
 	);
 }
 
 function EncounterCurrentHpInput({ monster, instanceId, hpDrafts, view, onHpChange, onHpBlur, maxHp }: EncounterMonsterCombatStatsProps & { maxHp: string | number }) {
-	const inputRef = useRef<HTMLInputElement>(null);
-	useEffect(() => {
-		const input = inputRef.current;
-		if (!input) return;
-		const handleWheel = (event: WheelEvent) => {
-			if (document.activeElement !== input || event.ctrlKey || !event.deltaY) return;
-			event.preventDefault();
-			const hp = resolveEncounterHpInputValue(input.value, monster.currentHp);
-			onHpChange(instanceId, String(Math.max(0, hp - Math.sign(event.deltaY))));
-		};
-		input.addEventListener("wheel", handleWheel, { passive: false });
-		return () => input.removeEventListener("wheel", handleWheel);
-	}, [instanceId, monster.currentHp, onHpChange]);
+	const inputRef = useHpWheel(instanceId,monster.currentHp,onHpChange);
 
 	return (
 		<input
@@ -282,6 +274,7 @@ export default function EncounterMonsterRow({
 	isDragging,
 	hpDrafts,
 	selectedInstanceId,
+	ac,changeAc,trackers,
 	isCurrentTurn,
 	view,
 	onSelect,
@@ -333,7 +326,7 @@ export default function EncounterMonsterRow({
 					{isCharacter ? (
 						<div className="EncounterMonsterRow__playerBadge">{lang.t("Player")}</div>
 					) : (
-						<EncounterMonsterCombatStats
+						<EncounterMonsterCombatStats ac={ac} changeAc={changeAc}
 							monster={monster}
 							instanceId={instanceId}
 							hpDrafts={hpDrafts}
@@ -355,6 +348,7 @@ export default function EncounterMonsterRow({
 					/>
 				</div>
 				<EncounterConditions monster={monster} instanceId={instanceId} view={view} onAdd={onOpenConditionPicker} />
+				{!isCharacter && trackers}
 			</div>
 		</div>
 	);

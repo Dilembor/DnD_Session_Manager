@@ -50,6 +50,7 @@ export interface InitiativeStats {
 }
 
 export interface EncounterViewModel {
+	updateBoard(board: import("./board.ts").Board, delay?: number): void;
 	encounter: EncounterViewState | null;
 	canUndo: boolean;
 	canRedo: boolean;

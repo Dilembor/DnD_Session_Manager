@@ -860,3 +860,26 @@
     padding: var(--space-3);
     border-radius: var(--radius-md);
 }
+
+.notebookToggle{position:fixed;top:5px;left:calc(var(--sidebar-collapsed) - 28px);z-index:1110;width:24px;height:25px;display:grid;place-content:center;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:21px;cursor:pointer}
+.notebookToggle:hover{color:var(--accent);border-color:var(--accent)}
+.notebookToggle.folded{left:4px}
+.App:has(.notebookToggle.folded){margin-left:31px!important}
+.notebookToggle.folded~.Sidebar,body:has(.dmFocus) .notebookToggle{display:none!important}
+.App:has(.dmFocus){margin-left:0!important}
+.Sidebar .Sidebar__titleText{font-size:16px}
+@media(max-width:767px){.notebookToggle{display:none}.notebookToggle.folded~.Sidebar.Sidebar__mobile_open{display:flex!important}.App:has(.notebookToggle.folded){margin-left:0!important}}
+
+.notebookToggle{left:calc(var(--sidebar-collapsed) - 38px)}
+.App:has(.notebookToggle.folded){margin-left:0!important}
+.notebookToggle.folded,body .AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2{
+ position:fixed!important;top:50%!important;bottom:auto!important;transform:translateY(-50%)!important;
+ width:26px!important;height:32px!important;min-width:0!important;min-height:0!important;padding:0!important;
+ display:grid!important;place-items:center;border-radius:6px!important;
+ background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--border)!important;
+ z-index:1110!important;cursor:pointer;opacity:.8;box-shadow:none!important}
+body .AiCollapsedRailV2{display:contents!important}
+body .AiCollapsedRailV2>:not(button),body .AiFloatingTriggerV2>*{display:none!important}
+body .AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2{right:4px!important;left:auto!important}
+body .AiFloatingTriggerV2:after{content:"\2039";font-size:21px}
+body:has(.dmFocus) :is(.notebookToggle.folded,.AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2){display:none!important}

@@ -63,7 +63,7 @@ export function useEncounterPageDisplayProjection({
 
 	return {
 		encounterParticipants,
-		effectiveDisplayMode,
+		effectiveDisplayMode: (view.encounter?.dmBoard as {single?:boolean})?.single ? effectiveDisplayMode : "grid" as const,
 		effectiveGridColumns,
 		focusMonsterInGrid,
 		focusedMonsterId,

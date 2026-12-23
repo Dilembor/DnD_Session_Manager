@@ -127,9 +127,12 @@ export default function useEncounterView(): EncounterViewModel {
 	} = useEncounterPageRuntime();
 	const sessionId = activeSessionFileName || "";
 	const encounterId = activeEncounterId ?? "";
-	const handleBack = useCallback(
-		() => navigateToSession(campaign.slug, sessionId),
-		[campaign.slug, navigateToSession, sessionId],
+	const scratch=campaign.slug===""&&encounterId==="dm-screen";
+ const draftKey="dm.scratch";
+ const past=useRef<EncounterViewState[]>([]),future=useRef<EncounterViewState[]>([]);
+ const handleBack = useCallback(
+		() => scratch?location.assign("/"):navigateToSession(campaign.slug, sessionId),
+		[campaign.slug, navigateToSession, sessionId,scratch],
 	);
 
 	const [storedEncounter, setEncounter] = useState<EncounterViewState | null>(null);
@@ -195,7 +198,7 @@ export default function useEncounterView(): EncounterViewModel {
 		flush: flushEncounterSave,
 		hasPendingSave,
 		isSaving,
-		scheduleSave: saveEncounterState,
+		scheduleSave: saveSessionEncounter,
 	} = useEncounterPersistence({
 		campaignSlug: campaign.slug,
 		sessionId,
@@ -214,7 +217,7 @@ export default function useEncounterView(): EncounterViewModel {
 
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (document.querySelector(".Modal__overlay")) return;
+			if (document.querySelector(".Modal__overlay") || (e.key==="Escape" && document.querySelector(".dmFocus"))) return;
 			executeEncounterNavigationAction(
 				getEncounterNavigationAction(getEncounterKeyboardInput(e, showBestiary)),
 				{
@@ -230,7 +233,13 @@ export default function useEncounterView(): EncounterViewModel {
 
 	const loadEncounter = useCallback(
 		async ({ retries = 3 } = {}) => {
-			if (!sessionId || encounterId === "") return;
+			if(scratch){
+ const blank={id:"dm-screen",name:"DM Screen",monsters:[]};
+ try{const draft=JSON.parse(localStorage.getItem(draftKey)||"null")||blank;localStorage.setItem(draftKey,JSON.stringify(draft));setEncounter(draft)}
+ catch{setEncounter(blank)}
+ return;
+ }
+ if (!sessionId || encounterId === "") return;
 
 			const requestId = ++encounterLoadRequestRef.current;
 			if (encounterLoadRetryRef.current) {
@@ -280,6 +289,7 @@ export default function useEncounterView(): EncounterViewModel {
 		[
 			campaign.slug,
 			encounterId,
+ scratch,
 			handleBack,
 			setActiveSession,
 			sessionId,
@@ -347,10 +357,10 @@ export default function useEncounterView(): EncounterViewModel {
 		}
 	}, [afterHistoryRestore, showMessage]);
 	const {
-		canUndo,
-		canRedo,
-		handleUndo,
-		handleRedo,
+		canUndo:sessionUndo,
+		canRedo:sessionRedo,
+		handleUndo:undoSession,
+		handleRedo:redoSession,
 		isRestoring: isHistoryRestoring,
 		undoLabel,
 		redoLabel,
@@ -363,7 +373,18 @@ export default function useEncounterView(): EncounterViewModel {
 		syncVersion: syncEvent?.version,
 	});
 
-	const syncSelectedInstance = useCallback(
+	const restoreDraft=useCallback((undo:boolean)=>{
+ const source=undo?past.current:future.current;
+ const target=undo?future.current:past.current;
+ const prev=source.pop();
+ if(!prev)return;
+ if(encounterRef.current)target.push(encounterRef.current);
+ localStorage.setItem(draftKey,JSON.stringify(prev));setEncounter(prev);
+ },[]);
+ const canUndo=scratch?!!past.current.length:sessionUndo,canRedo=scratch?!!future.current.length:sessionRedo;
+ const handleUndo=useCallback(()=>scratch?restoreDraft(true):undoSession(),[scratch,restoreDraft,undoSession]);
+ const handleRedo=useCallback(()=>scratch?restoreDraft(false):redoSession(),[scratch,restoreDraft,redoSession]);
+ const syncSelectedInstance = useCallback(
 		(nextEncounter: EncounterViewState | null, preferredId: string | null = null) => {
 			setSelectedInstance((prev) => {
 				return getSelectedEncounterParticipant(
@@ -376,7 +397,17 @@ export default function useEncounterView(): EncounterViewModel {
 		[],
 	);
 
-	const applyEncounterUpdate = useCallback(
+	const saveEncounterState=useCallback<typeof saveSessionEncounter>((next,delay)=>{
+ if(!scratch)return saveSessionEncounter(next,delay);
+ try{
+ const old=JSON.parse(localStorage.getItem(draftKey)||"null");
+ if(old){past.current.push(old);if(past.current.length>40)past.current.shift()}
+ future.current=[];
+ localStorage.setItem(draftKey,JSON.stringify(next));
+ setSaveFailed(false);
+ }catch{setSaveFailed(true)}
+ },[scratch,saveSessionEncounter]);
+ const applyEncounterUpdate = useCallback(
 		(
 			nextEncounter: EncounterEditorState | null,
 			options: EncounterUpdateOptions = {},
@@ -733,6 +764,9 @@ export default function useEncounterView(): EncounterViewModel {
 		if (!encounter) return;
 		const data = {
 			name: encounter.name,
+			dmBoard: encounter.dmBoard,
+			round: encounter.round,
+			currentTurnId: encounter.currentTurnId,
 			monsters: encounter.monsters.map(compactBestiaryParticipant),
 		};
 		const filename = `encounter-${encounter.name.toLowerCase().replace(/\s+/g, "-")}.json`;
@@ -763,6 +797,17 @@ export default function useEncounterView(): EncounterViewModel {
 						),
 					});
 
+					const raw = JSON.parse(String(event.target?.result));
+					const ids = new Map<string,string>(updated.monsters.map((m,i)=>[String(raw.monsters[i].instanceId),String(m.instanceId)]));
+					const board=raw.dmBoard;
+					updated.dmBoard=undefined;
+					if(board && Array.isArray(board.tiles) && Array.isArray(board.phases) && Array.isArray(board.hidden)
+						&& board.cols>=1 && board.cols<=6 && board.rows>=1 && board.rows<=6) {
+						const remap=(values:Record<string,unknown>)=>Object.fromEntries(Object.entries(values||{}).filter(([k])=>ids.has(k)).map(([k,v])=>[ids.get(k),v]));
+						updated.dmBoard={...board,resources:remap(board.resources),ac:remap(board.ac)};
+					}
+					updated.currentTurnId=ids.get(String(raw.currentTurnId))||null;
+					updated.round=Number(raw.round)||1;
 					applyEncounterUpdate(updated, {
 						preferredId: updated.monsters[0]?.instanceId,
 					});
@@ -976,6 +1021,10 @@ export default function useEncounterView(): EncounterViewModel {
 		redoLabel,
 		isSaving,
 		selectedInstance,
+		updateBoard(board, delay = 0) {
+			const current=encounterRef.current;
+			if(current) applyEncounterUpdate({...current,dmBoard:board},{saveDebounceMs:delay});
+		},
 		setSelectedInstance,
 		showBestiary,
 		setShowBestiary,

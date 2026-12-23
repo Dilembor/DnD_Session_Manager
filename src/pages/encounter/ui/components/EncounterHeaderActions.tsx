@@ -1,3 +1,5 @@
+import {useContext} from "react";
+import {GridSettings} from "./GridSettings.ts";
 import type { ReactNode, RefObject } from "react";
 
 import type { EncounterViewModel } from "../../model/contracts.ts";
@@ -143,10 +145,9 @@ function EncounterViewModeControls({
 				variant={displayMode === "grid" ? "primary" : "ghost"}
 				size={Button.SIZES.SMALL}
 				icon="layers"
-				aria-label={lang.t("All")}
-				aria-pressed={displayMode === "grid"}
+								aria-pressed={displayMode === "grid"}
 				onClick={() => onDisplayMode("grid")}
-				disabled={displayedMonsterCount === 1}
+				aria-label={`${lang.t("All")} (${displayedMonsterCount})`}
 				title={lang.t("All")}
 			/>
 		</div>
@@ -164,25 +165,12 @@ function EncounterGridColumnControls({
 	gridColumns,
 	onGridColumns,
 }: EncounterGridColumnControlsProps) {
-	if (displayMode !== "grid") return null;
-	return (
-		<div
-			className="EncounterView__gridColumnsSwitch"
-			aria-label={lang.t("Grid columns")}
-		>
-			{[1, 2, 3, 4].map((columns) => (
-				<Button
-					key={columns}
-					variant={gridColumns === columns ? "primary" : "ghost"}
-					size={Button.SIZES.SMALL}
-					onClick={() => onGridColumns(columns)}
-					title={lang.t("{count} columns", { count: columns })}
-				>
-					{columns}
-				</Button>
-			))}
-		</div>
-	);
+	const layout=useContext(GridSettings);
+ if (displayMode !== "grid") return null;
+ return <details className="dmLayout"><summary>Grid {gridColumns} × {layout?.rows??2}</summary>
+ <div>{["Columns","Rows"].map((name,i)=><label key={name}>{name}
+ <select aria-label={name} value={i?layout?.rows:gridColumns} onChange={e=>i?layout?.resize(gridColumns,+e.target.value):onGridColumns(+e.target.value)}>
+ {Array.from({length:6},(_,n)=><option key={n}>{n+1}</option>)}</select></label>)}</div></details>;
 }
 
 function EncounterHistoryControls({

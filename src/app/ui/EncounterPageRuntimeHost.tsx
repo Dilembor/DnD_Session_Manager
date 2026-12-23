@@ -23,6 +23,7 @@ export default function EncounterPageRuntimeHost({
 }: {
 	children?: ReactNode;
 }) {
+	const standalone = location.pathname === "/dm-screen";
 	const dispatch = useAppDispatch();
 	const activeCampaign = useAppSelector(
 		(state) => state.active.campaign,
@@ -121,8 +122,10 @@ export default function EncounterPageRuntimeHost({
 			showMessage,
 			syncEvent,
 			theme,
+			...(standalone ? { activeCampaign: { slug: "" }, activeSessionFileName: "dm-screen", activeEncounterId: "dm-screen" } : {}),
 		}),
 		[
+			standalone,
 			activeCampaign,
 			activeEncounterId,
 			activeSessionFileName,

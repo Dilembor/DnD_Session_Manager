@@ -1,3 +1,4 @@
+import {useNavigate} from "react-router";
 import type { MouseEvent, ReactNode } from "react";
 
 import { lang } from "../../../shared/lib/index.js";
@@ -50,6 +51,13 @@ export default function SidebarLinks({
 	onOpenSpells,
 	onOpenRulesReference,
 }: SidebarLinksProps) {
+ const navigate=useNavigate();
+ function openDM(){
+ const last=localStorage.getItem("dm.last")||"";
+ const path=/^\/campaign\/[^/]+\/session\/[^/]+\/encounter\/[^/]+$/.test(last)?last:"/dm-screen";
+ if(location.pathname===path)window.dispatchEvent(new Event("dm:focus"));
+ else navigate(path+"#dm");
+ }
 	return (
 		<div className="Sidebar__links">
 			<h2 className="Sidebar__sectionTitle">
@@ -80,6 +88,7 @@ export default function SidebarLinks({
 				active={isGalleryActive}
 				onClick={onOpenGallery}
 			/>
+<SidebarLink icon="swords" label="DM Screen" onClick={openDM}/>
 		</div>
 	);
 }
