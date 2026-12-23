@@ -37,7 +37,7 @@ const DIST_DIR = path.join(currentDir, "..", "dist");
 
 app.use(express.json({ limit: "64mb" }));
 app.use(express.urlencoded({ extended: true }));
-const drive = createRequire(import.meta.url)("./driveSync.js");
+const drive = createRequire(import.meta.url)("./driveSync.cjs");
 drive.configure(createBackupCommands(createSqliteBackupRepository(storage)), syncImageReader, storage);
 app.get("/api/dnd-ready", (_req,res) => { res.json({engine:"sqlite-sync-4"}); });
 app.use("/api/drive", drive.router);
