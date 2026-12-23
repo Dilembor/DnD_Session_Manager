@@ -1,5 +1,7 @@
 import { type ReactElement, useCallback, useId, useState } from "react";
 import { createPortal } from "react-dom";
+import "../../../assets/components/NoteCard.css";
+import "../../../assets/components/EditableField.css";
 import AiSettingsHelp from "./AiSettingsHelp.tsx";
 import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
 import type {
@@ -25,6 +27,7 @@ import { formatBytes, lang } from "../../../shared/lib/index.js";
 import { formatSourceLabel } from "../../../entities/reference/index.js";
 import {
 	Button,
+	Icon,
 	Modal,
 	MultiSelect,
 	Notification,
@@ -39,7 +42,6 @@ export interface SettingsGeneralViewProps {
 	currentTheme: Theme;
 	currentLanguage: string;
 	availableLanguages: string[];
-	autoApplyAiChanges: boolean;
 	autoCollapseSidebar: boolean;
 	useSearchDebounce: boolean;
 	showAllCardNotes: boolean;
@@ -48,7 +50,6 @@ export interface SettingsGeneralViewProps {
 	onCardNotesChange: (enabled: boolean) => void;
 	onThemeChange: (theme: Theme) => void;
 	onLanguageChange: (language: string) => void;
-	onAutoApplyAiChangesChange: (enabled: boolean) => void;
 	onAutoCollapseSidebarChange: (enabled: boolean) => void;
 	onUseSearchDebounceChange: (enabled: boolean) => void;
 }
@@ -77,6 +78,8 @@ export interface SettingsSourcesViewProps {
 }
 
 export interface SettingsAiViewProps {
+	autoApplyAiChanges: boolean;
+	onAutoApplyAiChangesChange: (enabled: boolean) => void;
 	isGlobalScope: boolean;
 	status: SettingsSaveStatus;
 	basePrompt: string;
@@ -123,7 +126,7 @@ export interface SettingsModalViewProps {
 	onCancel?: () => void;
 }
 
-type SettingsAiGroupProps = SettingsAiViewProps & SettingsModalCompositionSlots;
+type SettingsAiGroupProps = Omit<SettingsAiViewProps, "autoApplyAiChanges" | "onAutoApplyAiChangesChange"> & SettingsModalCompositionSlots;
 type SettingsSection = "general" | "campaign" | "ai" | "storage";
 
 function LanguageFlag({ code }: { code: string }) {
@@ -155,11 +158,118 @@ function LanguageFlag({ code }: { code: string }) {
 	);
 }
 
+function NotesModePicker({ legend, value, onChange, options }: {
+	legend: string;
+	value: boolean;
+	onChange: (enabled: boolean) => void;
+	options: { enabled: boolean; title: string; preview: ReactElement }[];
+}) {
+	const group = useId();
+	return (
+		<fieldset className="SettingsModal__notesPicker">
+			<legend>{legend}</legend>
+			<div className="SettingsModal__previews">
+				{options.map(({ enabled, title, preview }) => (
+					<label key={String(enabled)} className="SettingsModal__preview">
+						<span className="SettingsModal__previewTitle">
+							<input
+								type="radio"
+								name={group}
+								checked={value === enabled}
+								onChange={() => onChange(enabled)}
+							/>
+							{title}
+						</span>
+						{preview}
+					</label>
+				))}
+			</div>
+		</fieldset>
+	);
+}
+
+function CardNotesPicker({ showAllCardNotes, onCardNotesChange }: Pick<
+	SettingsGeneralViewProps, "showAllCardNotes" | "onCardNotesChange"
+>) {
+	const notes = [1, 2, 3];
+	return (
+		<NotesModePicker
+			legend={lang.t("Notes in NPC cards, locations and scenes")}
+			value={showAllCardNotes}
+			onChange={onCardNotesChange}
+			options={[true, false].map((showAll) => ({
+				enabled: showAll,
+				title: showAll ? lang.t("All notes in sequence") : lang.t("Selected note only"),
+				preview: (
+					<span className="SettingsModal__sampleScene" aria-hidden="true">
+						<span className="SettingsModal__sampleList">
+							{notes.map((id) => <span key={id}>{lang.t("Note")} {id}</span>)}
+						</span>
+						<span className="SettingsModal__sampleDetail">
+							{(showAll ? notes : [1]).map((id) => <span key={id}>{lang.t("Note")} {id}</span>)}
+						</span>
+					</span>
+				),
+			}))}
+		/>
+	);
+}
+
+function NoteExample({ simplified }: { simplified: boolean }) {
+	return (
+		<span className="SettingsModal__noteExample">
+			<span className={simplified ? "NoteCard NoteCard__simplified" : "NoteCard"} aria-hidden="true">
+				{!simplified && (
+					<span className="NoteCard__header">
+						<span className="EditableField NoteCard__title">
+							<span className="MarkdownView">{lang.t("Old tower")}</span>
+						</span>
+						<span className="Button Button__ghost"><Icon name="image" size={14} /></span>
+						<span className="Button Button__danger"><Icon name="trash" size={14} /></span>
+					</span>
+				)}
+				<span className="NoteCard__content">
+					<span className="EditableField">
+						<span className="MarkdownView">{lang.t("The guard changes at midnight.")}</span>
+					</span>
+				</span>
+			</span>
+			<span className="SettingsModal__hint">
+				{simplified ? lang.t("Plain text without a title") : lang.t("Title and Markdown preview")}
+			</span>
+		</span>
+	);
+}
+
+function CampaignNotesPicker({ simplifiedNotesEnabled, onSimplifiedNotesChange, isInherited }: SettingsNotesViewProps) {
+	return (
+		<>
+			<NotesModePicker
+				legend={lang.t("Note format")}
+				value={simplifiedNotesEnabled}
+				onChange={onSimplifiedNotesChange}
+				options={[
+					{
+						enabled: false,
+						title: lang.t("Standard notes"),
+						preview: <NoteExample simplified={false} />,
+					},
+					{
+						enabled: true,
+						title: lang.t("Simplified notes"),
+						preview: <NoteExample simplified />,
+					},
+				]}
+			/>
+			{isInherited && <span className="SettingsModal__hint">{lang.t("Uses the global simplified notes setting.")}</span>}
+		</>
+	);
+}
+
 function SettingsGeneralGroup({
 	currentTheme,
 	currentLanguage,
 	availableLanguages,
-	autoApplyAiChanges,
 	autoCollapseSidebar,
 	useSearchDebounce,
 	showAllCardNotes,
@@ -168,7 +278,6 @@ function SettingsGeneralGroup({
 	onCardNotesChange,
 	onThemeChange,
 	onLanguageChange,
-	onAutoApplyAiChangesChange,
 	onAutoCollapseSidebarChange,
 	onUseSearchDebounceChange,
 }: SettingsGeneralViewProps) {
@@ -256,7 +365,7 @@ function SettingsGeneralGroup({
 					}}
 				/>
 			</label>
-			<Switch checked={showAllCardNotes} onChange={onCardNotesChange} label={lang.t("Show all notes in cards and scenes")} />
+			<CardNotesPicker showAllCardNotes={showAllCardNotes} onCardNotesChange={onCardNotesChange} />
 			<Switch
 				checked={autoCollapseSidebar}
 				onChange={onAutoCollapseSidebarChange}
@@ -271,14 +380,6 @@ function SettingsGeneralGroup({
 				label={lang.t("Use search debounce")}
 				description={lang.t(
 					"When disabled, search results update immediately while typing.",
-				)}
-			/>
-			<Switch
-				checked={autoApplyAiChanges}
-				onChange={onAutoApplyAiChangesChange}
-				label={lang.t("Apply parsed AI changes automatically")}
-				description={lang.t(
-					"When disabled, parsed AI responses are saved as drafts for review before applying.",
 				)}
 			/>
 		</div>
@@ -1169,10 +1270,23 @@ function SettingsScopedGroup({
 		</label>
 	);
 	if (activeSection === "ai") {
-		return <AiModelSetting>
-			{scopePicker}
-			<SettingsAiGroup {...ai} EditableField={EditableField} />
-		</AiModelSetting>;
+		const { autoApplyAiChanges, onAutoApplyAiChangesChange, ...prompts } = ai;
+		return (
+			<div className="SettingsModal__group">
+				<Switch
+					checked={autoApplyAiChanges}
+					onChange={onAutoApplyAiChangesChange}
+					label={lang.t("Apply parsed AI changes automatically")}
+					description={lang.t(
+						"When disabled, parsed AI responses are saved as drafts for review before applying.",
+					)}
+				/>
+				<AiModelSetting>
+					{scopePicker}
+					<SettingsAiGroup {...prompts} EditableField={EditableField} />
+				</AiModelSetting>
+			</div>
+		);
 	}
 	return (
 		<div className="SettingsModal__group SettingsModal__section">
@@ -1184,18 +1298,7 @@ function SettingsScopedGroup({
 
 			<div hidden={activeSection !== "campaign"}>
 			<div className="SettingsModal__group SettingsModal__subsection">
-				<Switch
-					checked={notes.simplifiedNotesEnabled}
-					onChange={notes.onSimplifiedNotesChange}
-					label={lang.t("Simplified notes mode")}
-					description={
-						notes.isInherited
-							? lang.t("Uses the global simplified notes setting.")
-							: lang.t(
-									"Use plain text notes without title and markdown preview",
-								)
-					}
-				/>
+				<CampaignNotesPicker {...notes} />
 			</div>
 
 			<SettingsSourcesGroup {...sources} />

@@ -18,6 +18,8 @@ export interface AiAssistantRuntime {
 	campaignAiBasePrompts: Record<string, string>;
 	campaignImagePromptBasePrompts: Record<string, string>;
 	currentLanguage: string;
+	autoApplyAiChanges: boolean;
+	setAutoApplyAiChanges(enabled: boolean): void;
 	globalAiBasePrompt: string;
 	imagePromptBasePrompt: string;
 	navigation: AiAssistantNavigation;

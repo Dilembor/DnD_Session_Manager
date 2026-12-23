@@ -152,7 +152,6 @@ export interface AiChatSession {
 	updatedAt: number;
 	model: string;
 	messages: ChatMessage[];
-	autoApply: boolean;
 	contextSettings?: AiContextSettings;
 	anchor?: AiChatAnchorData | null;
 	summary?: string;
@@ -172,7 +171,6 @@ export interface AiChatSessionSummary {
 	createdAt: number;
 	updatedAt: number;
 	model: string;
-	autoApply: boolean;
 	messageCount: number;
 	userMessageCount: number;
 	tokenEstimate?: number;

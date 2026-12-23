@@ -162,7 +162,6 @@ function toFrontendSession(record: AiChatRecord): AiChatSession {
 		updatedAt: record.updatedAt,
 		model: record.model || "",
 		messages: Array.isArray(record.messages) ? (record.messages as ChatMessage[]) : [],
-		autoApply: Boolean(record.autoApply),
 		contextSettings: normalizeClientContextSettings(record.contextSettings),
 		anchor: record.anchor || null,
 		summary: record.summary,
@@ -182,7 +181,6 @@ function toSummaryFromSession(session: AiChatSession): AiChatSessionSummary {
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
 		model: session.model,
-		autoApply: session.autoApply,
 		messageCount: session.messages.length,
 		userMessageCount: session.messages.filter((m) => m.role === "user").length,
 		tokenEstimate: session.tokenEstimate,
@@ -322,7 +320,7 @@ export function useAiChatState({
 	const [selectedModel, setSelectedModelState] = useState(() => getPreferredAiModel());
 	const [rawApiImageModels, setRawApiImageModels] = useState<AiModelDescriptor[]>([]);
 	const [selectedImageModel, setSelectedImageModel] = useState<string>("");
-	const [autoApply, setAutoApplyState] = useState<boolean>(false);
+	const { autoApplyAiChanges: autoApply, setAutoApplyAiChanges: setAutoApply } = runtime;
 	const [contextSettings, setContextSettingsState] =
 		useState<AiContextSettings>(INITIAL_CONTEXT_SETTINGS);
 	const [attachments, setAttachments] = useState<AiChatAttachment[]>([]);
@@ -461,7 +459,6 @@ export function useAiChatState({
 					createdAt: s.createdAt,
 					updatedAt: s.updatedAt,
 					model: s.model,
-					autoApply: s.autoApply,
 					messageCount: s.messageCount,
 					userMessageCount: s.userMessageCount,
 					tokenEstimate: s.tokenEstimate,
@@ -474,7 +471,6 @@ export function useAiChatState({
 					const converted = toFrontendSession(latest);
 					setActiveSessionRecord(converted);
 					if (converted.model) setSelectedModelState(converted.model);
-					setAutoApplyState(Boolean(converted.autoApply));
 					if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 				} else {
 					setActiveSessionRecord(null);
@@ -799,7 +795,6 @@ export function useAiChatState({
 				const session = toFrontendSession(fetched);
 				setActiveSessionRecord(session);
 				if (session.model) setSelectedModelState(session.model);
-				setAutoApplyState(Boolean(session.autoApply));
 				if (session.contextSettings) setContextSettingsState(session.contextSettings);
 				setIsHistoryOpen(false);
 			} catch (error) {
@@ -830,7 +825,6 @@ export function useAiChatState({
 						const converted = toFrontendSession(nextChat);
 						setActiveSessionRecord(converted);
 						if (converted.model) setSelectedModelState(converted.model);
-						setAutoApplyState(Boolean(converted.autoApply));
 						if (converted.contextSettings) setContextSettingsState(converted.contextSettings);
 					} else {
 						setActiveSessionRecord(null);
@@ -852,15 +846,6 @@ export function useAiChatState({
 			void persistActiveChatPatch({ model: modelId });
 		},
 		[persistActiveChatPatch, availableModels],
-	);
-
-	const setAutoApply = useCallback(
-		(nextVal: boolean) => {
-			setAutoApplyState(nextVal);
-			setActiveSessionRecord((prev) => (prev ? { ...prev, autoApply: nextVal } : prev));
-			void persistActiveChatPatch({ autoApply: nextVal });
-		},
-		[persistActiveChatPatch],
 	);
 
 	const setContextSettings = useCallback(
