@@ -27,7 +27,6 @@ export function createDatabaseInstallation(rootDir: string) {
 		async installedSources() {
 			try {
 				await fs.access(marker);
-				await fs.access(path.join(directory, "bestiary/tokens"));
 				return await readSources();
 			} catch {
 				return null;
@@ -38,8 +37,6 @@ export function createDatabaseInstallation(rootDir: string) {
 			return run(options);
 		},
 		async finishInstallation() {
-			const tokens = await fs.readdir(path.join(directory, "bestiary/tokens"));
-			if (!tokens.length) throw new Error("No Bestiary tokens downloaded");
 			await readSources();
 			await fs.writeFile(marker, "1");
 		},

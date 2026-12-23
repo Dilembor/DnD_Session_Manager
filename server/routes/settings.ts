@@ -99,7 +99,8 @@ router.delete("/storage/ai-history", async (req, res, next) => {
 
 router.post("/database/initialize", async (_req, res, next) => {
 	try {
-		const sources = databaseUpdateCommands.getState().status === "running"
+		const job = databaseUpdateCommands.getState();
+		const sources = job.status === "running" && job.steps[0].status !== "completed"
 			? null
 			: await installation.installedSources();
 		res.json(sources ? { sources } : { state: databaseUpdateCommands.start().state });

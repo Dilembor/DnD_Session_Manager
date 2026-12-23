@@ -78524,13 +78524,13 @@ await run(
 	},
 );
 
-await run("Database startup requires both successful scripts and survives restart", async () => {
+await run("Database startup survives restart without a token directory", async () => {
 	const { createDatabaseInstallation } = await import("../server/modules/settings/infrastructure/databaseInstallation.ts");
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "prm-install-"));
 	try {
 		const installation = createDatabaseInstallation(root);
 		assert.equal(await installation.installedSources(), null);
-		for (const dir of ["scripts", "database/bestiary/tokens/MM", "database/spells"]) {
+		for (const dir of ["scripts", "database/bestiary", "database/spells"]) {
 			await fs.mkdir(path.join(root, dir), { recursive: true });
 		}
 		for (const name of ["bestiary/all", "bestiary/legendarygroups", "spells/all", "conditions", "diseases", "skills", "senses", "variantrules", "sources"]) {
@@ -78543,9 +78543,6 @@ await run("Database startup requires both successful scripts and survives restar
 		assert.equal(await installation.installedSources(), null);
 		await assert.rejects(installation.runStep({ stepId: "database:download-tokens" }));
 		assert.equal(await installation.installedSources(), null);
-		await fs.writeFile(tokens, "");
-		await installation.runStep({ stepId: "database:download-tokens" });
-		assert.equal(await installation.installedSources(), null);
 		await installation.finishInstallation();
 		assert.deepEqual(await createDatabaseInstallation(root).installedSources(), []);
 		await fs.unlink(path.join(root, "database/spells/all.json"));
@@ -78553,6 +78550,31 @@ await run("Database startup requires both successful scripts and survives restar
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}
+});
+
+await run("Database startup is ready before background tokens finish or fail", async () => {
+	const tokens = Promise.withResolvers();
+	const ready = Promise.withResolvers();
+	const done = Promise.withResolvers();
+	let installed = false;
+	const commands = createDatabaseUpdateCommands({
+		readDatabaseFingerprint: async () => "same",
+		finishInstallation: async () => { installed = true; },
+		async runStep({ stepId, onProgress }) {
+			if (stepId === "database:update") onProgress({ phase: "bestiary-ready" });
+			else await tokens.promise;
+		},
+	});
+	commands.subscribe(job => {
+		if (job.steps[0].status === "completed") ready.resolve(job);
+		if (job.status !== "running") done.resolve(job);
+	});
+	commands.start();
+	const job = await ready.promise;
+	assert.equal(installed, true);
+	assert.equal(job.steps[1].status, "running");
+	tokens.reject(new Error("Tokens unavailable"));
+	assert.equal((await done.promise).steps[0].status, "completed");
 });
 
 await run("Database update overlaps token downloads only after the Bestiary is ready", async () => {

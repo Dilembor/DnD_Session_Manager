@@ -274,6 +274,7 @@ export function createDatabaseUpdateCommands({
 					},
 				});
 
+				if (step === update) await finishInstallation?.();
 				step.status = "completed";
 				step.percent = 100;
 				step.exitCode = result?.exitCode ?? 0;
@@ -302,7 +303,6 @@ export function createDatabaseUpdateCommands({
 
 		if (!state.error) {
 			try {
-				await finishInstallation?.();
 				state.changed = (await readDatabaseFingerprint()) !== initialFingerprint;
 			} catch (error) {
 				state.error = error instanceof Error ? error.message : "Database verification failed.";

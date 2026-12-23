@@ -38,11 +38,15 @@ export default function DatabaseStartup({ children }: { children: ReactNode }) {
 				const job = result?.state;
 				if (!job) throw new Error(lang.t("Database update failed"));
 				setState(job);
-				if (job.status === "failed") {
-					throw new Error(job.error || lang.t("Database update failed"));
+				const update = job.steps.find(step => step.id === "database:update");
+				if (update?.status === "completed") {
+					await clearApplicationCaches();
+					if (!stopped) void check();
+					return;
 				}
-				if (job.status === "completed") await clearApplicationCaches();
-				if (stopped) return;
+				if (job.status === "failed") {
+					throw new Error(update?.error || job.error || lang.t("Database update failed"));
+				}
 				timer = window.setTimeout(() => void check(job.status === "running"), 800);
 			} catch (cause) {
 				if (stopped) return;
