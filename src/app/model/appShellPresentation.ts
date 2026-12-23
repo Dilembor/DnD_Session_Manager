@@ -44,6 +44,7 @@ const UI_SETTING_KEYS = [
 	"campaignImagePromptBasePrompts",
 	"ignoreSourcesList",
 	"autoApplyAiChanges",
+	"autoCollapseSidebar",
 	"useSearchDebounce",
 	"animationMode",
 ] as const;

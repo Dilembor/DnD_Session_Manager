@@ -85,6 +85,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Record<str
 		campaignImagePromptBasePrompts,
 		ignoreSourcesList: normalizeSourceList(settings.ignoreSourcesList),
 		autoApplyAiChanges: settings.autoApplyAiChanges !== false,
+		autoCollapseSidebar: settings.autoCollapseSidebar === true,
 		useSearchDebounce: settings.useSearchDebounce !== false,
 	};
 }

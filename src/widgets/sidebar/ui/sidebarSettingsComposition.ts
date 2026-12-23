@@ -29,6 +29,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 		storedCampaigns,
 		storedIgnoreSourcesList,
 		storedImagePromptBasePrompt,
+		autoCollapseSidebar,
 		useSearchDebounce,
 		animationMode,
 	} = useSidebarRuntime();
@@ -49,6 +50,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 			storedCampaignImagePromptBasePrompts,
 			storedIgnoreSourcesList,
 			autoApplyAiChanges,
+			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
 			setLanguage,
@@ -70,6 +72,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 			storedCampaignImagePromptBasePrompts,
 			storedIgnoreSourcesList,
 			autoApplyAiChanges,
+			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
 			setLanguage,

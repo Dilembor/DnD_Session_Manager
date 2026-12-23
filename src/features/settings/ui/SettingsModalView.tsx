@@ -40,6 +40,7 @@ export interface SettingsGeneralViewProps {
 	currentLanguage: string;
 	availableLanguages: string[];
 	autoApplyAiChanges: boolean;
+	autoCollapseSidebar: boolean;
 	useSearchDebounce: boolean;
 	showAllCardNotes: boolean;
 	animationMode: "auto" | "enabled" | "disabled";
@@ -48,6 +49,7 @@ export interface SettingsGeneralViewProps {
 	onThemeChange: (theme: Theme) => void;
 	onLanguageChange: (language: string) => void;
 	onAutoApplyAiChangesChange: (enabled: boolean) => void;
+	onAutoCollapseSidebarChange: (enabled: boolean) => void;
 	onUseSearchDebounceChange: (enabled: boolean) => void;
 }
 
@@ -158,6 +160,7 @@ function SettingsGeneralGroup({
 	currentLanguage,
 	availableLanguages,
 	autoApplyAiChanges,
+	autoCollapseSidebar,
 	useSearchDebounce,
 	showAllCardNotes,
 	animationMode,
@@ -166,6 +169,7 @@ function SettingsGeneralGroup({
 	onThemeChange,
 	onLanguageChange,
 	onAutoApplyAiChangesChange,
+	onAutoCollapseSidebarChange,
 	onUseSearchDebounceChange,
 }: SettingsGeneralViewProps) {
 	const activeTheme = getThemeDefinition(currentTheme);
@@ -253,6 +257,14 @@ function SettingsGeneralGroup({
 				/>
 			</label>
 			<Switch checked={showAllCardNotes} onChange={onCardNotesChange} label={lang.t("Show all notes in cards and scenes")} />
+			<Switch
+				checked={autoCollapseSidebar}
+				onChange={onAutoCollapseSidebarChange}
+				label={lang.t("Automatically collapse the sidebar on wide screens")}
+				description={lang.t(
+					"Hover over the sidebar or use the expand button on touchscreens.",
+				)}
+			/>
 			<Switch
 				checked={useSearchDebounce}
 				onChange={onUseSearchDebounceChange}

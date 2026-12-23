@@ -46,6 +46,7 @@ export default function SidebarRuntimeHost({
 		simplifiedNotes: simplifiedNotesEnabled,
 		showAllCardNotes,
 		theme: currentTheme,
+		autoCollapseSidebar,
 		useSearchDebounce,
 		animationMode,
 	} = useAppSelector((state) => state.ui);
@@ -124,6 +125,7 @@ export default function SidebarRuntimeHost({
 			storedIgnoreSourcesList,
 			storedImagePromptBasePrompt,
 			syncEvent,
+			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
 			closeModal,
@@ -159,6 +161,7 @@ export default function SidebarRuntimeHost({
 			storedIgnoreSourcesList,
 			storedImagePromptBasePrompt,
 			syncEvent,
+			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
 		],

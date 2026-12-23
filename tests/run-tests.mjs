@@ -14209,7 +14209,7 @@ await run(
 				"<SimplifiedNotesProvider",
 				"simplifiedNotesEnabled={simplifiedNotesEnabled}",
 				"<EditableFieldEntityLinkProvider",
-				"<div className=\"App\" data-lang={currentLanguage}>",
+				"<div className=\"App\" data-lang={currentLanguage} data-compact-sidebar={compactSidebar || undefined}>",
 				"</EditableFieldEntityLinkProvider>",
 				"</SimplifiedNotesProvider>",
 			],
@@ -20305,6 +20305,7 @@ await run("UI settings actions apply declarative field normalization", () => {
 		campaignImagePromptBasePrompts: ["invalid"],
 		ignoreSourcesList: [" phb ", "PHB", "dmg", "", null],
 		autoApplyAiChanges: false,
+		autoCollapseSidebar: true,
 		useSearchDebounce: 0,
 		unknownSetting: "ignored",
 	});
@@ -20319,6 +20320,7 @@ await run("UI settings actions apply declarative field normalization", () => {
 		campaignImagePromptBasePrompts: {},
 		ignoreSourcesList: ["DMG", "PHB"],
 		autoApplyAiChanges: false,
+		autoCollapseSidebar: true,
 		useSearchDebounce: true,
 	});
 	assert.deepEqual(normalizeUiSettingsPatch(null), {});
@@ -55004,6 +55006,7 @@ await run(
 				campaignImagePromptBasePrompts: ["malformed"],
 				ignoreSourcesList: [" mm ", "MM", "phb", "", null],
 				autoApplyAiChanges: false,
+				autoCollapseSidebar: true,
 				useSearchDebounce: 0,
 			});
 			const normalized = await isolated.readSettings();
@@ -55023,6 +55026,7 @@ await run(
 				campaignImagePromptBasePrompts: {},
 				ignoreSourcesList: ["MM", "PHB"],
 				autoApplyAiChanges: false,
+				autoCollapseSidebar: true,
 				useSearchDebounce: true,
 			});
 
@@ -55056,6 +55060,7 @@ await run(
 			assert.deepEqual(fallbacks.campaignAiBasePrompts, {});
 			assert.deepEqual(fallbacks.campaignImagePromptBasePrompts, {});
 			assert.equal(fallbacks.autoApplyAiChanges, true);
+			assert.equal(fallbacks.autoCollapseSidebar, false);
 			assert.equal(fallbacks.useSearchDebounce, true);
 		} finally {
 			closeIsolatedStorages(root);

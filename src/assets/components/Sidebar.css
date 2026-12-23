@@ -450,8 +450,8 @@
     padding-right: var(--size-8);
 }
 
-@media (min-width: 767.02px) and (max-width: 1399.98px) {
-    .Sidebar {
+@media (min-width: 767.02px) {
+    :where(.App[data-compact-sidebar]) .Sidebar {
         width: var(--sidebar-collapsed);
         padding: var(--nav-padding) var(--space-2);
         box-shadow: 0 0 0 rgba(0, 0, 0, 0);
@@ -461,13 +461,13 @@
             box-shadow var(--anim-duration-normal) var(--anim-ease-standard);
     }
 
-    .Sidebar.Sidebar__hovered {
+    :where(.App[data-compact-sidebar]) .Sidebar.Sidebar__hovered {
         width: var(--sidebar-expanded);
         padding: var(--nav-padding) var(--space-3);
         box-shadow: 10px 0 30px color-mix(in srgb, var(--shadow-ink), transparent 65%);
     }
 
-    .Sidebar__campaignCompact {
+    :where(.App[data-compact-sidebar]) .Sidebar__campaignCompact {
         position: absolute;
         inset: 0;
         display: flex;
@@ -478,36 +478,36 @@
         transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection {
         justify-content: center;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection .Sidebar__sectionTitle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection .Sidebar__sectionTitle {
         display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button {
         width: 18px;
         min-width: 18px;
         padding: 0;
         border-color: transparent;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button .Icon {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button .Icon {
         width: 15px;
         height: 15px;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
         justify-content: center;
         border-bottom: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle > span {
         position: absolute;
         width: 0;
         opacity: 0;
@@ -515,7 +515,7 @@
         pointer-events: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle::after {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle::after {
         content: "";
         display: block;
         width: 24px;
@@ -524,16 +524,16 @@
         background: color-mix(in srgb, var(--sidebar-text), transparent 72%);
     }
 
-    .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle::after {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle::after {
         background: var(--accent);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__create {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Button__create {
         padding-inline: 0;
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__create > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Button__create > span {
         width: 0;
         max-width: 0;
         opacity: 0;
@@ -541,51 +541,51 @@
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .ListCard__main {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .ListCard__main {
         padding-inline: var(--space-0-5);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignTitle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignTitle {
         opacity: 0;
         pointer-events: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignCompact {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignCompact {
         opacity: 1;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .DraggableList__handle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .DraggableList__handle {
         display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions {
         grid-template-columns: 1fr;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions > :is(.Tooltip__trigger:has(.Sidebar__completedTrigger), .Sidebar__completedDropdown) {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions > :is(.Tooltip__trigger:has(.Sidebar__completedTrigger), .Sidebar__completedDropdown) {
         display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__link {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__link {
         justify-content: center;
         gap: 0;
         padding-inline: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__link > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__link > span {
         width: 0;
         max-width: 0;
         opacity: 0;
         overflow: hidden;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item {
         justify-content: center;
         gap: 0;
         padding-inline: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item > span {
         width: 0;
         max-width: 0;
         opacity: 0;
@@ -595,9 +595,9 @@
 
 }
 
-@media (min-width: 767.02px) and (max-width: 1399.98px) and (hover: none),
-       (min-width: 767.02px) and (max-width: 1399.98px) and (pointer: coarse) {
-    .Sidebar__touchToggle {
+@media (min-width: 767.02px) and (hover: none),
+       (min-width: 767.02px) and (pointer: coarse) {
+    :where(.App[data-compact-sidebar]) .Sidebar__touchToggle {
         display: inline-flex !important;
         width: var(--size-8);
         min-width: var(--size-8);
@@ -609,7 +609,7 @@
         border-color: var(--sidebar-hover);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__touchToggle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__touchToggle {
         align-self: center;
     }
 }
@@ -655,8 +655,8 @@
     color: var(--sidebar-title);
 }
 
-@media (min-width: 767.02px) and (max-width: 1399.98px) {
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__manageResources {
+@media (min-width: 767.02px) {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__manageResources {
         display: none;
     }
 }

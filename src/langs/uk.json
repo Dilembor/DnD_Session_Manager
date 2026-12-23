@@ -1069,6 +1069,8 @@
 	"Use plain text notes without title and markdown preview": "Використовувати прості текстові нотатки без заголовка і markdown-перегляду",
 	"Uses the global simplified notes setting.": "Використовує загальне налаштування спрощених нотаток.",
 	"Unchecked sources are hidden in Bestiary, Spells, and official tokens.": "Невибрані джерела приховуються в бестіарії, закляттях та офіційних токенах.",
+	"Automatically collapse the sidebar on wide screens": "Автоматично згортати бічну панель на широких екранах",
+	"Hover over the sidebar or use the expand button on touchscreens.": "Щоб розгорнути панель, наведіть на неї вказівник або натисніть кнопку розгортання на сенсорному екрані.",
 	"Use search debounce": "Використовувати затримку пошуку",
 	"Use the bestiary, spell list, conditions, dice tools, and encounter view during play.": "Використовуйте бестіарій, список заклять, стани, кубики та перегляд зіткнень під час гри.",
 	"Used instead of the global image style for this campaign.": "Використовується замість глобального стилю зображень для цієї кампанії.",

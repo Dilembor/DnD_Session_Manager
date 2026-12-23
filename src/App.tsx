@@ -102,6 +102,7 @@ export default function App() {
 		activeCampaignSlug,
 		currentLanguage,
 		currentTheme,
+		compactSidebar,
 		animationMode,
 		simplifiedNotesEnabled,
 		showAllCardNotes,
@@ -188,7 +189,7 @@ export default function App() {
 						<EditableFieldEntityLinkProvider
 							runtime={APP_EDITABLE_FIELD_ENTITY_LINK_RUNTIME}
 					>
-						<div className="App" data-lang={currentLanguage}>
+						<div className="App" data-lang={currentLanguage} data-compact-sidebar={compactSidebar || undefined}>
 					<CampaignEntityModalProvider
 						CharacterCard={CharacterCard}
 						LocationCard={LocationCard}

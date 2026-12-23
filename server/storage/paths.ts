@@ -26,6 +26,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
 	campaignImagePromptBasePrompts: {} as Record<string, string>,
 	ignoreSourcesList: [] as string[],
 	autoApplyAiChanges: false,
+	autoCollapseSidebar: false,
 	useSearchDebounce: true,
 });
 

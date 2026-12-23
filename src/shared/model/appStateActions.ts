@@ -29,6 +29,7 @@ export interface UiSettingsInput extends Record<string, unknown> {
 	campaignImagePromptBasePrompts?: unknown;
 	ignoreSourcesList?: unknown;
 	autoApplyAiChanges?: unknown;
+	autoCollapseSidebar?: unknown;
 	useSearchDebounce?: unknown;
 	animationMode?: unknown;
 }
@@ -45,6 +46,7 @@ export interface NormalizedUiSettingsPatch {
 	campaignImagePromptBasePrompts?: Record<string, string>;
 	ignoreSourcesList?: string[];
 	autoApplyAiChanges?: boolean;
+	autoCollapseSidebar?: boolean;
 	useSearchDebounce?: boolean;
 	animationMode?: "auto" | "enabled" | "disabled";
 }
@@ -150,6 +152,7 @@ const UI_SETTINGS_FIELD_POLICIES: UiSettingsFieldPolicies = {
 	campaignImagePromptBasePrompts: normalizePromptMap,
 	ignoreSourcesList: normalizeIgnoreSourcesList,
 	autoApplyAiChanges: normalizeEnabledByDefault,
+	autoCollapseSidebar: (value) => value === true,
 	useSearchDebounce: normalizeEnabledByDefault,
 	animationMode: normalizeAnimationMode,
 };

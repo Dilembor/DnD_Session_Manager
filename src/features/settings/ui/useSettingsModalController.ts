@@ -145,6 +145,7 @@ export function useSettingsModalController(
 		runtime.storedCampaignImagePromptBasePrompts;
 	const storedIgnoreSourcesList = runtime.storedIgnoreSourcesList || [];
 	const autoApplyAiChanges = runtime.autoApplyAiChanges !== false;
+	const autoCollapseSidebar = runtime.autoCollapseSidebar === true;
 	const useSearchDebounce = runtime.useSearchDebounce !== false;
 	const [aiBasePrompt, setAiBasePrompt] = useState(storedAiBasePrompt);
 	const [imagePromptBasePrompt, setImagePromptBasePrompt] = useState(
@@ -518,6 +519,10 @@ export function useSettingsModalController(
 		runtime.patchUiSettings({ autoApplyAiChanges: enabled });
 		patchSettings({ autoApplyAiChanges: enabled });
 	};
+	const handleAutoCollapseSidebarChange = (enabled: boolean) => {
+		runtime.patchUiSettings({ autoCollapseSidebar: enabled });
+		patchSettings({ autoCollapseSidebar: enabled });
+	};
 	const handleUseSearchDebounceChange = (enabled: boolean) => {
 		runtime.patchUiSettings({ useSearchDebounce: enabled });
 		patchSettings({ useSearchDebounce: enabled });
@@ -870,6 +875,7 @@ export function useSettingsModalController(
 			currentLanguage,
 			availableLanguages,
 			autoApplyAiChanges,
+			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode: runtime.animationMode || "auto",
 			onAnimationModeChange: handleAnimationModeChange,
@@ -878,6 +884,7 @@ export function useSettingsModalController(
 			onThemeChange: handleThemeChange,
 			onLanguageChange: handleLanguageChange,
 			onAutoApplyAiChangesChange: handleAutoApplyAiChangesChange,
+			onAutoCollapseSidebarChange: handleAutoCollapseSidebarChange,
 			onUseSearchDebounceChange: handleUseSearchDebounceChange,
 		},
 		scope: {

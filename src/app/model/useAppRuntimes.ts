@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useCompactSidebar } from "./useCompactSidebar.ts";
 import { type AiAttachmentAlertRuntime } from "../../features/ai/ui/index.js";
 import { type DiceRequestRuntime } from "../../features/dice/index.js";
 import { type EditorMentionPickerRuntime } from "../../features/editor/ui/index.js";
@@ -61,6 +62,7 @@ export function useAppRuntimes() {
 		(store) => store.localization.language,
 	);
 	const currentTheme = useAppSelector((store) => store.ui.theme);
+	const compactSidebar = useCompactSidebar();
 	const animationMode = useAppSelector((store) => store.ui.animationMode);
 	const simplifiedNotesEnabled = useAppSelector(
 		(store) => store.ui.simplifiedNotes,
@@ -258,6 +260,7 @@ export function useAppRuntimes() {
 		activeCampaignSlug,
 		currentLanguage,
 		currentTheme,
+		compactSidebar,
 		animationMode,
 		simplifiedNotesEnabled: effectiveSimplifiedNotesEnabled,
 		showAllCardNotes,
