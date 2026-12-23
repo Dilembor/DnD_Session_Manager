@@ -16337,7 +16337,7 @@ await run(
 
 		assert.match(
 			runtimeSource,
-			/export interface CampaignSearchRuntime \{\s*activeCampaign: unknown \| null;\s*navigateTo\(\s*campaignSlug: string,\s*sessionFileName: string \| null,\s*encounterId: string \| number \| null,\s*\): void;\s*\}/,
+			/export interface CampaignSearchRuntime \{\s*activeCampaign: unknown \| null;\s*navigateTo\(target: CampaignSearchTarget\): void;\s*\}/,
 		);
 		assertExportedInterfaceFragments(
 			runtimeSource,
@@ -16393,23 +16393,10 @@ await run(
 		assertSourceTokensInOrder(
 			modalSource,
 			[
-				"function openCampaignSearchTarget(",
-				"const sessionFileName = target.sessionFileName || null;",
-				"const encounterId = target.encounterId || null;",
-				"const url = buildNavigationUrl(target.campaignSlug, sessionFileName, encounterId);",
-				"navigateTo(target.campaignSlug, sessionFileName, encounterId);",
-				"if (!target.hash) return;",
-				"const hash = `#${encodeURIComponent(target.hash)}`;",
-				"window.history.replaceState({}, \"\", `${url}${hash}`);",
-				"window.setTimeout(() => scrollToHashTarget(`#${target.hash}`), 80);",
-				"window.setTimeout(() => {",
-				"if (window.location.pathname === url && window.location.hash === hash) {",
-				"window.history.replaceState({}, \"\", url);",
-				"}, 2400);",
 				"const { navigateTo } = useCampaignSearchRuntime();",
 				"const openResult = (result: CampaignSearchResult) => {",
 				"onCancel?.();",
-				"openCampaignSearchTarget(result.target, navigateTo);",
+				"navigateTo(result.target);",
 			],
 			"Campaign Search close navigation and hash ordering",
 		);
@@ -16419,7 +16406,11 @@ await run(
 				"const activeCampaign = useAppSelector((state) => state.active.campaign);",
 				"const navigateToCampaignSearchTarget = useCallback<",
 				"CampaignSearchRuntime[\"navigateTo\"]",
-				"navigateTo(campaignSlug, sessionFileName, false, encounterId);",
+				"pathname: buildNavigationUrl(campaignSlug, sessionFileName ?? null, encounterId ?? null)",
+				'search: tab ? "?tab=" + tab : ""',
+				'hash: hash ? "#" + encodeURIComponent(hash) : ""',
+				'window.dispatchEvent(new HashChangeEvent("hashchange"))',
+				'search: location.search, hash: ""',
 				"const runtime = useMemo<CampaignSearchRuntime>(",
 				"activeCampaign,",
 				"navigateTo: navigateToCampaignSearchTarget,",
@@ -52943,6 +52934,8 @@ await run("campaign search policies index campaign and session content", async (
 	assert.equal(index.some((item) => item.title === "Олена Мудра" && item.filter === "npc"), true);
 	assert.equal(index.some((item) => item.title === "Стара брама" && item.filter === "locations"), true);
 	assert.equal(index.some((item) => item.title === "Зустріч" && item.target.hash === "session-scene-scene1"), true);
+	assert.equal(index.find((item) => item.target.hash === "campaign-note-n1")?.target.tab, "notes");
+	assert.equal(index.find((item) => item.title === "Репліка")?.target.tab, "scenes");
 	assert.equal(filterCampaignSearchResults(index, "пароль", new Set(CAMPAIGN_SEARCH_FILTERS)).length, 4);
 	const relevanceResults = [
 		{ id: "secondary", filter: "notes", title: "Dragoon", searchText: "dragoon dragon", target: { campaignSlug: "test" } },
@@ -52980,6 +52973,7 @@ await run("campaign search policies index campaign and session content", async (
 	assert.equal(loaded.some((item) => item.title === "Локальний герой"), true);
 	assert.equal(loaded.some((item) => item.title === "remote-characters"), false);
 	assert.equal(loaded.some((item) => item.title === "Завантажено"), true);
+	assert.equal(loaded.find((item) => item.target.hash === "session-note-loaded")?.target.tab, "notes");
 });
 
 await run("campaign search text and snippet policies preserve recursive boundaries", () => {
