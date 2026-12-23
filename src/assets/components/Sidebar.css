@@ -701,28 +701,53 @@
     border-radius: var(--radius-md);
 }
 
-.notebookToggle{position:fixed;top:5px;left:calc(var(--sidebar-collapsed) - 28px);z-index:1110;width:24px;height:25px;display:grid;place-content:center;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:21px;cursor:pointer}
-.notebookToggle:hover{color:var(--accent);border-color:var(--accent)}
-.notebookToggle.folded{left:4px}
-.App:has(.notebookToggle.folded){margin-left:31px!important}
-.notebookToggle.folded~.Sidebar,body:has(.dmFocus) .notebookToggle{display:none!important}
-.App:has(.dmFocus){margin-left:0!important}
+/* The two edge controls float without reserving workspace width. */
+body :is(.notebookToggle,.AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2,.AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn) {
+    position: fixed;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 32px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    z-index: 1110;
+    cursor: pointer;
+    box-shadow: 0 1px 4px #0002;
+}
+body :is(.notebookToggle,.AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2,.AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn):hover {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+.notebookToggle { left: calc(var(--sidebar-expanded) - 13px); }
+.App[data-compact-sidebar] .notebookToggle:not(.folded):has(~.Sidebar:not(.Sidebar__hovered)) { left: calc(var(--sidebar-collapsed) - 13px); }
+.notebookToggle.folded { left: 4px; }
+body .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2 { right: 4px; left: auto; }
+body .AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn { right: calc(var(--ai-chat-sidebar-offset,380px) - 13px); }
+body .AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn svg,body .AiFloatingTriggerV2>* { display:none; }
+body .AiFloatingTriggerV2:after,body .AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn:after {
+    content:"";
+    width:6px;
+    height:6px;
+    border:solid currentColor;
+    border-width:0 2px 2px 0;
+    transform:rotate(135deg);
+}
+body .AiAssistantSidebarV2 .AiAssistantHeaderV2__collapseBtn:after { transform:rotate(-45deg); }
+.App:has(.notebookToggle.folded),.App:has(.dmFocus){margin-left:0!important}
+.notebookToggle.folded~.Sidebar,body:has(.dmFocus) :is(.notebookToggle,.AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2){display:none!important}
 .Sidebar .Sidebar__titleText{font-size:16px}
-@media(max-width:767px){.notebookToggle{display:none}.notebookToggle.folded~.Sidebar.Sidebar__mobile_open{display:flex!important}.App:has(.notebookToggle.folded){margin-left:0!important}}
-
-.notebookToggle{left:calc(var(--sidebar-collapsed) - 38px)}
-.App:has(.notebookToggle.folded){margin-left:0!important}
-.notebookToggle.folded,body .AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2{
- position:fixed!important;top:50%!important;bottom:auto!important;transform:translateY(-50%)!important;
- width:26px!important;height:32px!important;min-width:0!important;min-height:0!important;padding:0!important;
- display:grid!important;place-items:center;border-radius:6px!important;
- background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--border)!important;
- z-index:1110!important;cursor:pointer;opacity:.8;box-shadow:none!important}
-body .AiCollapsedRailV2{display:contents!important}
-body .AiCollapsedRailV2>:not(button),body .AiFloatingTriggerV2>*{display:none!important}
-body .AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2{right:4px!important;left:auto!important}
-body .AiFloatingTriggerV2:after{content:"\2039";font-size:21px}
-body:has(.dmFocus) :is(.notebookToggle.folded,.AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2){display:none!important}
+@media(max-width:767px){
+    body .notebookToggle{display:none!important}
+    .notebookToggle.folded~.Sidebar.Sidebar__mobile_open{display:flex!important}
+}
 .Sidebar__manageResources {
     display: grid;
     place-items: center;

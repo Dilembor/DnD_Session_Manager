@@ -538,7 +538,11 @@ export default function Sidebar({
 
 	return (
 		<>
-			<button className={"notebookToggle"+(folded?" folded":"")} aria-expanded={!folded} title={folded?"Show Session notebook":"Hide Session notebook"} onClick={toggleNotebook}>{folded?"\u203a":"\u2039"}</button>
+			<button className={"notebookToggle"+(folded?" folded":"")} aria-expanded={!folded} title={folded?"Show Session notebook":"Hide Session notebook"} onClick={toggleNotebook}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+					<polyline points={folded ? "9 18 15 12 9 6" : "15 18 9 12 15 6"} />
+				</svg>
+			</button>
  <aside
 				ref={asideRef}
 				className={getSidebarClassName(isSidebarExpanded, isMobileOpen)}

@@ -54,7 +54,7 @@ export function useAiChatLayout(): AiChatLayoutState {
 	useEffect(() => {
 		if (typeof document === "undefined") return;
 		const ownerId = Symbol("ai-chat-sidebar-offset");
-		const offset = isDesktop ? (isCollapsed ? "44px" : "380px") : "0px";
+		const offset = isDesktop && !isCollapsed ? "380px" : "0px";
 		activeSidebarOffsets.set(ownerId, offset);
 		document.documentElement.style.setProperty(AI_CHAT_SIDEBAR_OFFSET_VAR, offset);
 		return () => {
