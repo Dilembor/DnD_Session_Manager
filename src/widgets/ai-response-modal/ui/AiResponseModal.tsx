@@ -12,7 +12,7 @@ import type {
 import { EditableField } from "../../../features/editor/ui/index.js";
 import { createNoteCardComponent } from "../../../features/notes/ui/index.js";
 import { renderMentionText } from "../../../features/entity-link/index.js";
-import { classNames, getNoteListLabel } from "../../../shared/lib/index.js";
+import { classNames, getNoteListLabel, plainNoteText } from "../../../shared/lib/index.js";
 import { formatSourceLabel } from "../../../entities/reference/index.js";
 import { lang } from "../../../shared/lib/index.js";
 import {
@@ -591,7 +591,7 @@ function AiResponseModal({
 		const orderChanged = uniqueOrder && beforeOrder.some((key, index) => key !== afterOrder[index]);
 		const noteOrderLabel = (key: string, notes: Map<string, unknown>, positions: Map<string, number>) => {
 			const note = notes.get(key);
-			const title = isObjectSnapshot(note) ? String(note.title || note.text || "").trim().slice(0, 60) : "";
+			const title = isObjectSnapshot(note) ? plainNoteText(note.title, 60) || plainNoteText(note.text, 60) : "";
 			return `${positions.get(key)}. ${title || lang.t("Note")}`;
 		};
 		const keys = [

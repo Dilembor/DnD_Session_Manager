@@ -28192,6 +28192,12 @@ await run("draggable-list model preserves threshold, keys, and reorder rules", (
 });
 
 await run("note presentation preserves collapse and virtual-item decisions", () => {
+	const preview = getNoteCardPresentation(
+		{ id: "preview", text: "### **Дім**\n* [Тібер]{Тібера}", collapsed: true },
+		false, true, 7,
+	);
+	assert.equal(preview.shortText, "Дім Тіб");
+	assert.equal(preview.hasTruncatedPreview, true);
 	assert.deepEqual(
 		getNoteCardPresentation(
 			{ id: "note", title: " Plan ", text: "Details", collapsed: true },
@@ -76233,7 +76239,7 @@ await run("Campaign note selections filter the workspace and token preview and p
 	await withTestSlug("chat-campaign-notes", async slug => {
 		const notes = [
 			{ id: 0, title: "Вежа", text: "Камінь" },
-			{ id: "b", text: "Таємний вхід" },
+			{ id: "b", text: "### Таємний вхід\n* **Ключ:** [Тібер] має [мапу](map.png)" },
 			{ id: "ignored", text: "Прихована", _aiIgnored: true },
 		];
 		await storage.writeCampaign(slug, { id: slug, name: "Світ", slug, notes });
@@ -76241,7 +76247,7 @@ await run("Campaign note selections filter the workspace and token preview and p
 		const args = { campaignSlug: slug, workspaceContext: { viewType: "campaign" } };
 		const preview = await buildChatContextPreview(deps, { ...args, contextSettings: {} });
 		const items = preview.catalog.campaignNotes;
-		assert.deepEqual(items.map(item => item.name), ["Вежа", "Таємний вхід"]);
+		assert.deepEqual(items.map(item => item.name), ["Вежа", "Таємний вхід Ключ: Тібер має мапу"]);
 		assert.deepEqual(items.map(item => item.id), ["0", "b"]);
 		const partial = toggleContextItem("campaignNotes", {}, "b", ["0", "b"]);
 		const repo = createSqliteAiChatRepository({ storage });

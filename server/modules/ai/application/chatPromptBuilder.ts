@@ -1,3 +1,4 @@
+import { plainNoteText } from "../../../../shared/notePreview.ts";
 import { createHash } from "node:crypto";
 import type { SqliteStorage } from "../../../storage.ts";
 import {
@@ -1258,7 +1259,7 @@ export async function buildChatContextPreview(
 	} = {
 		campaignNotes: visibleCampaignNotes(campaign?.notes).map(({ id, note }, index) => ({
 			id,
-			name: String(note.title || "").trim() || String(note.text || "").trim().replace(/\s+/g, " ").slice(0, 80)
+			name: plainNoteText(note.title) || plainNoteText(note.text, 80)
 				|| (isUk ? "Нотатка " : "Note ") + (index + 1),
 			meta: "",
 			tokenEstimate: estimateTokensFromText(JSON.stringify(note)),
