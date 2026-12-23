@@ -17,7 +17,7 @@ import {
 	type BackupImportStrategy,
 } from "../../../features/backup/index.js";
 import { downloadBlob, lang } from "../../../shared/lib/index.js";
-import { Button, Icon, Tooltip } from "../../../shared/ui/index.js";
+import { Button, getTopModal, Icon, Tooltip } from "../../../shared/ui/index.js";
 import {
 	buildSidebarCampaignOrder,
 	getSidebarCampaignSelection,
@@ -30,6 +30,7 @@ import {
 	SIDEBAR_SHORTCUT_LABELS,
 	type SidebarCampaign,
 	type SidebarCampaignGroup,
+	type SidebarShortcutAction,
 } from "../model/sidebar.ts";
 import SidebarArchiveControls from "./SidebarArchiveControls.tsx";
 import SidebarCampaignSection from "./SidebarCampaignSection.tsx";
@@ -65,6 +66,19 @@ export interface SidebarProps {
 	onSelectCampaign: (campaignSlug: string) => void;
 	onCreateCampaign: () => void;
 }
+
+const shortcutModalSelectors: Partial<
+	Record<NonNullable<SidebarShortcutAction>, string>
+> = {
+	bestiary: '[data-reference-tab="bestiary"]',
+	spells: '[data-reference-tab="spells"]',
+	rulesReference: '[data-reference-tab="conditions"]',
+	playerQuestions: ".PlayerQuestionsModalContent__modal",
+	settings: ".SettingsModal__modal",
+	newCampaign: ".CreateCampaignModalContent",
+	importData: ".Sidebar__importStrategyModal",
+	globalSearch: ".GlobalSearchModal",
+};
 
 export default function Sidebar({
 	HistoryJournalButton,
@@ -416,12 +430,26 @@ export default function Sidebar({
 				altKey: event.altKey,
 				shiftKey: event.shiftKey,
 				repeat: event.repeat,
-				isEditableTarget: isSidebarEditableTarget(event.target),
 			});
-			if (!action) return;
+			if (!action || event.defaultPrevented) return;
+
+			const editable = isSidebarEditableTarget(event.target);
+			if (editable && action !== "globalSearch") return;
+
+			const modal = getTopModal();
+			const selector = shortcutModalSelectors[action];
+			if (
+				modal && selector &&
+				(modal.matches(selector) || modal.querySelector(selector))
+			) {
+				event.preventDefault();
+				modal.querySelector<HTMLButtonElement>(".Modal__close")?.click();
+				return;
+			}
+			if (editable) return;
 
 			if (action === "globalSearch") {
-				if (document.querySelector(".Modal__overlay")) return;
+				if (modal) return;
 				const trigger = document.querySelector<HTMLElement>(
 					'[data-global-search-trigger="true"]',
 				);

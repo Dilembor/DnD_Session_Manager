@@ -5,6 +5,7 @@ export { default as DraggableList } from "./DraggableList.tsx";
 export { default as Icon } from "./Icon.tsx";
 export { default as ListCard } from "./ListCard.tsx";
 export { default as Modal } from "./Modal.tsx";
+export { getTopModal } from "./useModalController.ts";
 export { getActiveScrollItemIndex, getScrollTopForVisibleListItem, useHashItemSelection } from "./useHashItemSelection.ts";
 export { SelectTabs } from "./Select.tsx";
 export { default as MultiSelect } from "./MultiSelect.tsx";
