@@ -83,13 +83,13 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 }
 
 export function SidebarSettingsModalContent({
-	initialAi,
+	initialAi, initialDrive, driveControls,
 	archiveControls,
 	onCancel,
 }: Omit<SettingsModalContentProps, "runtime">) {
 	const runtime = useSidebarSettingsModalRuntime();
 	return createElement(SidebarConfiguredSettingsModalContent, {
-		initialAi,
+		initialAi, initialDrive, driveControls,
 		archiveControls,
 		onCancel,
 		runtime,

@@ -113,6 +113,8 @@ export interface SettingsDatabaseUpdateViewProps {
 
 export interface SettingsModalViewProps {
 	initialAi?: boolean;
+	initialDrive?: boolean;
+	driveControls?: ReactElement;
 	archiveControls?: ReactElement;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
@@ -127,7 +129,7 @@ export interface SettingsModalViewProps {
 }
 
 type SettingsAiGroupProps = Omit<SettingsAiViewProps, "autoApplyAiChanges" | "onAutoApplyAiChangesChange"> & SettingsModalCompositionSlots;
-type SettingsSection = "general" | "campaign" | "ai" | "storage";
+type SettingsSection = "general" | "campaign" | "ai" | "storage" | "drive";
 
 function LanguageFlag({ code }: { code: string }) {
 	if (code !== "uk" && code !== "en") return null;
@@ -1313,6 +1315,8 @@ function SettingsScopedGroup({
 
 export default function SettingsModalView({
 	initialAi,
+	initialDrive,
+	driveControls,
 	archiveControls,
 	notification,
 	general,
@@ -1325,7 +1329,7 @@ export default function SettingsModalView({
 	onNotificationClose,
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
-	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
+	const [activeSection, setActiveSection] = useState<SettingsSection>(initialDrive ? "drive" : initialAi ? "ai" : "general");
 	const helpId = useId();
 	const [helpOpen, setHelpOpen] = useState(false);
 	const [header, setHeader] = useState<Element | null>(null);
@@ -1338,6 +1342,7 @@ export default function SettingsModalView({
 		{ id: "campaign", label: "Campaign" },
 		{ id: "ai", label: "AI assistant" },
 		{ id: "storage", label: "Data & history" },
+		{ id: "drive", label: "Google Drive" },
 	];
 	return (
 		<div className="SettingsModal" ref={findHeader}>
@@ -1378,7 +1383,8 @@ export default function SettingsModalView({
 				</nav>
 				<div className="SettingsModal__content">
 			<div hidden={activeSection !== "general"}><SettingsGeneralGroup {...general} /></div>
-			<div hidden={activeSection === "general"}>
+			{activeSection === "drive" && driveControls}
+			<div hidden={activeSection === "general" || activeSection === "drive"}>
 			<SettingsScopedGroup
 				activeSection={activeSection}
 				archiveControls={archiveControls}

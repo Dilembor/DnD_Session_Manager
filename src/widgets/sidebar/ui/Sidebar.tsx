@@ -276,7 +276,7 @@ export default function Sidebar({
 		});
 	};
 
-	const handleOpenSettingsModal = (initialAi = false) => {
+	const handleOpenSettingsModal = (initialAi = false, initialDrive = false) => {
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		void openModal({
@@ -288,6 +288,8 @@ export default function Sidebar({
 				<SidebarSettingsModalContent
 					onCancel={() => closeModal()}
 					initialAi={initialAi}
+					initialDrive={initialDrive}
+					driveControls={<DriveSync />}
 					archiveControls={
 						<SidebarArchiveControls
 							onExport={handleExport}
@@ -302,8 +304,10 @@ export default function Sidebar({
 	const handleOpenSettings = () => handleOpenSettingsModal();
 	useEffect(() => {
 		const open = () => handleOpenSettingsModal(true);
+		const drive = () => handleOpenSettingsModal(false,true);
+		window.addEventListener("prm:drive",drive);
 		window.addEventListener("prm:manage-ai", open);
-		return () => window.removeEventListener("prm:manage-ai", open);
+		return () => { window.removeEventListener("prm:drive",drive); window.removeEventListener("prm:manage-ai", open); };
 	}, [handleOpenSettingsModal]);
 
 	const handleCampaignClick = (campaignSlug: string) => {
@@ -615,7 +619,6 @@ export default function Sidebar({
 					accept=".json,.gz,.prma,.prma.gz"
 					onChange={handleFileChange}
 				/>
-				<DriveSync />
 				<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.settings}>
 					<button
 						type="button"

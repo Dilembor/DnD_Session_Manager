@@ -1,3 +1,4 @@
+import { DriveBadge } from "./DriveSync";
 import {useNavigate} from "react-router";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -61,7 +62,7 @@ export default function SidebarLinks({
 	return (
 		<div className="Sidebar__links">
 			<h2 className="Sidebar__sectionTitle">
-				<span>{lang.t("Library")}</span>
+				<span>{lang.t("Library")}</span><DriveBadge />
 			</h2>
 			<SidebarLink
 				icon="skull"

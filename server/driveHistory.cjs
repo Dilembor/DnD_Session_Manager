@@ -1,0 +1,95 @@
+const delta=require("./driveDelta.cjs");
+const {createHash}=require("node:crypto");
+const hash=data=>createHash("sha256").update(data).digest("hex");
+const api="https://www.googleapis.com/drive/v3/files";
+function valid(id){
+  if(typeof id!=="string"||!/^[\w-]+$/.test(id)) throw Error("Invalid Drive identifier.");
+  return id;
+}
+async function pages(drive,url,field,options){
+  const query=new URLSearchParams({...options,pageSize:"1000"});
+  const all=[];
+  for(;;){
+    const page=await (await drive(url+"?"+query)).json();
+    all.push(...(page[field]||[]));
+    if(!page.nextPageToken) return all;
+    query.set("pageToken",page.nextPageToken);
+  }
+}
+async function metadata(drive,id){
+  return (await drive(api+"/"+valid(id)+"?fields=headRevisionId,version,parents,trashed,name,mimeType")).json();
+}
+// Drive v3 media responses can omit ETag. Never substitute a revision ID
+// for a conditional-write token. Use the same API version for read and write.
+async function indexLock(drive,index,meta,mediaTag){
+  if(mediaTag) return {etag:mediaTag,version:"v3",method:"PATCH"};
+  const file=await (await drive("https://www.googleapis.com/drive/v2/files/"+valid(index)+"?fields=etag,headRevisionId,version")).json();
+  if(!file.etag) throw Error("Google Drive did not provide a write lock. The index was not changed.");
+  if(!meta.version || file.version!==meta.version || file.headRevisionId!==meta.headRevisionId)
+    throw Error("Drive changed while preparing the update. Refresh versions.");
+  return {etag:file.etag,version:"v2",method:"PUT"};
+}
+async function revision(drive,index,id){
+  return (await drive(api+"/"+valid(index)+"/revisions/"+valid(id)+"?alt=media")).json();
+}
+async function scan(drive,index,folder,head,parallel,summary,inventory,compare){
+  const url=api+"/"+valid(index);
+  const [meta,revisions,files]=await Promise.all([
+    metadata(drive,index),
+    pages(drive,url+"/revisions","revisions",{fields:"nextPageToken,revisions(id,modifiedTime,size)"}),
+    pages(drive,api,"files",{q:"trashed=false and '"+valid(folder)+"' in parents",fields:"nextPageToken,files(id,size)"})
+  ]);
+  if(!meta.headRevisionId||!revisions.some(r=>r.id===meta.headRevisionId)) throw Error("Cannot identify latest revision. Refresh again.");
+  const sizes=new Map(files.map(f=>[f.id,Number(f.size)]));
+  const chunks=new Map(), used=new Set(), latest=new Set();
+  const rows=revisions.map(r=>({id:r.id,at:Date.parse(r.modifiedTime),latest:r.id===meta.headRevisionId,indexBytes:Number(r.size)||0}));
+  async function inspect(row,h){
+    const refs=new Set();
+    const source=await delta.resolve(h,{},id=>{
+      refs.add(id);
+      if(!chunks.has(id)) chunks.set(id,drive(api+"/"+valid(id)+"?alt=media").then(r=>r.arrayBuffer()).then(b=>Buffer.from(b)));
+      return chunks.get(id);
+    });
+    if(!source.json||hash(source.json)!==source.digest) throw Error("Invalid snapshot");
+    for(const id of Object.values(source.images||{})) refs.add(id);
+    const info=summary(source.json);
+    const missing=[...refs].filter(id=>!Number.isFinite(sizes.get(id)));
+    Object.assign(row,info,{digest:h.digest,bytes:row.indexBytes,records:inventory(source.json)});
+    for(const id of refs){
+      row.bytes+=sizes.get(id)||0;
+      (row.latest?latest:used).add(id);
+    }
+    if(missing.length) row.error="Missing files: "+missing.length;
+  }
+  await parallel(rows,async row=>{
+    try{await inspect(row,await revision(drive,index,row.id))}
+    catch(e){row.error=e.message}
+  });
+  if((await metadata(drive,index)).headRevisionId!==meta.headRevisionId ||
+    rows.find(r=>r.latest)?.digest!==head.digest) throw Error("Drive changed. Refresh versions.");
+  for(const h of head.history||[]){
+    if(rows.some(r=>r.digest===h.digest)) continue;
+    const row={id:"saved-"+h.digest,at:h.at,indexBytes:0,saved:true};
+    try{await inspect(row,h)}catch(e){row.error=e.message}
+    rows.push(row);
+  }
+  rows.sort((a,b)=>Number(!!b.latest)-Number(!!a.latest)||(b.at||0)-(a.at||0));
+  for(const [i,row] of rows.entries()){
+    if(row.records&&rows[i+1]?.records) row.diff=compare(rows[i+1].records,row.records);
+    delete row.records;
+  }
+  const indexes=rows.reduce((n,r)=>n+(r.latest?0:r.indexBytes),0);
+  let bytes=indexes,extra=indexes;
+  for(const id of used){
+    bytes+=sizes.get(id)||0;
+    if(!latest.has(id)) extra+=sizes.get(id)||0;
+  }
+  return {rows,bytes,extra,partial:rows.some(r=>r.error),headId:meta.headRevisionId};
+}
+async function remove(drive,index,ids,headId){
+  const meta=await metadata(drive,index);
+  if(!meta.headRevisionId||meta.headRevisionId!==headId||ids.includes(headId)) throw Error("Latest version protected. Refresh history.");
+  for(const id of ids) await drive(api+"/"+valid(index)+"/revisions/"+valid(id),{method:"DELETE"});
+}
+module.exports={scan,revision,remove,metadata,indexLock};
+

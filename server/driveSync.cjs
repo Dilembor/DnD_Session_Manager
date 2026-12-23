@@ -18,6 +18,46 @@ const home = path.join(process.env.LOCALAPPDATA || require("os").homedir(), "DnD
 const origin = "http://localhost:5000";
 const redirect_uri = origin + "/api/drive/callback";
 const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+function library() { return hash(path.resolve(storage.DB_PATH)); }
+function key(account) { return hash(account.id+"|"+library()); }
+function inventory(json) {
+  const rows=new Map();
+  const data=JSON.parse(json || '{"campaigns":[]}');
+  function add(group,list=[]) {
+    if(Array.isArray(list)) list.forEach((v,i)=>{
+      const name=group+"/"+(v?.relativePath||v?.id||v?.fileName||v?.slug||i);
+      rows.set(name,hash(JSON.stringify(v)));
+    });
+  }
+  for(const [i,c] of data.campaigns.entries()) {
+    const b=c.bundle, id=b.meta?.id||i;
+    rows.set("campaign/"+id,hash(JSON.stringify(b.meta||{})));
+    add("image/"+id,c.images);
+    add("session/"+id,b.sessions);
+    add("chat/"+id,c.aiChats);
+    for(const [type,list] of Object.entries(b.entities||{})) add(type+"/"+id,list);
+  }
+  for(const [type,list] of Object.entries(data.applicationData||{}))
+    add(type==="images"?"image/app":type,list);
+  return rows;
+}
+function compare(from,to) {
+  let records=0,images=0,deleted=0,removedImages=0,campaigns=0;
+  for(const [k,v] of to) if(from.get(k)!==v) k.startsWith("image/")?images++:records++;
+  for(const k of from.keys()) if(!to.has(k)){
+    deleted++;
+    if(k.startsWith("image/")) removedImages++;
+    if(k.startsWith("campaign/")) campaigns++;
+  }
+  return {records,images,deleted,removedImages,campaigns};
+}
+function risky(d) { return d.campaigns>0 || d.deleted>=5 || d.removedImages>=3; }
+function summary(json) {
+  const rows=inventory(json);
+  return {campaigns:JSON.parse(json).campaigns.length,images:[...rows.keys()].filter(k=>k.startsWith("image/")).length};
+}
+let review=null, versions=null, catalogue=null;
+const historyApi=require("./driveHistory.cjs");
 async function load(name) {
   try { return JSON.parse(await fs.readFile(path.join(home,name),"utf8")); }
   catch(error) { if(error.code !== "ENOENT") throw error; return {}; }
@@ -43,7 +83,11 @@ function driveClient(bearer) {
     const response=await fetch(url,{...options,signal:timeout(90000),
       headers:{...options.headers,Authorization:"Bearer "+bearer}});
     if(response.status===401) token=null;
-    if(!response.ok) throw Error("Google Drive HTTP "+response.status+". Retry Sync now or reconnect.");
+    if(response.status===412) throw Error("Drive changed during the operation. Refresh versions.");
+    if(!response.ok) {
+      const detail=await response.json().catch(()=>null);
+      throw Error("Google Drive HTTP "+response.status+": "+(detail?.error?.message || "Retry or reconnect."));
+    }
     return response;
   };
 }
@@ -82,7 +126,7 @@ route("get","callback",async(req,res)=>{
   const drive=driveClient(tokens.access_token);
   const {user}=await (await drive("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)")).json();
   await save("account.json",{client_id,client_secret,refresh_token:tokens.refresh_token,email:user.emailAddress,id:user.permissionId,auto:true});
-  dirty=failed=false;
+  catalogue=review=versions=null; dirty=failed=false;
   exitError="";
   message="Connected. Select Sync now to compare files.";
   conflict="";
@@ -93,13 +137,15 @@ route("post","disconnect",async(req,res)=>{
   pending=null;
   token=null;
   await save("account.json",{});
-  dirty=failed=false;
+  catalogue=review=versions=null; dirty=failed=false;
   message=conflict=exitError="";
   res.json({});
 });
 route("post","status",async(req,res)=>{
-  const {email,auto,last,folder}=await load("account.json");
-  res.json({engine:"sqlite-sync-4",email,auto,last,folder,message,conflict,dirty,failed,exitError,busy:!!running});
+  const account=await load("account.json");
+  const {email,auto,folder}=account;
+  const {last,stats,history=[]}=account.id ? await load(key(account)+".status.json") : {};
+  res.json({historyLock:2,engine:"sqlite-sync-4",email,auto,last,folder,stats,history:versions||history,review,message,conflict,dirty,failed,exitError,busy:!!running});
 });
 route("post","auto",async(req,res)=>{
   const account=await load("account.json");
@@ -110,7 +156,7 @@ route("post","auto",async(req,res)=>{
 // Sync a consistent logical snapshot, never the live SQLite database or WAL.
 let cache;
 async function snapshot() {
-  cache ??= await load("image-cache.json");
+  cache ??= await load(library()+".images.json");
   const images=new Map(), next={};
   async function image(file) {
     const stat=await fs.stat(file,{bigint:true});
@@ -130,7 +176,7 @@ async function snapshot() {
     images.set(digest,async()=>bytes);
     return {imageDigest:digest};
   });
-  if(JSON.stringify(next)!==JSON.stringify(cache)) await save("image-cache.json",next);
+  if(JSON.stringify(next)!==JSON.stringify(cache)) await save(library()+".images.json",next);
   cache=next;
   return {json,images,digest:hash(json)};
 }
@@ -205,26 +251,127 @@ async function singleRecord(before,target) {
   if(JSON.stringify(here)===target) return write;
 }
 
-async function sync(mode,choice) {
-  const account=await load("account.json");
-  if(!account.id) return;
-  if(mode!=="manual" && !account.auto) {
-    if(mode==="startup" && account.last) {
-      const previous=await load(hash(account.id)+".json");
-      dirty=(await snapshot()).digest !== (previous.localDigest || previous.digest);
-    }
-    return;
-  }
-  failed=false;
-  conflict=choice ? conflict : "";
-  if(mode==="manual") exitError="";
+async function authorizedClient(account) {
   const {client_id,client_secret,refresh_token}=account;
   if(!token || token.key!==refresh_token || token.until<=Date.now()) {
     const result=await exchange({client_id,client_secret,refresh_token,grant_type:"refresh_token"});
     token={key:refresh_token,value:result.access_token,until:Date.now()+1000*(result.expires_in-90)};
   }
-  const drive=driveClient(token.value);
-  const previous=await load(hash(account.id)+".json");
+  return driveClient(token.value);
+}
+async function listVersions(body){
+  const account=await load("account.json");
+  if(!account.id) throw Error("Sign in first.");
+  const drive=await authorizedClient(account);
+  async function find(q){
+    const query=new URLSearchParams({q:"trashed=false and "+q,fields:"files(id)",pageSize:"2"});
+    const {files}=await (await drive(api+"?"+query)).json();
+    if(files.length!==1) throw Error(files.length?"Duplicate Drive libraries.":"No shared library found.");
+    return files[0].id;
+  }
+  const folder=await find("mimeType='application/vnd.google-apps.folder' and appProperties has { key='dndSync' and value='v1' }");
+  const index=await find("'"+folder+"' in parents and name='sync-sqlite.json'");
+  const response=await drive(api+"/"+index+"?alt=media");
+  const head=await response.json();
+  if(!body.remove){
+    const report=await historyApi.scan(drive,index,folder,head,parallel,summary,inventory,compare);
+    const local=await snapshot();
+    const matching=report.rows.find(row=>row.digest===local.digest);
+    if(matching) matching.onPC=true;
+    report.localImages=local.images.size;
+    report.localCampaigns=JSON.parse(local.json).campaigns.length;
+    catalogue={index,account:account.id,report,nonce:crypto.randomUUID()};
+    return {...report,nonce:catalogue.nonce};
+  }
+  if(!catalogue || catalogue.account!==account.id || catalogue.index!==index ||
+     catalogue.nonce!==body.nonce || !Array.isArray(body.remove)) throw Error("Refresh versions first.");
+  const ids=[...new Set(body.remove)];
+  const {rows,headId}=catalogue.report;
+  const selected=ids.map(id=>rows.find(r=>r.id===id));
+  if(!ids.length || selected.some(r=>!r)) throw Error("Invalid selection.");
+  const all=ids.length===rows.length;
+  const replace=ids.includes(headId);
+  const meta=await historyApi.metadata(drive,index);
+  if(meta.headRevisionId!==headId) throw Error("The current Drive version changed. Refresh versions.");
+  if(meta.trashed || !meta.parents?.includes(folder) ||
+     meta.name!=="sync-sqlite.json" || meta.mimeType?.startsWith("application/vnd.google-apps."))
+    throw Error("The sync index was moved, renamed or trashed. Check the Drive folder.");
+  if(all) {
+    if(body.phrase!=="DELETE ALL" || catalogue.report.partial) throw Error("Full deletion requires a complete scan and DELETE ALL.");
+    const lock=await historyApi.indexLock(drive,index,meta,response.headers.get("etag"));
+    catalogue=null;
+    await drive("https://www.googleapis.com/drive/"+lock.version+"/files/"+index,{method:"DELETE",headers:{"If-Match":lock.etag}});
+    versions=[];
+    conflict="pending";
+    message="Drive version history removed. Local data kept. Use Upload to Drive to start again.";
+    await save(key(account)+".hold.json",{reason:message});
+    await save(key(account)+".status.json",{});
+    return {cleared:true};
+  }
+  let next=head;
+  if(replace){
+    const row=rows.find(r=>r.id===body.replacement && !ids.includes(r.id) && !r.error);
+    if(!row || body.phrase!=="DELETE CURRENT") throw Error("Choose an unchecked version to make current.");
+    next=row.saved ? head.history.find(h=>"saved-"+h.digest===row.id) : await historyApi.revision(drive,index,row.id);
+    if(!next || next.digest!==row.digest) throw Error("Replacement changed.");
+    const checked=await delta.resolve(next,{},async id=>Buffer.from(await (await drive(api+"/"+id+"?alt=media")).arrayBuffer()));
+    if(hash(checked.json)!==row.digest || !inventory(checked.json).size) throw Error("Choose a valid non-empty replacement.");
+  }
+  const keep=(head.history||[]).filter(h=>h.digest!==next.digest&&!selected.some(r=>r.digest===h.digest));
+  const revisions=selected.filter(r=>!r.saved).map(r=>r.id);
+  catalogue=null;
+  let active=headId;
+  if(replace || keep.length!==(head.history||[]).length){
+    const data={...next,history:keep};
+    const lock=await historyApi.indexLock(drive,index,meta,response.headers.get("etag"));
+    await drive("https://www.googleapis.com/upload/drive/"+lock.version+"/files/"+index+"?uploadType=media",{
+      method:lock.method,body:JSON.stringify(data),
+      headers:{"If-Match":lock.etag,"Content-Type":meta.mimeType||"application/octet-stream"}});
+    active=(await historyApi.metadata(drive,index)).headRevisionId;
+    if(active===headId || (await (await drive(api+"/"+index+"?alt=media")).json()).digest!==next.digest)
+      throw Error("Drive changed. Refresh versions.");
+  }
+  if(replace){
+    message="Current Drive version replaced. Download latest to update this computer.";
+    conflict="pending";
+    await save(key(account)+".hold.json",{reason:message});
+  }
+  await historyApi.remove(drive,index,revisions,active);
+  return {};
+}
+let scanning=null;
+route("post","versions",async(req,res)=>{
+  if(running || review) throw Error("Finish the current action first.");
+  if(!req.body.remove){
+    if(!scanning) scanning=listVersions({}).finally(()=>{scanning=null;});
+    res.json(await scanning);
+    return;
+  }
+  if(scanning) throw Error("Wait for the version list.");
+  const job=listVersions(req.body);
+  running=job.catch(()=>{});
+  try{res.json(await job)}finally{running=null}
+});
+async function sync(mode,options={}) {
+  const {direction="sync",restore,confirm}=options;
+  const manual=mode==="manual";
+  if(!manual && (conflict || review)) return;
+  if(!["sync","local","drive","restore","download"].includes(direction)) throw Error("Invalid action.");
+  if(["restore","download"].includes(direction) && !restore) throw Error("Choose a version.");
+  const choice=direction==="sync"?undefined:direction;
+  const account=await load("account.json");
+  if(!account.id) { if(manual) throw Error("Sign in first."); return; }
+  if(mode!=="manual" && !account.auto) {
+    if(mode==="startup") {
+      const previous=await load(key(account)+".json");
+      dirty=(await snapshot()).digest !== (previous.localDigest || previous.digest);
+    }
+    return;
+  }
+  failed=false; conflict="";
+  if(mode==="manual") exitError="";
+  const drive=await authorizedClient(account);
+  const previous=await load(key(account)+".json");
   async function find(q) {
     const query=new URLSearchParams({q:"trashed=false and "+q,fields:"files(id,name)",pageSize:"2"});
     const {files}=await (await drive(api+"?"+query)).json();
@@ -239,6 +386,8 @@ async function sync(mode,choice) {
   const [folderId,known,local]=await Promise.all([find(folderQuery),cached && children(cached),snapshot()]);
   let folder=folderId;
 
+  if(!folder && (previous.index || account.folder || direction!=="sync" || !inventory(local.json).size))
+    throw Error("Drive folder missing. Check your account and Drive trash before syncing.");
   if(!folder) {
     folder=(await (await drive(api,{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({name:"DnD Session Manager",mimeType:"application/vnd.google-apps.folder",appProperties:{dndSync:"v1"}})})).json()).id;
@@ -270,47 +419,63 @@ async function sync(mode,choice) {
   const app = payloadInfo.applicationData || {};
   const empty = !payloadInfo.campaigns.length && !local.images.size &&
     !app.customBestiary?.length && !app.favorites?.length;
-  const fingerprint = hash(JSON.stringify([folder,index,backupId,local.digest,remote.digest]));
-  if (choice && conflict !== fingerprint) throw Error("Files changed. Check again.");
+  const fingerprint = hash(JSON.stringify([account.id,folder,index,backupId,local.digest,remote.digest,head.block,direction,restore]));
+  const confirmed=manual && confirm && confirm===review?.token && review.fingerprint===fingerprint;
+  review=null;
+  if(confirm && !confirmed) throw Error("Files changed. Review again.");
+  const history=(head.history||[]).slice(0,2);
+  const visible=list=>list.map(({digest,at,campaigns,imagesCount})=>({digest,at,campaigns,images:imagesCount}));
+  versions=visible(history);
+
+  function pause(reason,stats) {
+    review={reason,stats,direction,restore,fingerprint,token:crypto.randomUUID()};
+    conflict=fingerprint;
+    throw Error(reason);
+  }
   if (index && hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
   const localChanged = local.digest !== (previous.localDigest || previous.digest);
   const driveChanged = replaced || remote.digest !== previous.digest;
-  let target = local.json;
-  if (!index && backupId) {
-    conflict = fingerprint;
-    if (choice === "drive") {
-      const archive = Buffer.from(await (await drive(api+"/"+backupId+"?alt=media")).arrayBuffer());
-      const backup = JSON.parse(gunzipSync(archive).toString());
-      if (backup.scope !== "all" || !Array.isArray(backup.campaigns) || !backup.applicationData)
-        throw Error("Invalid Drive backup.");
-      if (await find(indexQuery) || (await snapshot()).digest !== local.digest)
-        throw Error("Files changed. Retry.");
-      await saveLocalBackup((await backups.exportAllArchive()).buffer);
-      await backups.importArchive({payload:backup,mode:"all",strategy:"wipe_and_replace"});
-      changed = true;
-      conflict = "";
-      dirty=true;
-      message = "Backup restored. Select Sync now and Use local library to rebuild the index.";
-      return;
+  let target = local.json, source=remote;
+  const here=inventory(local.json), there=inventory(remote.json);
+  const blank=empty && !here.size;
+  if (!index && (backupId || previous.index) && direction!=="local")
+    throw Error("Missing Drive index. Check Drive trash or restore your archive before uploading.");
+  if (!index && direction!=="local" && direction!=="sync") throw Error("No Drive library found.");
+  if (!index && blank) throw Error("No data to sync.");
+  const historic=direction==="download";
+  if (direction==="restore" || historic) {
+    let selected=history.find(v=>v.digest===restore || "saved-"+v.digest===restore);
+    if(!selected) selected=await historyApi.revision(drive,index,restore);
+    if(!selected) throw Error("Version unavailable. Refresh history.");
+    source=await delta.resolve(selected,{},async id=>Buffer.from(await (await drive(api+"/"+id+"?alt=media")).arrayBuffer()));
+    if(!source.json || hash(source.json)!==selected.digest) throw Error("Invalid version.");
+    target=source.json;
+  } else if(direction==="drive") target=remote.json;
+  else if(direction==="local") {
+    if(blank && index) throw Error("An empty library cannot replace Drive.");
+  } else if(index && local.digest!==remote.digest) {
+    if(previous.inspection && localChanged && !blank){
+      conflict=fingerprint;
+      throw Error("This historical copy was edited. Choose Download latest or Upload to Drive.");
     }
-    if (choice !== "local") throw Error("Missing sync index. Use Drive to restore the backup or local to rebuild from this computer.");
-  }
-  if (!index && !backupId && empty && !previous.index)
-    throw Error("No Drive library yet. Sync the computer containing your campaigns first.");
-  if (index && local.digest !== remote.digest) {
-    if (!localChanged || (empty && !previous.index)) target = remote.json;
-    else if (driveChanged) {
-      conflict = fingerprint;
-      if (!replaced && previous.json && previous.localDigest === previous.digest) {
-        target = mergeLibrary(previous.json,local.json,remote.json,choice);
-      } else if (choice === "drive") target = remote.json;
-      else if (choice !== "local") throw Error("No shared baseline. Choose which complete library to keep.");
+    if(blank || !localChanged) target=remote.json;
+    else if(!previous.index || replaced || (driveChanged && (!previous.json || previous.localDigest!==previous.digest))) {
+      conflict=fingerprint;
+      throw Error("No shared baseline. Review and choose Download or Upload.");
+    } else if(driveChanged) {
+      conflict=fingerprint;
+      target=mergeLibrary(previous.json,local.json,remote.json);
     }
   }
-  conflict = "";
-  const digest = hash(target);
-  const pull = target !== local.json && (localChanged || driveChanged);
-  const push = digest !== remote.digest;
+  conflict="";
+  const digest=hash(target);
+  const pull=target!==local.json;
+  const push=!historic && digest!==remote.digest;
+  const desired=inventory(target);
+  if(!desired.size && there.size && push) throw Error("An empty library cannot replace Drive.");
+  const stats={download:compare(here,desired),upload:compare(there,historic?there:desired)};
+  if(!confirmed && (choice || risky(stats.download) || risky(stats.upload)))
+    pause(choice ? "Confirm replacement: "+summary(target).campaigns+" campaigns, "+summary(target).images+" images" : "Multiple deletions need approval.",stats);
   const needed = new Set();
   JSON.parse(target,(key,value)=>{
     if (key === "base64" && value?.imageDigest) needed.add(value.imageDigest);
@@ -322,17 +487,17 @@ async function sync(mode,choice) {
     if(id!==index || (index && (latest.digest!==remote.digest || latest.block!==head.block)))
       throw Error("Drive changed. Retry.");
   }
-  const write=pull && await singleRecord(local.json,target);
+  const write=pull && !choice && !confirmed && await singleRecord(local.json,target);
   if(write) {
     await verifyIndex();
     if((await snapshot()).digest!==local.digest) throw Error("Local changes pending. Retry.");
     await storage.withArchiveLock(write);
     changed=true;
   } else if (pull) {
-    if (hash(remote.json) !== remote.digest) throw Error("Invalid Drive snapshot.");
+    if (hash(source.json) !== source.digest) throw Error("Invalid Drive snapshot.");
     const images = new Map();
     await parallel(needed,async digest=>{
-      const id = remote.images[digest];
+      const id = source.images[digest];
       if (!local.images.has(digest) && (!id || !/^[\w-]+$/.test(id))) throw Error("Invalid file ID.");
       let bytes = await local.images.get(digest)?.();
       if (!bytes) bytes = Buffer.from(await (await drive(api+"/"+id+"?alt=media")).arrayBuffer());
@@ -352,13 +517,24 @@ async function sync(mode,choice) {
     await backups.importArchive({payload,mode:"all",strategy:"wipe_and_replace"});
     changed = true;
   }
+  if(historic && digest!==remote.digest){
+    const note="Previous version downloaded locally. Sync now returns to latest. Upload to Drive publishes this copy. Automatic sync paused.";
+    const baseline={index,digest:remote.digest,json:remote.json,images:remote.images,block:remote.block,localDigest:(await snapshot()).digest,inspection:true};
+    await save(key(account)+".hold.json",{reason:note});
+    await save(key(account)+".json",baseline);
+    await save(key(account)+".status.json",{last:Date.now(),stats,history:versions});
+    dirty=false;
+    conflict="preview";
+    message=note;
+    return;
+  }
   let current=head;
   let images=remote.images || {};
   if (push) {
     images={};
     await parallel(needed,async key=>{
       const name=key+".image";
-      let id=remote.images?.[key] || await find(inside+"name='"+name+"'");
+      let id=source.images?.[key] || await find(inside+"name='"+name+"'");
       if(!id) {
         const bytes=await local.images.get(key)?.();
         if(!bytes || hash(bytes)!==key) throw Error("Image changed. Retry.");
@@ -367,6 +543,14 @@ async function sync(mode,choice) {
       images[key]=id;
     });
     current=await delta.publish(remote,target,images,bytes=>put(hash(bytes)+".delta.gz",bytes));
+    current.at=Date.now();
+    current.history=history;
+    if(index) {
+      const prior={format:head.format,block:head.block,digest:head.digest,depth:head.depth,at:head.at,
+        campaigns:JSON.parse(remote.json).campaigns.length,imagesCount:summary(remote.json).images};
+      if(!prior.block) Object.assign(prior,await delta.publish({},remote.json,remote.images,bytes=>put(hash(bytes)+".delta.gz",bytes)));
+      current.history=[prior,...history.filter(v=>v.digest!==digest && v.digest!==prior.digest)].slice(0,2);
+    }
     await Promise.all([verifyIndex(),find(folderQuery).then(id=>{
       if(id!==folder) throw Error("Drive folder changed. Retry.");
     })]);
@@ -374,38 +558,54 @@ async function sync(mode,choice) {
   }
   const state={index,digest,json:target,block:current.block,images,
     localDigest:pull ? (await snapshot()).digest : local.digest};
-  if(push || pull || previous.index!==index || previous.block!==current.block || previous.digest!==digest)
-    await save(hash(account.id)+".json",state);
+  if(previous.inspection || push || pull || previous.index!==index || previous.block!==current.block || previous.digest!==digest)
+    await save(key(account)+".json",state);
   // Refresh recovery archives at checkpoints, never for ordinary word edits.
-  if(!backupId || (push && remote.depth>=64)) {
+  if(!backupId || (push && (!indexId || remote.depth>=64))) {
     const archive=await backups.exportAllArchive();
     await put("backup-sqlite.prma.gz",archive.buffer,backupId);
   }
-  await save("account.json",{...account,folder,last:Date.now()});
+  versions=visible(current.history||[]);
+  await save(key(account)+".status.json",{last:Date.now(),stats,history:versions});
+  await save("account.json",{...account,folder});
   dirty=false;
-  message = push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
+  if(push) catalogue=null;
+  message = !push && !pull && direction==="drive" ? "Already identical to latest. Select an earlier version below." : direction==="restore" ? "Version restored" : push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
   try { require('./syncSound.cjs').playSyncSound(); }
   catch (error) { console.warn('Sync sound unavailable:', error.message); }
 }
 async function saveLocalBackup(bytes) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
-  const file=path.join(home,"before-sync.prma.gz");
+  const file=path.join(home,library()+".before-sync.prma.gz");
   await fs.writeFile(file+".tmp",bytes);
   await fs.rename(file+".tmp",file);
 }
 async function run(mode,choice) {
   try {
     if(mode==="startup") {
-      exitError=(await load("exit.json")).error || "";
-      if(exitError) await save("exit.json",{});
+      exitError=(await load(library()+".exit.json")).error || "";
+      if(exitError) await save(library()+".exit.json",{});
     }
     deadline=mode==="startup" ? AbortSignal.timeout(12000) : undefined;
+    if(mode!=="manual" && (await load("account.json")).id) {
+      const account=await load("account.json");
+      const hold=await load(key(account)+".hold.json");
+      if(hold.reason) { conflict="pending"; failed=true; message=hold.reason; return; }
+    }
     await sync(mode,choice);
+    if(mode==="manual" && !failed && !conflict) {
+      const account=await load("account.json");
+      if(account.id) await save(key(account)+".hold.json",{});
+    }
   } catch(error) {
     failed=true;
     message=error.name==="TimeoutError" ? "Drive took too long. Local data is available. Retry Sync now." : error.message;
+    if(conflict || review || choice?.confirm) {
+      const account=await load("account.json");
+      if(account.id) await save(key(account)+".hold.json",{reason:message});
+    }
     if(mode==="exit") {
-      await save("exit.json",{error:message}).catch(err=>console.error(err.message));
+      await save(library()+".exit.json",{error:message}).catch(err=>console.error(err.message));
     }
   } finally { deadline=undefined; }
 }
@@ -421,9 +621,18 @@ async function waitForSync(req,res,next) {
   if(!res.destroyed) next();
 }
 function markDirty() { dirty=true; }
+route("post","cancel",async(req,res)=>{
+  if(running) throw Error("Wait for sync to finish.");
+  review=null;
+  conflict="pending";
+  message="Cancelled. Automatic sync paused until a successful manual sync.";
+  const account=await load("account.json");
+  if(account.id) await save(key(account)+".hold.json",{reason:message});
+  res.json({});
+});
 route("post","sync",async(req,res)=>{
   if(!req.body.manual || running) throw Error("Wait for sync to finish.");
-  await start("manual",req.body.choice);
+  await start("manual",req.body);
   res.json({changed});
 });
 function awaitingGoogle() {
