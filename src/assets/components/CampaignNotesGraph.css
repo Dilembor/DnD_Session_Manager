@@ -1,5 +1,8 @@
 .CampaignNotesGraph {
 	display: grid;
+	flex: 1;
+	grid-template-rows: minmax(0, 1fr);
+	min-height: 360px;
 	grid-template-columns: minmax(0, 1fr) minmax(270px, 330px);
 	gap: var(--space-3);
 	align-items: stretch;
@@ -382,8 +385,8 @@
 
 .CampaignNotesGraph__canvasWrap {
 	position: relative;
-	height: 760px;
-	min-height: 640px;
+	flex: 1;
+	min-height: 0;
 	overflow: hidden;
 	background: var(--panel);
 	overscroll-behavior: contain;
@@ -724,13 +727,8 @@
 		stroke-width 140ms ease;
 }
 
-.CampaignNotesGraph__flowEdge.is_contains .react-flow__edge-path {
-	filter: none;
-}
-
-.CampaignNotesGraph__flowEdge.is_mentions .react-flow__edge-path,
-.CampaignNotesGraph__flowEdge.is_sequence .react-flow__edge-path {
-	filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor, transparent 70%));
+.CampaignNotesGraph__canvasWrap .react-flow__viewport {
+	will-change: transform;
 }
 
 .CampaignNotesGraph__canvasWrap .react-flow__controls,
@@ -1114,7 +1112,9 @@
 
 @media (max-width: 1100px) {
 	.CampaignNotesGraph {
+		flex: 1 0 auto;
 		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(400px, 1fr) auto;
 	}
 
 	.CampaignNotesGraph__details {
@@ -1169,11 +1169,6 @@
 
 	.CampaignNotesGraph__message {
 		top: calc(var(--space-2) + 96px);
-	}
-
-	.CampaignNotesGraph__canvasWrap {
-		height: 580px;
-		min-height: 520px;
 	}
 
 	.CampaignNotesGraph__canvasWrap .react-flow__minimap {

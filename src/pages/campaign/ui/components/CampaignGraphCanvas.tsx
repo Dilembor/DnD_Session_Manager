@@ -82,6 +82,26 @@ function CampaignGraphMiniMap<Data extends CampaignGraphCanvasNodeData>({
 	const flowHeight = useStore((state) => state.height);
 	const bounds = useMemo(() => getCampaignGraphMiniMapBounds(nodes), [nodes]);
 
+	// Panning changes the viewport mask, but the marker layer stays in graph coordinates.
+	const markers = useMemo(() => (
+		<g>
+			{nodes.filter((node) => !node.hidden).map((node) => {
+				const { width, height } = getCampaignGraphMiniMapNodeSize(node);
+				return (
+					<rect
+						key={node.id}
+						x={node.position.x - width / 2}
+						y={node.position.y - height / 2}
+						width={width}
+						height={height}
+						rx={10}
+						fill={node.data?.color || "var(--muted)"}
+					/>
+				);
+			})}
+		</g>
+	), [nodes]);
+
 	const moveViewport = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
 		if (!bounds || !svgRef.current) return;
 		const transform = svgRef.current.getScreenCTM();
@@ -127,20 +147,7 @@ function CampaignGraphMiniMap<Data extends CampaignGraphCanvasNodeData>({
 					if (activePointerRef.current === event.pointerId) activePointerRef.current = null;
 				}}
 			>
-				{nodes.filter((node) => !node.hidden).map((node) => {
-					const { width, height } = getCampaignGraphMiniMapNodeSize(node);
-					return (
-						<rect
-							key={node.id}
-							x={node.position.x - width / 2}
-							y={node.position.y - height / 2}
-							width={width}
-							height={height}
-							rx={10}
-							fill={node.data?.color || "var(--muted)"}
-						/>
-					);
-				})}
+				{markers}
 				{hasVisibleViewport && (
 					<>
 						<path
@@ -313,6 +320,15 @@ export function CampaignGraphCanvas<Data extends CampaignGraphCanvasNodeData>({
 	ariaLabelConfig,
 	colorMode,
 }: CampaignGraphCanvasProps<Data>) {
+	const movingRef = useRef(false);
+	const handleMoveStart = useCallback(() => {
+		movingRef.current = true;
+		onNodeHover(null);
+	}, [onNodeHover]);
+	const handleMoveEnd = useCallback(() => {
+		movingRef.current = false;
+	}, []);
+
 	return (
 		<div className="CampaignNotesGraph__canvasWrap">
 			<CampaignGraphCanvasMessages
@@ -329,7 +345,11 @@ export function CampaignGraphCanvas<Data extends CampaignGraphCanvasNodeData>({
 				onNodesChange={onNodesChange}
 				onNodeClick={(_event, node) => onNodeSelect(node.id)}
 				onNodeDoubleClick={(_event, node) => onNodeOpen(node.id)}
-				onNodeMouseEnter={(_event, node) => onNodeHover(node.id)}
+				onMoveStart={handleMoveStart}
+				onMoveEnd={handleMoveEnd}
+				onNodeMouseMove={(_event, node) => {
+					if (!movingRef.current) onNodeHover(node.id);
+				}}
 				onNodeMouseLeave={() => onNodeHover(null)}
 				onNodeDragStop={onNodeDragStop}
 				onPaneClick={onPaneClick}
@@ -346,7 +366,8 @@ export function CampaignGraphCanvas<Data extends CampaignGraphCanvasNodeData>({
 				zoomOnDoubleClick={false}
 				autoPanOnNodeDrag
 				autoPanOnNodeFocus
-				onlyRenderVisibleElements
+				// Avoid mounting and unmounting hundreds of links while panning dense graphs.
+				onlyRenderVisibleElements={flowNodes.length > 200 || flowEdges.length > 1000}
 				aria-label={lang.t("Campaign graph")}
 				ariaLabelConfig={ariaLabelConfig}
 				attributionPosition="top-right"
