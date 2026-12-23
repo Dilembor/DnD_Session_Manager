@@ -384,6 +384,8 @@ async function sync(mode,choice) {
   await save("account.json",{...account,folder,last:Date.now()});
   dirty=false;
   message = push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
+  try { require('./syncSound.cjs').playSyncSound(); }
+  catch (error) { console.warn('Sync sound unavailable:', error.message); }
 }
 async function saveLocalBackup(bytes) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
