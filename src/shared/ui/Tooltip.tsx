@@ -35,6 +35,7 @@ export interface TooltipProps {
 	className?: string;
 	anchorElement?: Element | null;
 	interactive?: boolean;
+	openOnClick?: boolean;
 }
 
 function containsNode(parent: Node | null, child: Node | null): boolean {
@@ -97,6 +98,7 @@ export default function Tooltip({
 	className,
 	anchorElement = null,
 	interactive = false,
+	openOnClick = false,
 }: TooltipProps) {
 	const tooltipIdRef = useRef(`tooltip-${Math.random().toString(36).slice(2)}`);
 	const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,6 +142,7 @@ export default function Tooltip({
 	}, []);
 
 	const scheduleCloseTooltip = useCallback(() => {
+		if (openOnClick) return;
 		triggerActiveRef.current = false;
 		if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
 		closeTimerRef.current = setTimeout(() => {
@@ -162,7 +165,7 @@ export default function Tooltip({
 			}
 			closeTooltip();
 		}, CLOSE_DELAY);
-	}, [anchorElement, closeTooltip, interactive]);
+	}, [anchorElement, closeTooltip, interactive, openOnClick]);
 
 	const cancelCloseTooltip = useCallback(() => {
 		if (closeTimerRef.current) {
@@ -202,6 +205,7 @@ export default function Tooltip({
 	]);
 
 	const handleTriggerEnter = () => {
+		if (openOnClick) return;
 		if (isDraggableListDragging()) {
 			closeTooltip();
 			return;
@@ -292,6 +296,13 @@ export default function Tooltip({
 
 	useEffect(() => {
 		if (!isOpen) return;
+		if (openOnClick) {
+			const dismiss = (event: PointerEvent) => {
+				if (event.target instanceof Node && !containsNode(triggerRef.current, event.target) && !containsNode(tooltipRef.current, event.target)) closeTooltip();
+			};
+			document.addEventListener("pointerdown", dismiss, true);
+			return () => document.removeEventListener("pointerdown", dismiss, true);
+		}
 		const handlePointerMove = (event: PointerEvent) => {
 			if (isDraggableListDragging()) {
 				closeTooltip();
@@ -336,6 +347,7 @@ export default function Tooltip({
 		cancelCloseTooltip,
 		closeTooltip,
 		interactive,
+		openOnClick,
 		isOpen,
 		scheduleCloseTooltip,
 	]);
@@ -386,6 +398,10 @@ export default function Tooltip({
 			<span
 				data-tooltip-id={tooltipIdRef.current}
 				ref={triggerRef}
+				onClickCapture={openOnClick ? () => {
+					if (isOpen) closeTooltip();
+					else if (!disabled && hasContent && !isDraggableListDragging()) showTooltip();
+				} : undefined}
 				onMouseEnter={handleTriggerEnter}
 				onMouseLeave={scheduleCloseTooltip}
 				onBlur={scheduleCloseTooltip}
@@ -399,6 +415,8 @@ export default function Tooltip({
 				? createPortal(
 						<div
 							ref={tooltipRef}
+							data-modal-owner={openOnClick ? triggerRef.current?.closest(".Modal__card")?.id : undefined}
+							onPointerDown={openOnClick ? (event) => event.stopPropagation() : undefined}
 							data-tooltip-id={tooltipIdRef.current}
 							className={classNames("Tooltip", interactive && "Tooltip__interactive")}
 							tabIndex={interactive ? 0 : undefined}

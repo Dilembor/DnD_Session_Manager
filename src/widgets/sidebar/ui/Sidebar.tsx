@@ -34,6 +34,8 @@ import {
 import SidebarArchiveControls from "./SidebarArchiveControls.tsx";
 import SidebarCampaignSection from "./SidebarCampaignSection.tsx";
 import SidebarLinks from "./SidebarLinks.tsx";
+import { readResources } from "../model/resources.ts";
+import ResourceEditor from "./ResourceEditor.tsx";
 import SidebarResources from "./SidebarResources.tsx";
 import { SidebarPlayerQuestionsModalContent } from "./sidebarPlayerQuestionsComposition.tsx";
 import {
@@ -230,6 +232,21 @@ export default function Sidebar({
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		requestRulesReferenceNavigation(initialTab, "", options);
+	};
+
+	const [resources, setResources] = useState(readResources);
+	const manageResources = () => {
+		onClose?.();
+		setIsSidebarPinnedOpen(false);
+		void openModal({
+			title: lang.t("Manage links"),
+			type: "confirm",
+			showFooter: false,
+			children: <ResourceEditor initial={resources} onCancel={() => closeModal()} onSave={(items) => {
+				setResources(items);
+				closeModal();
+			}} />,
+		});
 	};
 
 	const handleOpenPlayerQuestions = () => {
@@ -555,6 +572,8 @@ export default function Sidebar({
 					onOpenRulesReference={() => handleOpenRulesReference()}
 				/>
 				<SidebarResources
+					resources={resources}
+					onManage={manageResources}
 					onOpenPlayerQuestions={handleOpenPlayerQuestions}
 				/>
 				<input

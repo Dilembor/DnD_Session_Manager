@@ -637,3 +637,130 @@
         min-height: 44px;
     }
 }
+
+.Sidebar__manageResources {
+    display: grid;
+    place-items: center;
+    margin-left: auto;
+    padding: 3px 5px;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.Sidebar__manageResources:is(:hover, :focus-visible) {
+    background: var(--sidebar-hover);
+    color: var(--sidebar-title);
+}
+
+@media (min-width: 767.02px) and (max-width: 1399.98px) {
+    .Sidebar:not(.Sidebar__hovered) .Sidebar__manageResources {
+        display: none;
+    }
+}
+
+.SidebarResourceEditor,
+.SidebarResourceEditor__labels,
+.SidebarResourceEditor__row {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.SidebarResourceEditor__labels,
+.SidebarResourceEditor__row {
+    grid-template-columns: var(--control-h) minmax(0, 2fr) minmax(0, 3fr) var(--control-h);
+    align-items: center;
+}
+
+.SidebarResourceEditor > .DraggableList,
+.SidebarResourceEditor__labels {
+    padding-left: 24px;
+}
+
+.SidebarResourceEditor .DraggableList__handle {
+    opacity: .75;
+    width: 22px;
+    top: 50%;
+    transform: translate(-100%, -50%);
+    touch-action: none;
+}
+
+.SidebarResourceEditor__labels {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.SidebarResourceEditor__row button,
+.SidebarResourceEditor__icons button {
+    width: var(--control-h);
+    padding: 0;
+    color: var(--muted);
+    border-color: transparent;
+}
+
+.SidebarResourceEditor__icons {
+    display: grid;
+    grid-template-columns: repeat(8, var(--control-h));
+    gap: var(--space-1);
+}
+
+.SidebarResourceEditor__row .SidebarResourceEditor__icon,
+.SidebarResourceEditor__icons button:is(:hover, [aria-pressed="true"]) {
+    color: var(--accent);
+    border-color: var(--border);
+}
+
+.SidebarResourceEditor__icons button[aria-pressed="true"] {
+    border-color: var(--accent);
+}
+
+.SidebarResourceEditor__row .SidebarResourceEditor__delete:hover {
+    color: var(--danger);
+}
+
+.SidebarResourceEditor .SidebarResourceEditor__add {
+    border-style: dashed;
+    color: var(--accent);
+}
+
+.SidebarResourceEditor > footer > :first-child {
+    margin-right: auto;
+}
+
+.SidebarResourceEditor > footer > button:first-child {
+    border-color: transparent;
+    color: var(--muted);
+}
+
+.SidebarResourceEditor > footer {
+    margin-top: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+    gap: var(--space-2);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+    .SidebarResourceEditor__icons { grid-template-columns: repeat(4, var(--control-h)); }
+    .SidebarResourceEditor > .SidebarResourceEditor__labels { display: none; }
+    .SidebarResourceEditor__row {
+        grid-template-columns: var(--control-h) minmax(0, 1fr) var(--control-h);
+    }
+
+    .SidebarResourceEditor__row input {
+        grid-column: 2;
+    }
+
+    .SidebarResourceEditor__row > :first-child {
+        grid-area: 1 / 1 / 3;
+    }
+
+    .SidebarResourceEditor__delete {
+        grid-area: 1 / 3 / 3;
+    }
+}
