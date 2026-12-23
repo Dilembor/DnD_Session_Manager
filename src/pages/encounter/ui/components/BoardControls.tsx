@@ -2,13 +2,9 @@ import { useState } from "react";
 import { Modal } from "../../../../shared/ui/index.js";
 import { RollDice } from "../../../../features/dice/index.js";
 import {
-	activate,
-	available,
-	step,
 	resources,
 	type Board,
 	type Resource,
-	type Phase,
 } from "../../model/board.ts";
 import type { EncounterViewParticipant } from "../../model/contracts.ts";
 
@@ -28,124 +24,30 @@ export function Text({ text }: { text: string }) {
 		</>
 	);
 }
-export function Phases({ b, patch }: { b: Board; patch: Patch }) {
-	const [edit, setEdit] = useState<{ p: Phase; index: number } | null>(null);
-	const current = b.phases.find((p) => p.id === b.active);
-	function insert(index: number) {
-		setEdit({ index, p: { name: "", id: crypto.randomUUID(), every: 1, start: 1 } });
-	}
-	function update(p: Phase | null) {
-		if (!edit) return;
-		const phases = b.phases.filter((x) => x.id !== edit.p.id);
-		if (p) phases.splice(edit.index, 0, p);
-		patch({
-			phases,
-			active: phases.some((x) => x.id === b.active && available(x, b.round)) ? b.active : "p1",
-		});
-		setEdit(null);
-	}
-	return (
-		<div className="dmPhases">
-			<div className="dmLine">
-				<b>Round {b.round}</b>
-				<button title="Previous phase" onClick={() => patch(step(b, -1))}>
-					‹ Prev
-				</button>
-				<button className="dmActive" onClick={() => patch(step(b, 1))}>
-					Next phase ›
-				</button>
-				<button title="Reset to round 1" onClick={() => patch({ round: 1, active: "p1" })}>
-					↺
-				</button>
-			</div>
-			<div className="dmLine">
-				<button title="Insert phase" onClick={() => insert(0)}>
-					+
-				</button>
-				{b.phases.map((p, index) => (
-					<span key={p.id} className="dmLine">
-						<button
-							disabled={!available(p, b.round)}
-							className={b.active === p.id ? "dmActive" : ""}
-							onClick={() => {
-								if (p.id !== b.active) patch(activate(b, p.id));
-							}}
-						>
-							{p.name}
-						</button>
-						{!["p1", "dm", "p2"].includes(p.id) && (
-							<button title="Edit phase" onClick={() => setEdit({ p, index })}>
-								✎
-							</button>
-						)}
-						<button title="Insert phase" onClick={() => insert(index + 1)}>
-							+
-						</button>
-					</span>
-				))}
-			</div>
-			{current?.description && (
-				<div className="dmDescription">
-					<Text text={current.description} />
-				</div>
-			)}
-			{edit && (
-				<Modal
-					title="Custom phase"
-					type="custom"
-					showFooter={false}
-					onConfirm={() => {}}
-					onCancel={() => setEdit(null)}
-				>
-					<form
-						className="dmForm"
-						onSubmit={(e) => {
-							e.preventDefault();
-							const f = new FormData(e.currentTarget);
-							update({
-								...edit.p,
-								name: String(f.get("name")),
-								description: String(f.get("desc")),
-								start: Number(f.get("start")),
-								every: Number(f.get("every")),
-								disabled: f.has("off"),
-							});
-						}}
-					>
-						<input name="name" placeholder="Volcano eruption" required defaultValue={edit.p.name} />
-						<textarea name="desc" placeholder="DC 15 DEX · 6d6 fire" defaultValue={edit.p.description} />
-						<label>
-							First round{" "}
-							<input type="number" min={1} name="start" required defaultValue={edit.p.start} />
-						</label>
-						<label>
-							Repeat every N rounds (0 = once){" "}
-							<input name="every" type="number" min={0} required defaultValue={edit.p.every} />
-						</label>
-						<label>
-							Position{" "}
-							<input
-								type="number"
-								min={1}
-								max={b.phases.length + 1}
-								value={edit.index + 1}
-								onChange={(e) => setEdit({ ...edit, index: Math.max(0, +e.target.value - 1) })}
-							/>
-						</label>
-						<label>
-							<input name="off" type="checkbox" defaultChecked={edit.p.disabled} /> Disabled
-						</label>
-						<button className="dmActive">Save phase</button>
-						{b.phases.some((p) => p.id === edit.p.id) && (
-							<button type="button" onClick={() => update(null)}>
-								Delete phase
-							</button>
-						)}
-					</form>
-				</Modal>
-			)}
-		</div>
-	);
+export function InitiativeControl({ b, patch, average }: { b: Board; patch: Patch; average: number }) {
+	const [draft, setDraft] = useState<string | null>(null);
+	const dc = b.manualDC ? b.dc : average;
+	return <div className="dmInitiative">
+		<label>
+			<input type="checkbox" checked={b.custom}
+				onChange={e => patch({custom:e.target.checked, dc})}/>
+			Custom Initiative
+		</label>
+		{b.custom && <label>DC
+			<input type="number" min={1} step={1} aria-label="Initiative DC"
+				value={draft ?? dc}
+				onChange={e => {
+					const value=e.target.value;
+					setDraft(value);
+					if (Number.isSafeInteger(+value) && +value>0) patch({dc:+value,manualDC:true});
+				}}
+				onBlur={() => {
+					if(draft==="") patch({dc:average,manualDC:false});
+					setDraft(null);
+				}}
+				onKeyDown={e=>{if(e.key==="Enter"){e.stopPropagation();e.currentTarget.blur();}}}/>
+		</label>}
+	</div>;
 }
 
 export function Trackers({ b, patch, m }: { b: Board; patch: Patch; m: EncounterViewParticipant }) {
@@ -235,7 +137,7 @@ export function Trackers({ b, patch, m }: { b: Board; patch: Patch; m: Encounter
 							Reset{" "}
 							<select name="reset" defaultValue={item?.reset}>
 								<option>Manual</option>
-								<option value="DM">DM Phase</option>
+								<option value="DM">Start of round</option>
 								<option value="Round">Round</option>
 								<option>Recharge</option>
 							</select>

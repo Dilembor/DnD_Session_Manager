@@ -1,3 +1,4 @@
+import { sessionApi } from "../../../entities/session/index.js";
 import { DriveBadge } from "./DriveSync";
 import {useNavigate} from "react-router";
 import type { MouseEvent, ReactNode } from "react";
@@ -53,11 +54,34 @@ export default function SidebarLinks({
 	onOpenRulesReference,
 }: SidebarLinksProps) {
  const navigate=useNavigate();
- function openDM(){
- const last=localStorage.getItem("dm.last")||"";
- const path=/^\/campaign\/[^/]+\/session\/[^/]+\/encounter\/[^/]+$/.test(last)?last:"/dm-screen";
- if(location.pathname===path)window.dispatchEvent(new Event("dm:focus"));
- else navigate(path+"#dm");
+ async function openDM(){
+  const last=localStorage.getItem("dm.last")||"";
+  const match=/^\/campaign\/([^/]+)\/session\/([^/]+)\/encounter\/([^/]+)$/.exec(last);
+  if(match){
+   try{
+    const [slug,file,id]=match.slice(1).map(decodeURIComponent);
+    const session=await sessionApi.getSession(slug,file);
+    const data=session?.data as {encounters?:{id:unknown}[]} | undefined;
+    if(data?.encounters?.some(e=>String(e.id)===id)){
+     if(location.pathname===last && document.querySelector(".dmBoard")) window.dispatchEvent(new Event("dm:focus"));
+     else navigate(last+"#dm");
+     return;
+    }
+    localStorage.removeItem("dm.last");
+   }catch{
+    // Keep the saved path for the next attempt if the session is temporarily unavailable.
+   }
+  }
+  if(location.pathname==="/dm-screen"){
+   window.dispatchEvent(new Event("dm:focus"));
+   return;
+  }
+  const draft=localStorage.getItem("dm.scratch");
+  if(draft){
+   localStorage.setItem("dm.scratch.previous",draft);
+   localStorage.removeItem("dm.scratch");
+  }
+  navigate("/dm-screen#dm");
  }
 	return (
 		<div className="Sidebar__links">

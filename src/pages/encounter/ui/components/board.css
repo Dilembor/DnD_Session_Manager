@@ -614,3 +614,11 @@ body:has(.dmFocus) .AiAssistantSidebarV2 {
 .dmLayout label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px}
 .dmLayout select{color:var(--text);background:var(--panel-2);padding:4px}
 .dmBoard .EncounterView__headerActionsMenu{overflow:visible;z-index:35}
+
+.dmBoard .dmHandle[hidden] {display:none!important}
+.dmLock,.dmInitiative,.dmInitiative label{display:flex;align-items:center;gap:6px}
+.dmLock{padding:6px 9px;cursor:pointer;font-size:13px}
+.dmLock input,.dmInitiative input{accent-color:var(--accent)}
+.dmInitiative{flex-wrap:wrap;gap:8px}
+.dmEmbedded .dmInitiative{padding-right:48px;flex-shrink:0}
+.dmEmbedded .dmInitiative input[type=number]{width:52px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px}

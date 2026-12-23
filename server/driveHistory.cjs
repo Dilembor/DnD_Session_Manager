@@ -91,5 +91,27 @@ async function remove(drive,index,ids,headId){
   if(!meta.headRevisionId||meta.headRevisionId!==headId||ids.includes(headId)) throw Error("Latest version protected. Refresh history.");
   for(const id of ids) await drive(api+"/"+valid(index)+"/revisions/"+valid(id),{method:"DELETE"});
 }
-module.exports={scan,revision,remove,metadata,indexLock};
+// Prune only older revisions of the verified index. Delta blocks and images
+// may still be referenced by the newest revision and must never be pruned here.
+const LIMIT=7;
+async function trim(drive,index,folder,expected){
+  const url=api+"/"+valid(index);
+  const [meta,list]=await Promise.all([
+    metadata(drive,index),
+    pages(drive,url+"/revisions","revisions",{fields:"nextPageToken,revisions(id,modifiedTime)"})
+  ]);
+  if(list.length<=LIMIT) return;
+  if(!meta.headRevisionId || meta.name!=="sync-sqlite.json" || meta.trashed ||
+     !meta.parents?.includes(folder) || !list.some(r=>r.id===meta.headRevisionId) ||
+     list.some(r=>!Number.isFinite(Date.parse(r.modifiedTime))) ||
+     new Set(list.map(r=>r.id)).size!==list.length) throw Error("Could not verify Drive revision list.");
+  const active=await revision(drive,index,meta.headRevisionId);
+  if(active.digest!==expected.digest || active.block!==expected.block)
+    throw Error("Drive changed during cleanup.");
+  const old=list.filter(r=>r.id!==meta.headRevisionId)
+    .sort((a,b)=>Date.parse(b.modifiedTime)-Date.parse(a.modifiedTime))
+    .slice(LIMIT-1).reverse();
+  await remove(drive,index,old.map(r=>r.id),meta.headRevisionId);
+}
+module.exports={scan,revision,remove,metadata,indexLock,trim};
 

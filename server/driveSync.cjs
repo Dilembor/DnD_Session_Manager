@@ -51,7 +51,6 @@ function compare(from,to) {
   }
   return {records,images,deleted,removedImages,campaigns};
 }
-function risky(d) { return d.campaigns>0 || d.deleted>=5 || d.removedImages>=3; }
 function summary(json) {
   const rows=inventory(json);
   return {campaigns:JSON.parse(json).campaigns.length,images:[...rows.keys()].filter(k=>k.startsWith("image/")).length};
@@ -69,6 +68,23 @@ async function save(name,value) {
   await fs.rename(file+".tmp",file);
 }
 let dirty=false, failed=false, exitError="";
+let localRevision=0, verifiedRevision=0, checking=null;
+async function verifyLocal(account,baseline) {
+  if(!account.id || running || verifiedRevision===localRevision) return;
+  if(!checking){
+    const revision=localRevision;
+    checking=(async()=>{
+      const saved=baseline?null:await load(key(account)+".json");
+      const expected=baseline || saved?.localDigest || saved?.digest;
+      const actual=(await snapshot(false)).digest;
+      if(!running && revision===localRevision) {
+        dirty=actual!==expected;
+        verifiedRevision=revision;
+      }
+    })().finally(()=>{ checking=null; });
+  }
+  await checking;
+}
 let pending, running, message="", conflict="", changed=false;
 async function exchange(params) {
   const response = await fetch("https://oauth2.googleapis.com/token",{
@@ -144,8 +160,10 @@ route("post","disconnect",async(req,res)=>{
 route("post","status",async(req,res)=>{
   const account=await load("account.json");
   const {email,auto,folder}=account;
-  const {last,stats,history=[]}=account.id ? await load(key(account)+".status.json") : {};
-  res.json({historyLock:2,engine:"sqlite-sync-4",email,auto,last,folder,stats,history:versions||history,review,message,conflict,dirty,failed,exitError,busy:!!running});
+  const {last,stats,history=[],baseline,mode,cleanupWarning}=account.id ? await load(key(account)+".status.json") : {};
+  await verifyLocal(account,baseline);
+  const lastExit=account.id ? await load(key(account)+".last-exit.json") : {};
+  res.json({historyLock:2,statusVersion:3,mode,lastExit,cleanupWarning,checking:verifiedRevision!==localRevision && !!account.id,engine:"sqlite-sync-4",email,auto,last,folder,stats,history:versions||history,review,message,conflict,dirty,failed,exitError,busy:!!running});
 });
 route("post","auto",async(req,res)=>{
   const account=await load("account.json");
@@ -155,7 +173,7 @@ route("post","auto",async(req,res)=>{
 });
 // Sync a consistent logical snapshot, never the live SQLite database or WAL.
 let cache;
-async function snapshot() {
+async function snapshot(writeCache=true) {
   cache ??= await load(library()+".images.json");
   const images=new Map(), next={};
   async function image(file) {
@@ -176,7 +194,7 @@ async function snapshot() {
     images.set(digest,async()=>bytes);
     return {imageDigest:digest};
   });
-  if(JSON.stringify(next)!==JSON.stringify(cache)) await save(library()+".images.json",next);
+  if(writeCache && JSON.stringify(next)!==JSON.stringify(cache)) await save(library()+".images.json",next);
   cache=next;
   return {json,images,digest:hash(json)};
 }
@@ -383,6 +401,7 @@ async function sync(mode,options={}) {
   const cached=/^[\w-]+$/.test(account.folder||"") ? account.folder : null;
   const children=id=>Promise.all(["sync-sqlite.json","backup-sqlite.prma.gz"].map(name=>
     find("'"+id+"' in parents and name='"+name+"'")));
+  const snapshotRevision=localRevision;
   const [folderId,known,local]=await Promise.all([find(folderQuery),cached && children(cached),snapshot()]);
   let folder=folderId;
 
@@ -469,13 +488,15 @@ async function sync(mode,options={}) {
   }
   conflict="";
   const digest=hash(target);
-  const pull=target!==local.json;
+  const pull=target!==local.json && (choice!==undefined || localChanged || driveChanged || previous.inspection || blank);
   const push=!historic && digest!==remote.digest;
   const desired=inventory(target);
   if(!desired.size && there.size && push) throw Error("An empty library cannot replace Drive.");
   const stats={download:compare(here,desired),upload:compare(there,historic?there:desired)};
-  if(!confirmed && (choice || risky(stats.download) || risky(stats.upload)))
-    pause(choice ? "Confirm replacement: "+summary(target).campaigns+" campaigns, "+summary(target).images+" images" : "Multiple deletions need approval.",stats);
+  if(choice && !confirmed) {
+    const counts=summary(target);
+    pause("Confirm replacement: "+counts.campaigns+" campaigns, "+counts.images+" images",stats);
+  }
   const needed = new Set();
   JSON.parse(target,(key,value)=>{
     if (key === "base64" && value?.imageDigest) needed.add(value.imageDigest);
@@ -566,13 +587,28 @@ async function sync(mode,options={}) {
     await put("backup-sqlite.prma.gz",archive.buffer,backupId);
   }
   versions=visible(current.history||[]);
-  await save(key(account)+".status.json",{last:Date.now(),stats,history:versions});
+  const statusFile=key(account)+".status.json";
+  const lastStatus=await load(statusFile);
+  let cleanupWarning="";
+  if(push || lastStatus.cleanupWarning || !lastStatus.limitChecked || driveChanged) {
+    try {
+      await historyApi.trim(drive,index,folder,current);
+    } catch(error) {
+      cleanupWarning="History cleanup pending. "+error.message;
+    }
+  }
+  await save(statusFile,{last:Date.now(),mode,baseline:state.localDigest,stats,history:versions,limitChecked:true,cleanupWarning});
   await save("account.json",{...account,folder});
+  verifiedRevision=snapshotRevision;
   dirty=false;
+  exitError="";
   if(push) catalogue=null;
   message = !push && !pull && direction==="drive" ? "Already identical to latest. Select an earlier version below." : direction==="restore" ? "Version restored" : push && pull ? "Merged changes" : pull ? "Downloaded library" : push ? "Uploaded library" : "Up to date";
-  try { require('./syncSound.cjs').playSyncSound(); }
-  catch (error) { console.warn('Sync sound unavailable:', error.message); }
+  const sound=Promise.resolve().then(()=>require('./syncSound.cjs').playSyncSound()).catch(error=>{
+    console.warn('Sync sound unavailable:',error.message);
+    return false;
+  });
+  if(mode==="exit") return {sound:await sound};
 }
 async function saveLocalBackup(bytes) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
@@ -585,14 +621,27 @@ async function run(mode,choice) {
     if(mode==="startup") {
       exitError=(await load(library()+".exit.json")).error || "";
       if(exitError) await save(library()+".exit.json",{});
+      if(exitError==="Multiple deletions need approval.") exitError="";
     }
     deadline=mode==="startup" ? AbortSignal.timeout(12000) : undefined;
     if(mode!=="manual" && (await load("account.json")).id) {
       const account=await load("account.json");
       const hold=await load(key(account)+".hold.json");
-      if(hold.reason) { conflict="pending"; failed=true; message=hold.reason; return; }
+      if(hold.reason==="Multiple deletions need approval.") {
+        await save(key(account)+".hold.json",{});
+      } else if(hold.reason) {
+        conflict="pending"; failed=true; message=hold.reason;
+        if(mode==="exit") await save(key(account)+".last-exit.json",{at:Date.now(),result:"Paused for review"});
+        return;
+      }
     }
-    await sync(mode,choice);
+    const outcome=await sync(mode,choice);
+    if(mode==="exit"){
+      const account=await load("account.json");
+      if(account.id) await save(key(account)+".last-exit.json",{
+        at:Date.now(),result:outcome?message:account.auto?"Paused for review":"Auto sync off",sound:outcome?.sound
+      });
+    }
     if(mode==="manual" && !failed && !conflict) {
       const account=await load("account.json");
       if(account.id) await save(key(account)+".hold.json",{});
@@ -605,6 +654,8 @@ async function run(mode,choice) {
       if(account.id) await save(key(account)+".hold.json",{reason:message});
     }
     if(mode==="exit") {
+      const account=await load("account.json");
+      if(account.id) await save(key(account)+".last-exit.json",{at:Date.now(),result:message}).catch(()=>{});
       await save(library()+".exit.json",{error:message}).catch(err=>console.error(err.message));
     }
   } finally { deadline=undefined; }
@@ -620,7 +671,7 @@ async function waitForSync(req,res,next) {
   while(running) await running;
   if(!res.destroyed) next();
 }
-function markDirty() { dirty=true; }
+function markDirty() { localRevision++; }
 route("post","cancel",async(req,res)=>{
   if(running) throw Error("Wait for sync to finish.");
   review=null;

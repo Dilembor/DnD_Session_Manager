@@ -13,7 +13,7 @@ import { EncounterRulesReferenceContent } from "./EncounterBestiary.tsx";
 import type { EncounterViewParticipant as Monster } from "../../model/contracts.ts";
 import type { useEncounterPageController } from "../../model/useEncounterPageController.ts";
 import { initial, place, fits, species, type Board, type Tile } from "../../model/board.ts";
-import { Phases, Trackers, Text, type Patch } from "./BoardControls.tsx";
+import { InitiativeControl, Trackers, Text, type Patch } from "./BoardControls.tsx";
 import "./board.css";
 
 const tabs: Record<string, ReferenceTabId> = {
@@ -39,12 +39,13 @@ export default function BoardView({ controller, header, error, turns, participan
 	const b = place({ ...initial, ...(encounter.dmBoard as Partial<Board>) }, gridMonsters);
 	const [focus,setFocus]=useState(()=>location.pathname==="/dm-screen"||location.hash==="#dm");
  useEffect(()=>{
-  if(location.pathname.includes("/encounter/"))localStorage.setItem("dm.last",location.pathname);
+  if(location.pathname.includes("/encounter/") && decodeURIComponent(location.pathname.split("/").pop()||"")===String(encounter.id))
+    localStorage.setItem("dm.last",location.pathname);
   if(location.hash==="#dm")history.replaceState(history.state,"",location.pathname+location.search);
   const enter=()=>setFocus(true);
   window.addEventListener("dm:focus",enter);
   return ()=>window.removeEventListener("dm:focus",enter);
- },[]);
+ },[encounter.id,location.pathname]);
 	const [cell, setCell] = useState<{ x: number; y: number } | null>(null);
 	const [gallery, setGallery] = useState(false);
 	const [people, setPeople] = useState<CampaignEntityRecord[]>();
@@ -67,6 +68,7 @@ export default function BoardView({ controller, header, error, turns, participan
 		return () => clearTimeout(t);
 	}, [notice]);
 	const resize = (cols: number, rows: number) => {
+		if(b.locked) return;
 		const tiles:Tile[]=[];
  for(const t of [...b.tiles].sort((a,b)=>b.w*b.h-a.w*a.h)){
  const next={...t,w:Math.min(cols,t.w),h:Math.min(rows,t.h)};
@@ -109,7 +111,8 @@ export default function BoardView({ controller, header, error, turns, participan
 		if (fits(b, tile)) patch({ tiles: [...b.tiles, tile], hidden: b.hidden.filter((n) => n !== name) });
 		close();
 	}
-	const phase = b.custom ? <Phases b={b} patch={patch} /> : turns;
+	const average = Math.max(1,Math.round(Number(view.initiativeStats.average)) || 11);
+	const initiative = <InitiativeControl b={b} patch={patch} average={average}/>;
 	const list = () => participants(b, patch, (m) => <Trackers b={b} m={m} patch={patch} />);
 	function content(t: Tile) {
 		if (t.kind === "live")
@@ -117,7 +120,7 @@ export default function BoardView({ controller, header, error, turns, participan
 		if (t.kind === "tracker")
 			return (
 				<div className="dmEmbedded">
-					{phase}
+					{initiative}
 					{list()}
 				</div>
 			);
@@ -161,11 +164,10 @@ export default function BoardView({ controller, header, error, turns, participan
 			</div>
 		);
 	}
-	const stats = view.initiativeStats;
 	return (
 		<>
 			<div className={"dmBoard" + (focus ? " dmFocus" : "") + (b.custom ? " dmCustom" : "")}>
-				<GridSettings.Provider value={{rows:b.rows,resize}}>
+				<GridSettings.Provider value={{rows:b.rows,resize,locked:b.locked,toggleLock:()=>patch({locked:!b.locked})}}>
  {header(b.cols, {
 							updateViewMode: (mode) => {
 								patch({ single: mode === "single" });
@@ -177,47 +179,19 @@ export default function BoardView({ controller, header, error, turns, participan
 							<button aria-pressed={b.sidebar} onClick={() => patch({ sidebar: !b.sidebar })}>
 								Participants
 							</button>
-							<label>
-								<input
-									type="checkbox"
-									checked={b.custom}
-									onChange={(e) => patch({ custom: e.target.checked })}
-								/>{" "}
-								Custom Initiative
-							</label>
-							{b.custom && (
-								<>
-									DC{" "}
-									<input
-										type="number"
-										min={1}
-										value={b.dc}
-										onChange={(e) => patch({ dc: Math.max(1, +e.target.value) })}
-									/>
-									{[stats.average, stats.max, stats.weightedAverage].map((n, i) => (
-										<button
-											key={i}
-											disabled={!Number.isFinite(+n)}
-											onClick={() => patch({ dc: Math.max(1, Math.round(+n)) })}
-										>
-											{["Avg", "Max", "CR"][i]} {n}
-										</button>
-									))}
-								</>
-							)}
-							<button aria-pressed={b.locked} onClick={() => patch({ locked: !b.locked })}>
-								{b.locked ? "Unlock" : "Lock"}
-							</button>
-							<button onClick={() => setFocus(true)}>⛶ Focus</button>
+							{initiative}
+
+							<button onClick={() => setFocus(true)}>⛶ DM Screen</button>
 						</div>
-						{phase}
+						{!b.custom && turns}
 					</>
 				)}
 				{focus && (
-					<button className="dmExit" title="Exit Focus (Esc)" onClick={() => setFocus(false)}>
+					<button className="dmExit" title="Exit DM Screen (Esc)" onClick={() => setFocus(false)}>
 						⛶
 					</button>
 				)}
+
 				{error}
 				<div className="dmWorkspace">
 					{b.sidebar && !focus && <aside>{list()}</aside>}

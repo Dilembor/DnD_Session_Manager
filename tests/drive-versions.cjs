@@ -66,6 +66,19 @@ async function versions(body={}) {
  const wipe={nonce:report.nonce,remove:report.rows.map(r=>r.id)};
  await assert.rejects(versions(wipe));assert(files.has(idx));
  await versions({...wipe,phrase:'DELETE ALL'});assert(!files.has(idx));assert(files.has('backup-sqlite_prma_gz'));
+ const startSeq=seq;
+ for(let i=0;i<10;i++){
+  local.campaigns[0].bundle.meta.name="Edit "+i;
+  const result=await sync(i===0?{direction:"local"}:{});
+  if(result.review) await sync({direction:"local",confirm:result.review.token});
+  assert(revisions.size<=7);
+ }
+ assert.equal(seq,startSeq+10);
+ const saved=seq;
+ await sync({},'startup'); await sync({},'exit'); await sync();
+ assert.equal(seq,saved);
+ assert.deepEqual([...revisions.keys()],Array.from({length:7},(_,i)=>"v"+(saved-6+i)));
+ assert.equal((await versions()).rows.length,7);
  console.log('PASS versions')
 })().catch(e=>{console.error(e);process.exitCode=1})
 

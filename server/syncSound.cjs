@@ -40,12 +40,15 @@ function playSyncSound() {
     "$player.Load()",
     "$player.PlaySync()"
   ].join("; ");
+  return new Promise(resolve=>{
   const player = execFile(executable, ["-NoProfile", "-NonInteractive", "-Command", script],
     { windowsHide: true, timeout: 5000 }, error => {
       if (error) console.warn("Sync sound unavailable:", error.message);
+      resolve(!error);
     });
   player.stdin.on("error", () => {}); // Player may have closed before receiving audio.
   player.stdin.end(chime().toString("base64"));
+  });
 }
 
 module.exports = { playSyncSound };

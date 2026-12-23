@@ -33,6 +33,7 @@ export type Board = {
 	rows: number;
 	custom: boolean;
 	dc: number;
+	manualDC?: boolean;
 	round: number;
 	active: string;
 	phases: Phase[];

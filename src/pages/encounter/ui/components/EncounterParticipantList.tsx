@@ -10,8 +10,8 @@ interface EncounterParticipantListProps {
 	onOpenCharacterPicker(): void;
 	onReorder(monsters: EncounterViewParticipant[]): void;
 	onDrop(monsters?: EncounterViewParticipant[] | null): void;
-	onRollAllInitiatives?(): void;
-	onSortByInitiative?(): void;
+
+
 	renderRow(monster: EncounterViewParticipant, isDragging: boolean): ReactNode;
 }
 
@@ -21,39 +21,12 @@ export default function EncounterParticipantList({
 	onOpenCharacterPicker,
 	onReorder,
 	onDrop,
-	onRollAllInitiatives,
-	onSortByInitiative,
+
+
 	renderRow,
 }: EncounterParticipantListProps) {
 	return (
 		<div className="EncounterParticipantList">
-			<h2 className="EncounterParticipantList__title">{lang.t("Participants")}</h2>
-			<div className="EncounterParticipantList__actions">
-				<Button variant="create" onClick={onOpenBestiary} icon="plus" className="EncounterParticipantList__addButton">{lang.t("Add monster")}</Button>
-				<Button variant="ghost" onClick={onOpenCharacterPicker} icon="user" className="EncounterParticipantList__addButton">{lang.t("Add player")}</Button>
-				{monsters.length > 0 && onRollAllInitiatives && (
-					<Button
-						variant="ghost"
-						onClick={onRollAllInitiatives}
-						icon="dice"
-						className="EncounterParticipantList__addButton"
-						title={lang.t("Roll initiative")}
-						aria-label={lang.t("Roll initiative")}
-					>
-						{lang.t("Initiative")}
-					</Button>
-				)}
-				{monsters.length > 1 && onSortByInitiative && (
-					<Button
-						variant="ghost"
-						onClick={onSortByInitiative}
-						icon="sort-desc"
-						className="EncounterParticipantList__addButton"
-						title={lang.t("Sort by initiative")}
-						aria-label={lang.t("Sort by initiative")}
-					/>
-				)}
-			</div>
 			<DraggableList
 				items={monsters}
 				onReorder={onReorder}
@@ -61,6 +34,10 @@ export default function EncounterParticipantList({
 				keyExtractor={(monster) => monster.instanceId || String(monster.id || monster.name || "")}
 				renderItem={renderRow}
 			/>
+			<div className="EncounterParticipantList__actions">
+				<Button variant="create" onClick={onOpenBestiary} icon="plus" className="EncounterParticipantList__addButton">{lang.t("Add monster")}</Button>
+				<Button variant="ghost" onClick={onOpenCharacterPicker} icon="user" className="EncounterParticipantList__addButton">{lang.t("Add player")}</Button>
+			</div>
 		</div>
 	);
 }

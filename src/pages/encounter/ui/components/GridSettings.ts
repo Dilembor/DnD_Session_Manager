@@ -1,2 +1,2 @@
 import { createContext } from "react";
-export const GridSettings=createContext<{rows:number;resize:(columns:number,rows:number)=>void}|null>(null);
+export const GridSettings=createContext<{rows:number;locked:boolean;toggleLock:()=>void;resize:(columns:number,rows:number)=>void}|null>(null);

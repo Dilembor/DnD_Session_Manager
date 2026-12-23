@@ -49,6 +49,7 @@ export default function EncounterHeaderActions({
 	onDisplayMode,
 	onGridColumns,
 }: EncounterHeaderActionsProps) {
+	const layout=useContext(GridSettings);
 	return (
 		<div
 			ref={actionsRef as RefObject<HTMLDivElement>}
@@ -90,6 +91,14 @@ export default function EncounterHeaderActions({
 					gridColumns={gridColumns}
 					onGridColumns={onGridColumns}
 				/>
+				{layout && <label className="dmLock">
+					<input type="checkbox" checked={layout.locked} onChange={layout.toggleLock} />
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+						<rect x="2.5" y="7" width="11" height="8" rx="1.5" />
+						<path d="M5 7V4a3 3 0 016 0v3M8 10v2" />
+					</svg>
+					Lock
+				</label>}
 				<EncounterHistoryControls view={view} />
 				<input
 					type="file"
@@ -169,7 +178,7 @@ function EncounterGridColumnControls({
  if (displayMode !== "grid") return null;
  return <details className="dmLayout"><summary>Grid {gridColumns} × {layout?.rows??2}</summary>
  <div>{["Columns","Rows"].map((name,i)=><label key={name}>{name}
- <select aria-label={name} value={i?layout?.rows:gridColumns} onChange={e=>i?layout?.resize(gridColumns,+e.target.value):onGridColumns(+e.target.value)}>
+ <select disabled={layout?.locked} aria-label={name} value={i?layout?.rows:gridColumns} onChange={e=>i?layout?.resize(gridColumns,+e.target.value):onGridColumns(+e.target.value)}>
  {Array.from({length:6},(_,n)=><option key={n}>{n+1}</option>)}</select></label>)}</div></details>;
 }
 

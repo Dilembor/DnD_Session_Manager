@@ -23,9 +23,14 @@ async function status(){let s;await d.router.stack.find(x=>x.route?.path==='/sta
 async function sync(options={},mode='manual'){await d.start(mode,options);const s=await status();console.log(mode,s.message,s.history.length);return s}
 (async()=>{
 assert.equal((await sync()).failed,false);
+d.markDirty();assert.equal((await status()).dirty,false);
+local=library('A','B','real-change');d.markDirty();assert.equal((await status()).dirty,true);
+local=library('A','B');d.markDirty();assert.equal((await status()).dirty,false);
+const exit=await sync({},'exit');assert.equal(exit.lastExit.result,'Up to date');
 db.DB_PATH='B.sqlite';local=library();await sync({},'startup');assert.deepEqual(local,library('A','B'));
-local=library('A');let s=await sync({},'exit');assert(s.review);assert.equal(s.review.stats.upload.campaigns,1);
-await sync({confirm:s.review.token});assert.equal((await status()).history.length,1);
+local=library('A');let s=await sync({},'exit');
+assert(!s.review);assert.equal(s.stats.upload.campaigns,1);
+assert.equal(s.history.length,1);
 local=library('A','C');await sync();local=library('A','C','D');s=await sync();assert.equal(s.history.length,2);
 const restore=s.history[1].digest;s=await sync({direction:'restore',restore});assert(s.review);
 s=await sync({direction:'restore',restore,confirm:s.review.token});assert(!s.failed);assert.deepEqual(local,library('A'));

@@ -171,8 +171,8 @@ export default function EncounterPageContent({ controller }: Props) {
 						monsters={encounter.monsters}
 						onOpenBestiary={() => view.setShowBestiary(true)}
 						onOpenCharacterPicker={() => view.setShowCharacterPicker(true)}
-						onRollAllInitiatives={board.custom ? undefined : view.rollAllInitiatives}
-						onSortByInitiative={board.custom ? undefined : view.sortByInitiative}
+
+
 						onReorder={view.handleReorderMonsters}
 						onDrop={view.handleMonstersDrop}
 						renderRow={(monster, isDragging) => (

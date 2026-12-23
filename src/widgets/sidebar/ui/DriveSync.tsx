@@ -5,6 +5,7 @@ import { Button } from "../../../shared/ui/index.js";
 type Counts={records:number;images:number;deleted:number;removedImages:number;campaigns:number};
 type Stats={upload:Counts;download:Counts};
 type Status = {
+ cleanupWarning?:string;checking?:boolean;mode?:string;lastExit?:{at?:number;result?:string;sound?:boolean};
  stats?:Stats; history?:{digest:string;at?:number;campaigns:number;images:number}[];
  review?:{reason:string;direction:string;restore?:string;token:string;stats:Stats};
  dirty?:boolean; failed?:boolean; exitError?:string;
@@ -18,14 +19,19 @@ async function request<T=Status>(action:string, data:object={}):Promise<T> {
  return response.json();
 }
 function label(s:Status) {
- return s.busy?"Syncing":s.review||s.conflict?"Review":s.failed||s.exitError?"Error":!s.email?"Offline":s.dirty?"Unsynced":s.last?"Synced":"Not synced";
+ return s.busy?"Syncing":s.review||s.conflict?"Review":s.failed||s.exitError?"Error":!s.email?"Offline":s.checking?"Checking":s.dirty?"Unsynced":s.last?"Synced":"Not synced";
 }
 function useDriveStatus(){
  const [status,setStatus]=useState<Status>({});
  useEffect(()=>{
   if(location.hostname!=="localhost"||location.port!=="5000") return;
   let stop=false;
-  const refresh=()=>request("status").then(s=>{if(!stop)setStatus(s)}).catch(e=>{if(!stop)setStatus({failed:true,message:String(e)})});
+  let latest=0;
+  const refresh=()=>{
+   const id=++latest;
+   return request("status").then(s=>{if(!stop&&id===latest)setStatus(s)})
+    .catch(e=>{if(!stop&&id===latest)setStatus({failed:true,message:String(e)})});
+  };
   void refresh();
   const id=setInterval(refresh,3000);
   window.addEventListener("drive:refresh",refresh);
@@ -45,7 +51,7 @@ export function DriveBadge(){
   },100);
   return ()=>clearTimeout(timer);
  },[]);
- return <button className="DriveBadge" data-state={label(state)} title={state.message||"Google Drive settings"} onClick={showDrive}>{label(state)}</button>;
+ return <button className="DriveBadge" data-state={label(state)} title={state.dirty?label(state):state.message||"Google Drive settings"} onClick={showDrive}>{label(state)}</button>;
 }
 function Summary({stats}:{stats:Stats}){
  return <div className="DriveStats">{(["download","upload"] as const).map(k=>{
@@ -158,11 +164,12 @@ export default function DriveSync(){
  }
  return <section className="DriveSync">
  <h2>Google Drive</h2>
- <div role="status">{busy||status.busy?"Checking Drive…":error|| (status.dirty&&!status.failed?"Unsynced changes":status.message||label(status))}</div>
+ <div role="status">{busy||status.busy?"Checking Drive…":error|| (status.checking?"Checking local data…":status.dirty&&!status.failed&&!status.conflict?"Unsynced changes":status.message||label(status))}</div>
  {status.email ? <>
   <div>{status.email}</div>
   {status.folder && <a target="_blank" rel="noreferrer" href={"https://drive.google.com/drive/folders/"+status.folder}>Open Drive folder ↗</a>}
-  {status.last && <div>Last sync · {new Date(status.last).toLocaleString()}</div>}
+  {status.last && <div>Last successful sync · {new Date(status.last).toLocaleString()} {status.mode&&"· "+status.mode}</div>}
+  {status.lastExit?.at&&<small>Last exit · {new Date(status.lastExit.at).toLocaleString()} · {status.lastExit.result}{status.lastExit.sound===false?" · Sound unavailable":""}</small>}
   <label><input type="checkbox" checked={!!status.auto} disabled={locked}
    onChange={e=>void perform("auto",{enabled:e.target.checked})}/> Automatic sync on startup and exit</label>
   <div className="DriveActions">
@@ -178,6 +185,8 @@ export default function DriveSync(){
     <Button disabled={locked} onClick={()=>sync(review.direction,review.restore,review.token)}>Confirm changes</Button></div>
   </div>}
   {status.stats && <><strong>Last successful sync</strong><Summary stats={status.stats}/></>}
+  <small>Drive keeps the latest version and up to 6 previous versions. Older index revisions are deleted automatically.</small>
+  {status.cleanupWarning&&<div role="alert">{status.cleanupWarning}</div>}
   <Versions key={generation} locked={!!locked||!!review} sync={sync}/>
   <Button variant="ghost" disabled={locked} onClick={()=>void perform("disconnect")}>Sign out</Button>
  </> : <>
