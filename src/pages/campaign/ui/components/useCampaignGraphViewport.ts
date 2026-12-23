@@ -27,6 +27,7 @@ interface UseCampaignGraphViewportOptions {
 	layoutOptions?: CampaignGraphLayoutOptions;
 	flowNodeCount: number;
 	graphNodeCount: number;
+	readyToFit: boolean;
 	flowNodeTopologyKey: string;
 	nodeTopologyKey: string;
 	hasManualPositionsRef: MutableRefObject<boolean>;
@@ -46,6 +47,7 @@ export function useCampaignGraphViewport({
 	layoutOptions,
 	flowNodeCount,
 	graphNodeCount,
+	readyToFit,
 	flowNodeTopologyKey,
 	nodeTopologyKey,
 	hasManualPositionsRef,
@@ -57,7 +59,7 @@ export function useCampaignGraphViewport({
 
 	useEffect(() => {
 		fittedNodeTopologyRef.current = null;
-	}, [campaignSlug]);
+	}, [campaignSlug, flowInstance]);
 
 	useEffect(() => {
 		if (!shouldRelayoutForFilterRef.current) return undefined;
@@ -82,8 +84,9 @@ export function useCampaignGraphViewport({
 	}, [flowInstance, layoutCenterNodeId, layoutMode, setFlowNodes, visibleEdges, visibleNodes]);
 
 	useEffect(() => {
+		if (!readyToFit || !flowInstance) return;
 		if (!shouldFitCampaignGraphTopology({
-			hasFlowInstance: Boolean(flowInstance),
+			hasFlowInstance: flowInstance.viewportInitialized,
 			flowNodeCount,
 			graphNodeCount,
 			flowNodeTopologyKey,
@@ -93,12 +96,16 @@ export function useCampaignGraphViewport({
 		})) {
 			return undefined;
 		}
-		fittedNodeTopologyRef.current = nodeTopologyKey;
 		const frame = requestAnimationFrame(() => {
-			flowInstance?.fitView({ padding: 0.16, duration: 520 });
+			if (hasManualPositionsRef.current) return;
+			const initialFit = fittedNodeTopologyRef.current === null;
+			void flowInstance.fitView({ padding: 0.16, duration: initialFit ? 0 : 520 });
+			fittedNodeTopologyRef.current = nodeTopologyKey;
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [
+		campaignSlug,
+		readyToFit,
 		flowInstance,
 		flowNodeCount,
 		flowNodeTopologyKey,
