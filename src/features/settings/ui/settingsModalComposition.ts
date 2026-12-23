@@ -11,6 +11,7 @@ export interface SettingsModalUiPatch extends Record<string, unknown> {
 	campaignImagePromptBasePrompts?: SettingsPromptMap;
 	ignoreSourcesList?: string[];
 	autoApplyAiChanges?: boolean;
+	autoCollapseSidebar?: boolean;
 	useSearchDebounce?: boolean;
 	animationMode?: "auto" | "enabled" | "disabled";
 }
@@ -30,6 +31,7 @@ export interface SettingsModalRuntime {
 	storedCampaignImagePromptBasePrompts: SettingsPromptMap;
 	storedIgnoreSourcesList: string[] | undefined;
 	autoApplyAiChanges: boolean | undefined;
+	autoCollapseSidebar: boolean | undefined;
 	useSearchDebounce: boolean | undefined;
 	animationMode?: "auto" | "enabled" | "disabled";
 	setLanguage(language: string): void;
@@ -38,6 +40,8 @@ export interface SettingsModalRuntime {
 }
 
 export interface SettingsModalContentProps {
+	initialAi?: boolean;
+	archiveControls?: ReactElement;
 	onCancel: () => void;
 	runtime: SettingsModalRuntime;
 }

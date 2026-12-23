@@ -1,6 +1,10 @@
+import { createHistoryJournalButton } from "../../../../widgets/ai-response-modal/index.js";
+import { CharacterCard, LocationCard } from "../../../../widgets/campaign-entity-card/index.js";
+import { MonsterStatBlock } from "../../../../widgets/monster-stat-block/index.js";
 import { useRef, useState } from "react";
 import "../../../../assets/components/CampaignHeaderActions.css";
 
+import { useCampaignPageRuntime } from "../../model/CampaignPageRuntime.tsx";
 import { classNames, lang } from "../../../../shared/lib/index.js";
 import {
 	Button,
@@ -9,7 +13,10 @@ import {
 	usePointerDownOutsideDismissal,
 } from "../../../../shared/ui/index.js";
 
+const HistoryJournalButton = createHistoryJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
+
 interface CampaignHeaderActionsProps {
+	slug: string;
 	canRedo: boolean;
 	canUndo: boolean;
 	disabled?: boolean;
@@ -24,6 +31,7 @@ interface CampaignHeaderActionsProps {
 }
 
 export default function CampaignHeaderActions({
+	slug,
 	canRedo,
 	canUndo,
 	disabled = false,
@@ -36,6 +44,7 @@ export default function CampaignHeaderActions({
 	redoTitle,
 	undoTitle,
 }: CampaignHeaderActionsProps) {
+	const { campaignCompleted, toggleCampaignCompletion } = useCampaignPageRuntime();
 	const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);
 	const headerActionsRef = useRef<HTMLDivElement>(null);
 
@@ -67,10 +76,10 @@ export default function CampaignHeaderActions({
 				</Button>
 			</Tooltip>
 			<div className="CampaignHeaderActions__history" role="group" aria-label={lang.t("Campaign history")}>
+			<HistoryJournalButton slug={slug} disabled={disabled} />
 			<UndoRedoButtons
 				canRedo={canRedo}
 				canUndo={canUndo}
-				showLabels
 				disabled={disabled}
 				onRedo={onRedo}
 				onUndo={onUndo}
@@ -110,6 +119,18 @@ export default function CampaignHeaderActions({
 					}}
 				>
 					{lang.t("Import/export parts")}
+				</Button>
+				<Button
+					variant="ghost"
+					size={Button.SIZES.SMALL}
+					icon={campaignCompleted ? "undo" : "check"}
+					disabled={disabled}
+					onClick={() => {
+						closeActions();
+						void toggleCampaignCompletion();
+					}}
+				>
+					{campaignCompleted ? lang.t("Resume campaign") : lang.t("Complete campaign")}
 				</Button>
 				<Button
 					variant="danger"

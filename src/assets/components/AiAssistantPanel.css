@@ -1604,3 +1604,27 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+.CampaignSnapshot {
+	padding: var(--space-3);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.CampaignSnapshot dl, .CampaignSnapshot dd {
+	margin: 0;
+}
+.CampaignSnapshot dt {
+	font-weight: 600;
+	margin-block: var(--space-2) var(--space-1);
+}
+.CampaignSnapshot ol {
+	padding-inline-start: 1.5em;
+}
+
+.CampaignSnapshot .SessionWorkspace__scene + .SessionWorkspace__scene {
+	margin-top: var(--space-2);
+}
+.CampaignSnapshot .SessionWorkspace__scene[data-moved="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}

@@ -1,3 +1,6 @@
+import { notePreview } from "../../../shared/notePreview.ts";
+import { splitEntityMentions } from "../../../shared/entityMentions.ts";
+
 export type NoteId = string | number;
 
 export interface NoteCardNote {
@@ -77,14 +80,27 @@ export function getNoteCardPresentation(
 	const canCollapse =
 		!isLast && (noteTitle.length > 0 || noteText.length > 0 || hasImages);
 	const isCollapsed = Boolean(canCollapse && note.collapsed);
+	let shortText = "";
+	let remaining = shortTextLength;
+	let hasTruncatedPreview = false;
+	for (const part of splitEntityMentions(notePreview(rawText))) {
+		const characters = Array.from(typeof part === "string" ? part : part.text);
+		if (characters.length > remaining) {
+			shortText += characters.slice(0, remaining).join("");
+			hasTruncatedPreview = true;
+			break;
+		}
+		shortText += typeof part === "string" ? part : part.raw;
+		remaining -= characters.length;
+	}
 
 	return {
 		canCollapse,
 		isCollapsed,
 		showClassicHeader: !simplifiedNotesEnabled,
 		showSimplifiedActions: simplifiedNotesEnabled && !isLast,
-		shortText: rawText.slice(0, shortTextLength),
-		hasTruncatedPreview: rawText.length > shortTextLength,
+		shortText,
+		hasTruncatedPreview,
 	};
 }
 

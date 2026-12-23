@@ -188,7 +188,7 @@ function EncounterHistoryControls({
 				onClick={view.handleUndo}
 				disabled={!view.canUndo || view.isSaving || view.isHistoryRestoring}
 				title={view.undoLabel}
-			>{lang.t("Undo")}</Button>
+			/>
 			<Button
 				variant="ghost"
 				size={Button.SIZES.SMALL}
@@ -197,7 +197,7 @@ function EncounterHistoryControls({
 				onClick={view.handleRedo}
 				disabled={!view.canRedo || view.isSaving || view.isHistoryRestoring}
 				title={view.redoLabel}
-			>{lang.t("Redo")}</Button>
+			/>
 		</div>
 	);
 }

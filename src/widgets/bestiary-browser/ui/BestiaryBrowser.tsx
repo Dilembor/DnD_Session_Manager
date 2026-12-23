@@ -121,6 +121,7 @@ export default function BestiaryBrowser({
 	});
 
 	const {
+		clearCustomHistory,
 		customMonsters,
 		handleCustomBestiaryUpdate,
 		handleRedo,
@@ -199,6 +200,7 @@ export default function BestiaryBrowser({
 		setSources,
 		shouldAutoSelectMonsterRef,
 		sources,
+		clearCustomHistory,
 		rawSyncEvent,
 	});
 

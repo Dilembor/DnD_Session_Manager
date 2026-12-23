@@ -20,6 +20,8 @@ export interface CampaignGraphNoteModalConfig extends Record<string, unknown> {
 
 export interface CampaignPageRuntime {
 	activeCampaign: unknown;
+	campaignCompleted: boolean;
+	toggleCampaignCompletion(): Promise<void>;
 	currentLanguage: string;
 	entityRefreshVersion: number;
 	navigateToCampaignList(): void;

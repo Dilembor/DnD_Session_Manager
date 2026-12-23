@@ -6,6 +6,7 @@ import type {
 
 export type ContextSectionKey =
 	| "currentSession"
+	| "campaignNotes"
 	| "characters"
 	| "npcs"
 	| "locations"
@@ -29,6 +30,7 @@ interface SectionSettingMapping {
 		| "includeCampaignNpc"
 		| "includeCampaignLocations"
 		| "includeRecentSessionHistory"
+		| "includeCampaignNotes"
 		| "includeBestiary";
 	selectedKey:
 		| "selectedSceneIds"
@@ -36,6 +38,7 @@ interface SectionSettingMapping {
 		| "selectedNpcIds"
 		| "selectedLocationIds"
 		| "selectedSessionFileNames"
+		| "selectedCampaignNoteIds"
 		| "selectedBestiaryIds";
 	defaultLimit: number | null;
 }
@@ -44,6 +47,11 @@ const SECTION_SETTING_MAP: Record<ContextSectionKey, SectionSettingMapping> = {
 	currentSession: {
 		includeKey: "includeCurrentScene",
 		selectedKey: "selectedSceneIds",
+		defaultLimit: null,
+	},
+	campaignNotes: {
+		includeKey: "includeCampaignNotes",
+		selectedKey: "selectedCampaignNoteIds",
 		defaultLimit: null,
 	},
 	characters: {
@@ -74,6 +82,7 @@ const SECTION_SETTING_MAP: Record<ContextSectionKey, SectionSettingMapping> = {
 };
 
 function isSectionEnabled(section: ContextSectionKey, settings: AiContextSettings): boolean {
+	if (section === "campaignNotes") return settings.includeCampaignNotes !== false;
 	if (section === "characters") {
 		return settings.includeCampaignCharacters !== undefined
 			? settings.includeCampaignCharacters !== false
@@ -241,6 +250,7 @@ export function calculateLiveContextTokens(
 		npcs: 0,
 		locations: 0,
 		recentSessions: 0,
+		campaignNotes: 0,
 		bestiary: 0,
 	};
 	if (!preview) {
@@ -270,6 +280,7 @@ export function calculateLiveContextTokens(
 			? (preview.currentSessionBaseTokens || 0) +
 				sumSectionItems("currentSession", preview.catalog.scenes)
 			: 0;
+	const noteTokens = sumSectionItems("campaignNotes", preview.catalog.campaignNotes ?? []);
 	const charactersTokens = sumSectionItems("characters", preview.catalog.characters);
 	const npcsTokens = sumSectionItems("npcs", preview.catalog.npcs);
 	const locationsTokens = sumSectionItems("locations", preview.catalog.locations);
@@ -279,6 +290,7 @@ export function calculateLiveContextTokens(
 	const contextTokens =
 		(preview.campaignBaseTokens || 0) +
 		scenesTokens +
+		noteTokens +
 		charactersTokens +
 		npcsTokens +
 		locationsTokens +
@@ -294,6 +306,7 @@ export function calculateLiveContextTokens(
 		totalTokens: systemTokens + contextTokens + historyTokens,
 		sectionTokens: {
 			currentSession: scenesTokens,
+			campaignNotes: noteTokens,
 			characters: charactersTokens,
 			npcs: npcsTokens,
 			locations: locationsTokens,

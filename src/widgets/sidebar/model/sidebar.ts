@@ -4,7 +4,6 @@ export type SidebarCampaignGroup = "active" | "completed";
 
 export interface SidebarCampaign extends CampaignRecord {
 	completed?: boolean;
-	sessionCount?: number;
 }
 
 export interface SidebarCampaignGroups {
@@ -83,10 +82,6 @@ export function getSidebarCampaignMonogram(name?: string | null): string {
 		return `${Array.from(words[0])[0] || ""}${Array.from(words[1])[0] || ""}`.toLocaleUpperCase();
 	}
 	return Array.from(words[0]).slice(0, 2).join("").toLocaleUpperCase();
-}
-
-export function isSidebarToggleKey(key: string): boolean {
-	return key === "Enter" || key === " ";
 }
 
 export function getSidebarErrorMessage(

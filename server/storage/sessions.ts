@@ -134,23 +134,35 @@ export function createSessionsStorage(deps: {
 
 	async function listSessions(slug: string): Promise<SessionSummary[]> {
 		const safeSlug = path.basename(String(slug || ""));
-		const rows = getDb().all<{ file_name: string; data_json: string }>(
-			`SELECT file_name, data_json FROM sessions WHERE campaign_slug = ? ORDER BY file_name ASC`,
+		const result = getDb().all<{
+			file_name: string; name: string; sort_order: number; created_at: string | null; id_json: string;
+		}>(
+			`SELECT file_name, name, sort_order, created_at, data_json -> 'id' AS id_json
+			 FROM sessions WHERE campaign_slug = ? ORDER BY file_name ASC`,
 			safeSlug,
-		);
-		const result = rows.map((row) => {
-			const data = stripUpdatedAtFields(JSON.parse(row.data_json) as Record<string, unknown>);
-			return {
-				id: data.id,
-				name: String(data.name || ""),
-				fileName: row.file_name,
-				createdAt: data.createdAt,
-				order: Number(data.order) || 0,
-			};
-		});
+		).map((row) => ({
+			id: row.id_json == null ? undefined : JSON.parse(row.id_json),
+			name: row.name,
+			fileName: row.file_name,
+			createdAt: row.created_at ?? undefined,
+			order: row.sort_order,
+		}));
 		return result.sort(
 			(a, b) =>
 				(a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name),
+		);
+	}
+
+	function readSessionBundle(slug: string) {
+		return getDb().all<{ file_name: string; data_json: string }>(
+			"SELECT file_name, data_json FROM sessions WHERE campaign_slug = ? ORDER BY file_name ASC",
+			path.basename(String(slug || "")),
+		).map((row) => ({
+			fileName: row.file_name,
+			content: stripUpdatedAtFields(JSON.parse(row.data_json) as Record<string, unknown>),
+		})).sort((a, b) =>
+			(Number(a.content.order) || 0) - (Number(b.content.order) || 0) ||
+			String(a.content.name || "").localeCompare(String(b.content.name || "")),
 		);
 	}
 
@@ -188,6 +200,7 @@ export function createSessionsStorage(deps: {
 		deleteSession,
 		renameSession,
 		listSessions,
+		readSessionBundle,
 		ensureUniqueSessionFile,
 		makeDefaultSessionData,
 	};

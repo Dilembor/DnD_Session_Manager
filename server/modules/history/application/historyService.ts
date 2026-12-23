@@ -159,17 +159,29 @@ export type HistoryBeginContext =
 	| BeginCampaignContext
 	| BeginApplicationContext;
 
-function createMutationQueue(): () => Promise<() => void> {
-	let tail = Promise.resolve();
-	return async function acquire() {
+function createMutationQueue() {
+	// Application changes span all campaigns. Reserve their place before
+	// waiting so later campaign requests cannot overtake them.
+	let application = Promise.resolve();
+	const campaigns = new Map<string, Promise<void>>();
+	return async function acquire(slug?: string) {
 		let release!: () => void;
 		const turn = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const previous = tail;
-		tail = tail.catch(() => {}).then(() => turn);
-		await previous.catch(() => {});
-		return release;
+		if (slug === undefined) {
+			const previous = Promise.all([application, ...campaigns.values()]);
+			application = turn;
+			await previous;
+			return release;
+		}
+		const previous = campaigns.get(slug);
+		campaigns.set(slug, turn);
+		await Promise.all([application, previous]);
+		return () => {
+			if (campaigns.get(slug) === turn) campaigns.delete(slug);
+			release();
+		};
 	};
 }
 
@@ -601,6 +613,37 @@ function fieldFromPatch(patch: JsonPatch | null | undefined): string | null {
 	return null;
 }
 
+// Derive list labels from the journal itself, including deleted resources.
+function journalSummary(transaction: HistoryTransactionRecord) {
+	const summary = transactionSummary(transaction);
+	const operation = transaction.operation || "";
+	const resource = operation.startsWith("entity.") ? "entity"
+		: operation.startsWith("campaign.") ? "campaign-meta"
+		: /^(session|encounter)\./.test(operation) ? "session" : null;
+	if (!resource || operation.endsWith(".reorder")) return summary;
+	const changes = (transaction.changes || []) as HistoryChange[];
+	const resources = changes.filter((item): item is ResourceChange =>
+		item.kind === "json-resource" && item.resource !== "ai-history");
+	const change = resources.find(item => item.resource === resource)
+		?? (resources.length === 1 ? resources[0] : undefined);
+	if (!change) return summary;
+	const location = change.afterLocation || change.beforeLocation;
+	const patch = preferredPatch(change, operation, change.afterLocation ? "after" : "before");
+	const root = change.patches.find(item => item.kind === "value" && !item.path.length);
+	const snapshot = root?.kind === "value" ? root.after.value ?? root.before.value : undefined;
+	const record = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
+	const person = [record.firstName, record.lastName].filter(Boolean).join(" ").trim();
+	const name = person || record.name || record.title || transaction.params?.newName || transaction.params?.oldName;
+	const fallback = location?.fileName?.replace(/\.json$/i, "") || location?.entitySlug?.replace(/[-_]+/g, " ");
+	const section = deepestSemanticSelector(patch)?.collection;
+	return {
+		...summary,
+		targetName: typeof name === "string" && name.trim() ? name.trim() : fallback,
+		section,
+		field: fieldFromPatch(patch),
+	};
+}
+
 function historyFocusTarget(
 	transaction: HistoryTransactionRecord | null | undefined,
 	targetSide: PatchSide,
@@ -757,6 +800,13 @@ function historyFocusTarget(
 export function createHistoryService(storage: SqliteStorage) {
 	const repository = createSqliteHistoryRepository(storage);
 	const acquire = createMutationQueue();
+	let recovery: Promise<HistoryDocument> | undefined;
+	function checkApplicationHistory() {
+		recovery ??= recoverApplicationPending().finally(() => {
+			recovery = undefined;
+		});
+		return recovery;
+	}
 
 	async function captureCampaign(
 		slug: string,
@@ -764,7 +814,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	): Promise<CampaignBundleSnapshot | null> {
 		if (!(await storage.campaignExists(slug))) return null;
 		const bundle = (await storage.exportCampaignBundle(
-			slug,
+			slug, includeAiResponses,
 		)) as unknown as CampaignBundleSnapshot;
 		const result: CampaignBundleSnapshot = {
 			meta: bundle.meta,
@@ -1473,10 +1523,10 @@ export function createHistoryService(storage: SqliteStorage) {
 		operation: string,
 		params?: Record<string, unknown>,
 	): Promise<BeginCampaignContext> {
-		const release = await acquire();
+		const release = await acquire(slug);
 		let pending: PendingContextState | undefined;
 		try {
-			if ((await recoverApplicationPending()).restoring) {
+			if ((await checkApplicationHistory()).restoring) {
 				throw historyConflict(
 					"Finish the application history restoration before editing a campaign.",
 				);
@@ -2087,7 +2137,7 @@ export function createHistoryService(storage: SqliteStorage) {
 		direction: "undo" | "redo",
 		expectedRevision?: number,
 	) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			const history = await recoverCampaignPending(slug);
 			const prepared = prepareHistoryRestore(history, direction, expectedRevision);
@@ -2336,8 +2386,116 @@ export function createHistoryService(storage: SqliteStorage) {
 		}
 	}
 
-	async function getCampaignStatus(slug: string) {
+	// Application entries can outlive the campaign and its independent undo stack.
+	// Read their immutable snapshots and patches without replaying current campaign data.
+	async function getApplicationJournal(entryId?: string) {
 		const release = await acquire();
+		try {
+			const history = await recoverApplicationPending();
+			if (!entryId) return {
+				past: history.past.map(journalSummary),
+				future: history.future.map(journalSummary),
+			};
+			const entry = [...history.past, ...history.future].find(item => item.id === entryId);
+			if (!entry || history.restoring) {
+				throw historyConflict("Change history has been updated. Reload and try again.");
+			}
+			const resources: Array<Record<string, unknown>> = [];
+			const preview = (tree?: TreeState) => tree?.exists
+				? repository.readCampaignTreePreview(tree as Parameters<typeof repository.readCampaignTreePreview>[0])
+				: null;
+			for (const change of (entry.changes || []) as HistoryChange[]) {
+				const id = entryId + ":" + resources.length;
+				if (change.kind !== "json-resource") {
+					if (change.kind === "filesystem-tree" && change.resource !== "campaign-directory") continue;
+					const before = preview(change.kind === "campaign-lifecycle" ? change.before?.tree : change.before?.tombstone);
+					const after = preview(change.kind === "campaign-lifecycle" ? change.after?.tree : change.after?.tombstone);
+					if (before || after) resources.push({ id, kind: "campaign", label: after?.name || before?.name, before, after });
+					continue;
+				}
+				const location = change.afterLocation || change.beforeLocation;
+				const campaign = location?.campaignSlug;
+				if (!campaign || change.resource === "ai-history") continue;
+				const label = [campaign.replace(/[-_]+/g, " "), location?.fileName?.replace(/\.json$/i, "")].filter(Boolean).join(" · ");
+				for (const patch of change.patches) {
+					if (patch.kind === "array-order") continue;
+					const type = location?.entityType || sessionEntityType(patch.path);
+					const side = (key: PatchSide) => {
+						if (patch.kind === "array-splice") {
+							const items = patch[key].items;
+							return items.length === 1 ? items[0] : items.length ? items : null;
+						}
+						if (!patch[key].exists) return null;
+						const value = patch[key].value;
+						return patch.path.length === 1 && typeof patch.path[0] === "string"
+							? { [patch.path[0]]: value } : value;
+					};
+					resources.push({
+						id: entryId + ":" + resources.length, campaign, label,
+						kind: type ? "entity" : "campaign", type, contextLabel: label,
+						before: side("before"), after: side("after"),
+					});
+				}
+			}
+			return { resources };
+		} finally {
+			release();
+		}
+	}
+
+	async function getCampaignJournal(slug: string, entryId?: string) {
+		const release = await acquire(slug);
+		try {
+			const history = await recoverCampaignPending(slug);
+			if (!entryId) return {
+				past: history.past.map(journalSummary),
+				future: history.future.map(journalSummary),
+			};
+			const past = history.past.some(entry => entry.id === entryId);
+			const stack = past ? history.past : history.future;
+			const index = stack.findIndex(entry => entry.id === entryId);
+			if (index < 0 || history.restoring) {
+				throw historyConflict("Change history has been updated. Reload and try again.");
+			}
+			// Replay only the requested stack, keeping all intermediate writes in memory.
+			const state = new Map<string, unknown>();
+			const resources = [];
+			for (const entry of stack.slice(0, index + 1)) {
+				for (const change of (entry.changes || []) as HistoryChange[]) {
+					if (change.kind !== "json-resource" || change.resource === "ai-history") continue;
+					const source = past ? change.afterLocation : change.beforeLocation;
+					const destination = past ? change.beforeLocation : change.afterLocation;
+					const key = source && locationKey(source);
+					const current = source && key
+						? state.has(key) ? state.get(key) : await repository.readResource(source)
+						: undefined;
+					if (historyValueHash(current, current !== undefined) !== (past ? change.afterHash : change.beforeHash)) {
+						throw historyConflict("Resource changed after this history entry.");
+					}
+					const next = applyJsonPatches(current, change.patches, past ? "before" : "after");
+					if (key) state.set(key, undefined);
+					if (destination) state.set(locationKey(destination), next);
+					if (entry.id !== entryId) continue;
+					const location = change.afterLocation || change.beforeLocation;
+					resources.push({
+						id: entryId + ":" + resources.length,
+						kind: change.resource === "campaign-meta" ? "campaign" : change.resource,
+						type: location?.entityType,
+						label: location?.entitySlug || location?.fileName || slug,
+						campaign: slug,
+						before: (past ? next : current) ?? null,
+						after: (past ? current : next) ?? null,
+					});
+				}
+			}
+			return { resources };
+		} finally {
+			release();
+		}
+	}
+
+	async function getCampaignStatus(slug: string) {
+		const release = await acquire(slug);
 		try {
 			return getHistoryStatus(await recoverCampaignPending(slug));
 		} finally {
@@ -2355,7 +2513,7 @@ export function createHistoryService(storage: SqliteStorage) {
 	}
 
 	async function clearCampaignHistory(slug: string) {
-		const release = await acquire();
+		const release = await acquire(slug);
 		try {
 			await repository.removeCampaign(slug);
 		} finally {
@@ -2398,7 +2556,9 @@ export function createHistoryService(storage: SqliteStorage) {
 		clearAllHistory,
 		clearApplicationHistory,
 		clearCampaignHistory,
+		getApplicationJournal,
 		getApplicationStatus,
+		getCampaignJournal,
 		getCampaignStatus,
 	});
 }

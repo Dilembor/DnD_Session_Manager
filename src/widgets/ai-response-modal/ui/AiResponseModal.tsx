@@ -12,7 +12,7 @@ import type {
 import { EditableField } from "../../../features/editor/ui/index.js";
 import { createNoteCardComponent } from "../../../features/notes/ui/index.js";
 import { renderMentionText } from "../../../features/entity-link/index.js";
-import { classNames, getNoteListLabel } from "../../../shared/lib/index.js";
+import { classNames, getNoteListLabel, plainNoteText } from "../../../shared/lib/index.js";
 import { formatSourceLabel } from "../../../entities/reference/index.js";
 import { lang } from "../../../shared/lib/index.js";
 import {
@@ -92,6 +92,7 @@ function AiResponseModal({
 	LocationCard,
 	MonsterStatBlock,
 	MonsterEditorModal,
+	journalHeader,
 	generatedPrompt,
 	generatedPromptRef,
 	isGeneratedPromptCopied,
@@ -142,9 +143,22 @@ function AiResponseModal({
 
 	if (!generatedPrompt) return null;
 
+	const displayResources = selectedResponseDiffResources.map(resource => {
+		if (resource.kind !== "session" || !resource.label) return resource;
+		const sessionName = resource.label.split("#")[0].split("/").pop()?.replace(/\.json$/i, "");
+		let section: string;
+		if (resource.id.includes(":scenes/")) {
+			section = resource.listIndex == null ? lang.t("Scene") : lang.t("Scene {number}", { number: resource.listIndex + 1 });
+		} else if (resource.id.endsWith(":scene-order")) {
+			section = lang.t("Session plan");
+		} else if (resource.id.endsWith(":summary")) {
+			section = lang.t("Summary");
+		} else return resource;
+		return { ...resource, label: [sessionName, section].filter(Boolean).join(" · ") };
+	});
 	const noop = () => {};
 	const renderResourceActions = (resource: PreviewResource) => (
-		selectedResponseEntry?.retryPayload?.chatPlanVersion !== 1 && <AiResponseResourceActions
+		!journalHeader && selectedResponseEntry?.retryPayload?.chatPlanVersion !== 1 && <AiResponseResourceActions
 			resource={resource}
 			isDraft={isDraft}
 			isRestoringResponse={isRestoringResponse}
@@ -222,7 +236,7 @@ function AiResponseModal({
 			title: typeof note.title === "string" ? note.title : "",
 			text: typeof note.text === "string" ? note.text : "",
 			...(images.length > 0 ? { images } : {}),
-			collapsed: Boolean(note.collapsed),
+			collapsed: false,
 		};
 		return (
 			<AiResponseNoteCard
@@ -279,7 +293,7 @@ function AiResponseModal({
 		if (cardType === "location") {
 			return (
 				<LocationCard
-					location={snapshot as LocationData}
+					location={{ ...snapshot, collapsed: false } as LocationData}
 					campaignSlug={campaignSlug}
 					onChange={
 						editable
@@ -296,7 +310,7 @@ function AiResponseModal({
 		}
 		return (
 			<CharacterCard
-				character={snapshot as CharacterData}
+				character={{ ...snapshot, collapsed: false } as CharacterData}
 				campaignSlug={campaignSlug}
 				type={getCardEntityType(resource)}
 				onChange={
@@ -384,7 +398,6 @@ function AiResponseModal({
 			<AiResponseEncounterMonsterChange
 				key={`${resource.id}-${key}`}
 				isPaired={false}
-				comparison={<AiResponseSingleSnapshotComparison before={before} after={after} />}
 				label={label}
 				singleCard={singleCard}
 				statusLabel={statusLabel}
@@ -421,7 +434,6 @@ function AiResponseModal({
 			<AiResponseEncounterMonsterChange
 				key={`${resource.id}-${key}`}
 				isPaired
-				comparison={<AiResponseFieldComparison before={before} after={after} />}
 				label={label}
 				beforeCard={beforeCard}
 				beforeLabel={beforeLabel}
@@ -579,7 +591,7 @@ function AiResponseModal({
 		const orderChanged = uniqueOrder && beforeOrder.some((key, index) => key !== afterOrder[index]);
 		const noteOrderLabel = (key: string, notes: Map<string, unknown>, positions: Map<string, number>) => {
 			const note = notes.get(key);
-			const title = isObjectSnapshot(note) ? String(note.title || note.text || "").trim().slice(0, 60) : "";
+			const title = isObjectSnapshot(note) ? plainNoteText(note.title, 60) || plainNoteText(note.text, 60) : "";
 			return `${positions.get(key)}. ${title || lang.t("Note")}`;
 		};
 		const keys = [
@@ -606,7 +618,7 @@ function AiResponseModal({
 					const listIndex = afterList.findIndex(
 						(note, noteIndex) => getNoteDiffKey(note, noteIndex) === key,
 					);
-					return renderNoteCardDiff({
+					return (diffViewMode === "detailed" ? renderDetailed : renderNoteCardDiff)({
 						...resource,
 						parentResourceId: resource.id,
 						id: `${resource.id}:note:${key}`,
@@ -620,13 +632,40 @@ function AiResponseModal({
 		);
 	};
 
+	const renderDetailed = (resource: PreviewResource): ReactNode => {
+		const Comparison = resource.before === null || resource.after === null
+			? AiResponseSingleSnapshotComparison
+			: AiResponseFieldComparison;
+		return (
+			<div key={resource.id} className={getPreviewResourceClassName(resource)}>
+				{renderPreviewResourceHeader(resource, resource.parentResourceId ? resource.label : getReadableResourceName(resource))}
+				<Comparison
+					before={resource.before}
+					after={resource.after}
+					renderNotes={(before, after) => renderNoteArrayDiff(resource, before, after)}
+				/>
+			</div>
+		);
+	};
+
 	const renderPreviewResource = (resource: PreviewResource) => {
 		resource = getEditedPreviewResource(resource);
 		const cardType = getPreviewCardType(resource);
+		if (diffViewMode === "detailed" && (cardType || isNoteResource(resource) || isEncounterResource(resource))) {
+			return renderDetailed(resource);
+		}
+		if (diffViewMode === "preview" && resource.kind === "campaign"
+			&& isObjectSnapshot(resource.before) && isObjectSnapshot(resource.after)
+			&& resource.fieldSummary?.length === 1 && resource.fieldSummary[0] === "notes") {
+			return <div key={resource.id}>{renderNoteArrayDiff(resource, resource.before.notes, resource.after.notes)}</div>;
+		}
 		if (isEncounterResource(resource)) return renderEncounterDiff(resource);
 		if (isNoteResource(resource)) return renderNoteCardDiff(resource);
 		if (cardType) {
-			const displayName = getReadableResourceName(resource);
+			const name = getReadableResourceName(resource);
+			const displayName = journalHeader && typeof resource.contextLabel === "string"
+				? [name, resource.contextLabel].filter(Boolean).join(" · ")
+				: name;
 			return (
 				<div
 					key={resource.id}
@@ -640,13 +679,14 @@ function AiResponseModal({
 						resource={resource}
 						isDraft={isDraft}
 						renderEntityCard={renderEntityCard}
-						renderNoteArrayDiff={renderNoteArrayDiff}
 					/>
 				</div>
 			);
 		}
 		return (
 			<AiResponseGenericDiff
+				renderNoteCard={renderNoteCard}
+				preview={diffViewMode === "preview"}
 				key={resource.id}
 				resource={resource}
 				getPreviewResourceClassName={getPreviewResourceClassName}
@@ -659,6 +699,7 @@ function AiResponseModal({
 	return (
 		<>
 			<AiResponseModalView
+				journalHeader={journalHeader}
 				generatedPrompt={generatedPrompt}
 				generatedPromptRef={generatedPromptRef}
 				isGeneratedPromptCopied={isGeneratedPromptCopied}
@@ -682,13 +723,18 @@ function AiResponseModal({
 				renderResourceActions={renderResourceActions}
 				updateDraftText={updateDraftText}
 				preview={
-					<div className="AiAssistantPanel__preview_diff">
-						{selectedResponseDiffResources.map(renderPreviewResource)}
+					<div
+						className="AiAssistantPanel__preview_diff"
+						ref={element => {
+							if (element) element.inert = Boolean(journalHeader && diffViewMode === "preview");
+						}}
+					>
+						{diffViewMode !== "json" && displayResources.map(renderPreviewResource)}
 					</div>
 				}
 				jsonDiff={
 					<AiResponseJsonDiff
-						resources={selectedResponseDiffResources}
+						resources={displayResources}
 						getDiffResourceState={getDiffResourceState}
 					/>
 				}

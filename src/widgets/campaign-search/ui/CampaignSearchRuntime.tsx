@@ -1,3 +1,4 @@
+import type { CampaignSearchTarget } from "../model.js";
 import {
 	createContext,
 	useContext,
@@ -6,11 +7,7 @@ import {
 
 export interface CampaignSearchRuntime {
 	activeCampaign: unknown | null;
-	navigateTo(
-		campaignSlug: string,
-		sessionFileName: string | null,
-		encounterId: string | number | null,
-	): void;
+	navigateTo(target: CampaignSearchTarget): void;
 }
 
 export interface CampaignSearchRuntimeProviderProps {

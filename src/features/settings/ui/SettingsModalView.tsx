@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { type ReactElement, useCallback, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import "../../../assets/components/NoteCard.css";
+import "../../../assets/components/EditableField.css";
+import AiSettingsHelp from "./AiSettingsHelp.tsx";
+import { getSoundPreferences, previewClick, setSoundPreferences } from "../../../shared/audio/index.ts";
 import type {
 	DatabaseUpdateState,
 	DatabaseUpdateStepState,
 	DatabaseUpdateStepStatus,
 } from "../api/settingsApi.ts";
-import { formatDatabaseUpdateStepPhase } from "../model/databaseUpdate.ts";
+import { formatDatabaseResult, formatDatabaseUpdateStepPhase } from "../model/databaseUpdate.ts";
 import type {
 	ScopedSettingsStorageSummary,
 	SettingsCampaign,
@@ -22,6 +27,7 @@ import { formatBytes, lang } from "../../../shared/lib/index.js";
 import { formatSourceLabel } from "../../../entities/reference/index.js";
 import {
 	Button,
+	Icon,
 	Modal,
 	MultiSelect,
 	Notification,
@@ -36,7 +42,7 @@ export interface SettingsGeneralViewProps {
 	currentTheme: Theme;
 	currentLanguage: string;
 	availableLanguages: string[];
-	autoApplyAiChanges: boolean;
+	autoCollapseSidebar: boolean;
 	useSearchDebounce: boolean;
 	showAllCardNotes: boolean;
 	animationMode: "auto" | "enabled" | "disabled";
@@ -44,7 +50,7 @@ export interface SettingsGeneralViewProps {
 	onCardNotesChange: (enabled: boolean) => void;
 	onThemeChange: (theme: Theme) => void;
 	onLanguageChange: (language: string) => void;
-	onAutoApplyAiChangesChange: (enabled: boolean) => void;
+	onAutoCollapseSidebarChange: (enabled: boolean) => void;
 	onUseSearchDebounceChange: (enabled: boolean) => void;
 }
 
@@ -72,6 +78,8 @@ export interface SettingsSourcesViewProps {
 }
 
 export interface SettingsAiViewProps {
+	autoApplyAiChanges: boolean;
+	onAutoApplyAiChangesChange: (enabled: boolean) => void;
 	isGlobalScope: boolean;
 	status: SettingsSaveStatus;
 	basePrompt: string;
@@ -104,6 +112,8 @@ export interface SettingsDatabaseUpdateViewProps {
 }
 
 export interface SettingsModalViewProps {
+	initialAi?: boolean;
+	archiveControls?: ReactElement;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
 	scope: SettingsScopeViewProps;
@@ -116,7 +126,7 @@ export interface SettingsModalViewProps {
 	onCancel?: () => void;
 }
 
-type SettingsAiGroupProps = SettingsAiViewProps & SettingsModalCompositionSlots;
+type SettingsAiGroupProps = Omit<SettingsAiViewProps, "autoApplyAiChanges" | "onAutoApplyAiChangesChange"> & SettingsModalCompositionSlots;
 type SettingsSection = "general" | "campaign" | "ai" | "storage";
 
 function LanguageFlag({ code }: { code: string }) {
@@ -148,11 +158,119 @@ function LanguageFlag({ code }: { code: string }) {
 	);
 }
 
+function NotesModePicker({ legend, value, onChange, options }: {
+	legend: string;
+	value: boolean;
+	onChange: (enabled: boolean) => void;
+	options: { enabled: boolean; title: string; preview: ReactElement }[];
+}) {
+	const group = useId();
+	return (
+		<fieldset className="SettingsModal__notesPicker">
+			<legend>{legend}</legend>
+			<div className="SettingsModal__previews">
+				{options.map(({ enabled, title, preview }) => (
+					<label key={String(enabled)} className="SettingsModal__preview">
+						<span className="SettingsModal__previewTitle">
+							<input
+								type="radio"
+								name={group}
+								checked={value === enabled}
+								onChange={() => onChange(enabled)}
+							/>
+							{title}
+						</span>
+						{preview}
+					</label>
+				))}
+			</div>
+		</fieldset>
+	);
+}
+
+function CardNotesPicker({ showAllCardNotes, onCardNotesChange }: Pick<
+	SettingsGeneralViewProps, "showAllCardNotes" | "onCardNotesChange"
+>) {
+	const notes = [1, 2, 3];
+	return (
+		<NotesModePicker
+			legend={lang.t("Notes in NPC cards, locations and scenes")}
+			value={showAllCardNotes}
+			onChange={onCardNotesChange}
+			options={[true, false].map((showAll) => ({
+				enabled: showAll,
+				title: showAll ? lang.t("All notes in sequence") : lang.t("Selected note only"),
+				preview: (
+					<span className="SettingsModal__sampleScene" aria-hidden="true">
+						<span className="SettingsModal__sampleList">
+							{notes.map((id) => <span key={id}>{lang.t("Note")} {id}</span>)}
+						</span>
+						<span className="SettingsModal__sampleDetail">
+							{(showAll ? notes : [1]).map((id) => <span key={id}>{lang.t("Note")} {id}</span>)}
+						</span>
+					</span>
+				),
+			}))}
+		/>
+	);
+}
+
+function NoteExample({ simplified }: { simplified: boolean }) {
+	return (
+		<span className="SettingsModal__noteExample">
+			<span className={simplified ? "NoteCard NoteCard__simplified" : "NoteCard"} aria-hidden="true">
+				{!simplified && (
+					<span className="NoteCard__header">
+						<span className="EditableField NoteCard__title">
+							<span className="MarkdownView">{lang.t("Old tower")}</span>
+						</span>
+						<span className="Button Button__ghost"><Icon name="image" size={14} /></span>
+						<span className="Button Button__danger"><Icon name="trash" size={14} /></span>
+					</span>
+				)}
+				<span className="NoteCard__content">
+					<span className="EditableField">
+						<span className="MarkdownView">{lang.t("The guard changes at midnight.")}</span>
+					</span>
+				</span>
+			</span>
+			<span className="SettingsModal__hint">
+				{simplified ? lang.t("Plain text without a title") : lang.t("Title and Markdown preview")}
+			</span>
+		</span>
+	);
+}
+
+function CampaignNotesPicker({ simplifiedNotesEnabled, onSimplifiedNotesChange, isInherited }: SettingsNotesViewProps) {
+	return (
+		<>
+			<NotesModePicker
+				legend={lang.t("Note format")}
+				value={simplifiedNotesEnabled}
+				onChange={onSimplifiedNotesChange}
+				options={[
+					{
+						enabled: false,
+						title: lang.t("Standard notes"),
+						preview: <NoteExample simplified={false} />,
+					},
+					{
+						enabled: true,
+						title: lang.t("Simplified notes"),
+						preview: <NoteExample simplified />,
+					},
+				]}
+			/>
+			{isInherited && <span className="SettingsModal__hint">{lang.t("Uses the global simplified notes setting.")}</span>}
+		</>
+	);
+}
+
 function SettingsGeneralGroup({
 	currentTheme,
 	currentLanguage,
 	availableLanguages,
-	autoApplyAiChanges,
+	autoCollapseSidebar,
 	useSearchDebounce,
 	showAllCardNotes,
 	animationMode,
@@ -160,10 +278,16 @@ function SettingsGeneralGroup({
 	onCardNotesChange,
 	onThemeChange,
 	onLanguageChange,
-	onAutoApplyAiChangesChange,
+	onAutoCollapseSidebarChange,
 	onUseSearchDebounceChange,
 }: SettingsGeneralViewProps) {
 	const activeTheme = getThemeDefinition(currentTheme);
+	const [sounds, setSounds] = useState(getSoundPreferences);
+	function updateSounds(patch: Partial<typeof sounds>) {
+		const next = { ...sounds, ...patch };
+		setSoundPreferences(next);
+		setSounds(next);
+	}
 	return (
 		<div className="SettingsModal__group">
 			<div className="SettingsModal__sectionHeader">
@@ -220,21 +344,42 @@ function SettingsGeneralGroup({
 				</Select>
 			</div>
 
-			<Switch checked={showAllCardNotes} onChange={onCardNotesChange} label={lang.t("Show all notes in cards and scenes")} />
+			<Switch
+				data-sound="none"
+				checked={sounds.enabled}
+				onChange={(enabled) => updateSounds({ enabled })}
+				label={lang.t("Interface sounds")}
+			/>
+			<label className="SettingsModal__lang">
+				<span className="SettingsModal__label">{lang.t("Click volume")} · {sounds.volume}%</span>
+				<input
+					type="range"
+					min={0}
+					max={100}
+					disabled={!sounds.enabled}
+					value={sounds.volume}
+					onChange={(event) => updateSounds({ volume: event.target.valueAsNumber })}
+					onPointerUp={() => previewClick()}
+					onKeyUp={(event) => {
+						if (/^(Arrow|Home|End|Page)/.test(event.key)) previewClick();
+					}}
+				/>
+			</label>
+			<CardNotesPicker showAllCardNotes={showAllCardNotes} onCardNotesChange={onCardNotesChange} />
+			<Switch
+				checked={autoCollapseSidebar}
+				onChange={onAutoCollapseSidebarChange}
+				label={lang.t("Automatically collapse the sidebar on wide screens")}
+				description={lang.t(
+					"Hover over the sidebar or use the expand button on touchscreens.",
+				)}
+			/>
 			<Switch
 				checked={useSearchDebounce}
 				onChange={onUseSearchDebounceChange}
 				label={lang.t("Use search debounce")}
 				description={lang.t(
 					"When disabled, search results update immediately while typing.",
-				)}
-			/>
-			<Switch
-				checked={autoApplyAiChanges}
-				onChange={onAutoApplyAiChangesChange}
-				label={lang.t("Apply parsed AI changes automatically")}
-				description={lang.t(
-					"When disabled, parsed AI responses are saved as drafts for review before applying.",
 				)}
 			/>
 		</div>
@@ -330,6 +475,13 @@ function SettingsAiGroup({
 	onImagePromptChange,
 	EditableField,
 }: SettingsAiGroupProps) {
+	const [expanded, setExpanded] = useState("");
+	const toggle = (field: string) => (
+		<button type="button" className="AiManager__expand" aria-expanded={expanded === field}
+			onClick={() => setExpanded(expanded === field ? "" : field)}>
+			{lang.t(expanded === field ? "Collapse editor" : "Expand editor")}
+		</button>
+	);
 	return (
 		<div className="SettingsModal__group SettingsModal__subsection SettingsModal__section_ai">
 			{status === "saving" && (
@@ -338,8 +490,11 @@ function SettingsAiGroup({
 					</span>
 			)}
 			<div className="SettingsModal__promptGrid">
-				<label className="SettingsModal__field">
-					<span className="SettingsModal__label">{lang.t("AI base prompt")}</span>
+				<div className="SettingsModal__field" data-expanded={expanded === "base"}>
+					<div className="AiManager__row">
+						<span className="SettingsModal__label">{lang.t("AI base prompt")}</span>
+						{toggle("base")}
+					</div>
 					<div className="SettingsModal__hint">
 						{isGlobalScope
 							? lang.t("These instructions are added to every future AI request.")
@@ -362,12 +517,13 @@ function SettingsAiGroup({
 						}
 						disabled={false}
 					/>
-				</label>
+				</div>
 
-				<label className="SettingsModal__field">
-					<span className="SettingsModal__label">
-						{lang.t("Image prompt base style")}
-					</span>
+				<div className="SettingsModal__field" data-expanded={expanded === "image"}>
+					<div className="AiManager__row">
+						<span className="SettingsModal__label">{lang.t("Image prompt base style")}</span>
+						{toggle("image")}
+					</div>
 					<div className="SettingsModal__hint">
 						{isGlobalScope
 							? lang.t(
@@ -392,7 +548,7 @@ function SettingsAiGroup({
 						}
 						disabled={false}
 					/>
-				</label>
+				</div>
 			</div>
 		</div>
 	);
@@ -868,14 +1024,14 @@ function getStepHighlights(step: DatabaseUpdateStepState): string[] {
 	return step.summary ? [step.summary] : [];
 }
 
-function SettingsDatabaseUpdateGroup({
+export function SettingsDatabaseUpdateGroup({
 	state,
 	isStarting,
 	error,
 	isCacheCleared,
 	onStartUpdate,
 	onReloadPage,
-}: SettingsDatabaseUpdateViewProps) {
+}: Omit<SettingsDatabaseUpdateViewProps, "isReloadPromptOpen" | "onDismissReloadPrompt">) {
 	const [showLogs, setShowLogs] = useState(true);
 	const isRunning = state?.status === "running";
 	const isBusy = isStarting || isRunning;
@@ -898,7 +1054,7 @@ function SettingsDatabaseUpdateGroup({
 						</div>
 						<div className="SettingsModal__hint">
 							{lang.t(
-								"Runs database:update and database:download-tokens sequentially to update 5etools data and missing Bestiary tokens.",
+								"Token downloads start as soon as the Bestiary is ready, while spells and other reference data continue downloading.",
 							)}
 						</div>
 					</div>
@@ -977,7 +1133,7 @@ function SettingsDatabaseUpdateGroup({
 									step.status === "running"
 										? formatDatabaseUpdateStepPhase(step)
 										: null;
-								const highlights = getStepHighlights(step);
+								const highlights = getStepHighlights(step).flatMap(formatDatabaseResult);
 								return (
 									<div key={step.id} className="SettingsModal__dbStep">
 										<div className="SettingsModal__dbStepHeader">
@@ -1002,12 +1158,14 @@ function SettingsDatabaseUpdateGroup({
 
 										{highlights.length > 0 && (
 											<div className="SettingsModal__dbHighlights">
-												{highlights.map((line, lineIndex) => (
+												{highlights.map(({ label, count, isNew }, lineIndex) => (
 													<div
 														key={`${step.id}-hl-${lineIndex}`}
 														className="SettingsModal__dbHighlightLine"
+														data-new={isNew || undefined}
 													>
-														{line}
+														<span>{label}</span>
+														{count !== undefined && <strong>{count}</strong>}
 													</div>
 												))}
 											</div>
@@ -1071,6 +1229,7 @@ function SettingsDatabaseUpdateGroup({
 
 function SettingsScopedGroup({
 	activeSection,
+	archiveControls,
 	scope,
 	notes,
 	sources,
@@ -1080,6 +1239,7 @@ function SettingsScopedGroup({
 	EditableField,
 }: {
 	activeSection: SettingsSection;
+	archiveControls?: ReactElement;
 	scope: SettingsScopeViewProps;
 	notes: SettingsNotesViewProps;
 	sources: SettingsSourcesViewProps;
@@ -1087,61 +1247,61 @@ function SettingsScopedGroup({
 	storage: SettingsStorageViewProps;
 	databaseUpdate: SettingsDatabaseUpdateViewProps;
 } & SettingsModalCompositionSlots) {
+	const scopePicker = (
+		<label className="SettingsModal__field SettingsModal__scope">
+			<span className="SettingsModal__label">{lang.t("Apply to")}</span>
+			<Select
+				aria-label={lang.t("Apply to")}
+				value={scope.selectedScope}
+				onChange={(event) => scope.onScopeChange(event.target.value)}
+			>
+				<option value={GLOBAL_SETTINGS_SCOPE}>
+					{lang.t("Global settings")}
+				</option>
+				{scope.campaigns.length === 0 && (
+					<option value="">{lang.t("No campaigns")}</option>
+				)}
+				{scope.campaigns.map((campaign) => (
+					<option key={campaign.slug} value={campaign.slug}>
+						{campaign.name}
+					</option>
+				))}
+			</Select>
+		</label>
+	);
+	if (activeSection === "ai") {
+		const { autoApplyAiChanges, onAutoApplyAiChangesChange, ...prompts } = ai;
+		return (
+			<div className="SettingsModal__group">
+				<Switch
+					checked={autoApplyAiChanges}
+					onChange={onAutoApplyAiChangesChange}
+					label={lang.t("Apply parsed AI changes automatically")}
+					description={lang.t(
+						"When disabled, parsed AI responses are saved as drafts for review before applying.",
+					)}
+				/>
+				<AiModelSetting>
+					{scopePicker}
+					<SettingsAiGroup {...prompts} EditableField={EditableField} />
+				</AiModelSetting>
+			</div>
+		);
+	}
 	return (
 		<div className="SettingsModal__group SettingsModal__section">
 			<div className="SettingsModal__sectionHeader">
-				<h3>
-					{lang.t(
-						activeSection === "ai"
-							? "AI settings"
-							: activeSection === "storage"
-								? "Data & history"
-								: "Campaign settings",
-					)}
-				</h3>
+				<h3>{lang.t(activeSection === "storage" ? "Data & history" : "Campaign settings")}</h3>
 			</div>
-			{activeSection === "ai" && <AiModelSetting />}
-			<label className="SettingsModal__field SettingsModal__scope">
-				<span className="SettingsModal__label">{lang.t("Apply to")}</span>
-				<Select
-					aria-label={lang.t("Apply to")}
-					value={scope.selectedScope}
-					onChange={(event) => scope.onScopeChange(event.target.value)}
-				>
-					<option value={GLOBAL_SETTINGS_SCOPE}>
-						{lang.t("Global settings")}
-					</option>
-					{scope.campaigns.length === 0 && (
-						<option value="">{lang.t("No campaigns")}</option>
-					)}
-					{scope.campaigns.map((campaign) => (
-						<option key={campaign.slug} value={campaign.slug}>
-							{campaign.name}
-						</option>
-					))}
-				</Select>
-			</label>
+			{activeSection === "storage" && archiveControls}
+			{scopePicker}
 
 			<div hidden={activeSection !== "campaign"}>
 			<div className="SettingsModal__group SettingsModal__subsection">
-				<Switch
-					checked={notes.simplifiedNotesEnabled}
-					onChange={notes.onSimplifiedNotesChange}
-					label={lang.t("Simplified notes mode")}
-					description={
-						notes.isInherited
-							? lang.t("Uses the global simplified notes setting.")
-							: lang.t(
-									"Use plain text notes without title and markdown preview",
-								)
-					}
-				/>
+				<CampaignNotesPicker {...notes} />
 			</div>
 
 			<SettingsSourcesGroup {...sources} />
-			</div>
-			<div hidden={activeSection !== "ai"}>
-			<SettingsAiGroup {...ai} EditableField={EditableField} />
 			</div>
 			<div hidden={activeSection !== "storage"}>
 			<SettingsStorageGroup {...storage} />
@@ -1152,6 +1312,8 @@ function SettingsScopedGroup({
 }
 
 export default function SettingsModalView({
+	initialAi,
+	archiveControls,
 	notification,
 	general,
 	scope,
@@ -1163,7 +1325,14 @@ export default function SettingsModalView({
 	onNotificationClose,
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
-	const [activeSection, setActiveSection] = useState<SettingsSection>("general");
+	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
+	const helpId = useId();
+	const [helpOpen, setHelpOpen] = useState(false);
+	const [header, setHeader] = useState<Element | null>(null);
+	const findHeader = useCallback((node: HTMLDivElement | null) => {
+		setHeader(node?.closest(".SettingsModal__modal")?.querySelector(".Modal__header_actions") ?? null);
+	}, []);
+	const helpLabel = lang.t(helpOpen ? "Hide AI settings help" : "Show AI settings help");
 	const sections: Array<{ id: SettingsSection; label: string }> = [
 		{ id: "general", label: "General" },
 		{ id: "campaign", label: "Campaign" },
@@ -1171,7 +1340,19 @@ export default function SettingsModalView({
 		{ id: "storage", label: "Data & history" },
 	];
 	return (
-		<div className="SettingsModal">
+		<div className="SettingsModal" ref={findHeader}>
+			{activeSection === "ai" && header && createPortal(
+				<Button variant="ghost" size={Button.SIZES.SMALL} icon="help"
+					className="SettingsModal__helpButton" title={helpLabel} aria-label={helpLabel}
+					aria-controls={helpId} aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)} />,
+				header,
+			)}
+			{helpOpen && <>
+				<AiSettingsHelp id={helpId} />
+				<div className="SettingsModal__footer">
+					<Button variant="primary" onClick={() => setHelpOpen(false)}>{lang.t("Back to AI settings")}</Button>
+				</div>
+			</>}
 			{notification && (
 				<Notification message={notification} onClose={onNotificationClose} />
 			)}
@@ -1187,7 +1368,7 @@ export default function SettingsModalView({
 					onCancel={databaseUpdate.onDismissReloadPrompt}
 				/>
 			)}
-			<div className="SettingsModal__layout">
+			<div className="SettingsModal__layout" hidden={helpOpen}>
 				<nav className="SettingsModal__navigation" aria-label={lang.t("Settings")}>
 					{sections.map((section) => (
 						<Button key={section.id} variant={activeSection === section.id ? "primary" : "ghost"} onClick={() => setActiveSection(section.id)} aria-pressed={activeSection === section.id}>
@@ -1200,6 +1381,7 @@ export default function SettingsModalView({
 			<div hidden={activeSection === "general"}>
 			<SettingsScopedGroup
 				activeSection={activeSection}
+				archiveControls={archiveControls}
 				scope={scope}
 				notes={notes}
 				sources={sources}
@@ -1211,9 +1393,9 @@ export default function SettingsModalView({
 			</div>
 				</div>
 			</div>
-			<div className="SettingsModal__footer">
+			{!helpOpen && <div className="SettingsModal__footer">
 				<span>{lang.t("Changes save automatically")}</span>
-			</div>
+			</div>}
 		</div>
 	);
 }

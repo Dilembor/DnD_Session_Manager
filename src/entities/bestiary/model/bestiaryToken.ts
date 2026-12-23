@@ -1,23 +1,6 @@
-import sources from "../../../../database/sources.json" with { type: "json" };
+import { lookupSource } from "../../../shared/lib/index.js";
 
-const TOKEN_SOURCE_OVERRIDES = ["MisMV1", "TftYP"];
-
-function normalizeSourceCode(value: unknown): string {
-	return String(value || "").trim().toUpperCase();
-}
-
-const tokenSourceEntries: Array<[string, string]> = sources.map((entry) => [
-	normalizeSourceCode(entry.source),
-	String(entry.source || "").trim(),
-]);
-
-for (const source of TOKEN_SOURCE_OVERRIDES) {
-	tokenSourceEntries.push([normalizeSourceCode(source), source]);
-}
-
-const TOKEN_SOURCE_BY_CODE = new Map(
-	tokenSourceEntries.filter(([key, source]) => Boolean(key && source)),
-);
+const overrides = new Map([["MISMV1", "MisMV1"], ["TFTYP", "TftYP"]]);
 
 function removeLatinDiacritics(value: string): string {
 	let isLatinBase = false;
@@ -46,5 +29,5 @@ export function getBestiaryTokenName(value: unknown): string {
 
 export function getBestiaryTokenSource(value: unknown): string {
 	const source = String(value || "").trim();
-	return TOKEN_SOURCE_BY_CODE.get(normalizeSourceCode(source)) || source;
+	return overrides.get(source.toUpperCase()) || lookupSource(source)?.source || source;
 }

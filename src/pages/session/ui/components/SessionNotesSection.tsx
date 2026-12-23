@@ -8,7 +8,7 @@ import { getNoteListLabel, getNoteListPreview, getNoteRenderKey, lang, makeDomId
 import { EntityLinkedListItem } from "../../../../features/entity-link/index.js";
 import { DraggableList, useHashItemSelection } from "../../../../shared/ui/index.js";
 import { matchesHistoryTargetId } from "../../../../entities/history/index.js";
-import TodoSection from "./TodoSection.tsx";
+import { TodoSection } from "../../../../features/session-editor/ui/index.js";
 
 type SessionNoteListItem = SharedNote & {
 	_aiIgnored?: boolean;

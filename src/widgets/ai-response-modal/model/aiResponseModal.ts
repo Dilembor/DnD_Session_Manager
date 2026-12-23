@@ -149,7 +149,10 @@ export function getPreviewFieldKeys(
 ): string[] {
 	if (!isObjectSnapshot(before) || !isObjectSnapshot(after)) return ["value"];
 	const keys = getChangedKeys(before, after, PREVIEW_IGNORED_KEYS);
-	return keys.length > 0 ? keys : summary.filter((key) => !PREVIEW_IGNORED_KEYS.has(key));
+	if (keys.length > 0) return keys;
+	// A collapse or other display preference may be the entire transaction.
+	const changed = getChangedKeys(before, after, new Set());
+	return changed.length > 0 ? changed : summary.filter((key) => !PREVIEW_IGNORED_KEYS.has(key));
 }
 
 export function getFieldValue(snapshot: unknown, key: string, wholeSnapshot = false): unknown {
@@ -463,7 +466,7 @@ export function getEditedResourceAfterFromParent(
 	return getNestedResourceAfter(parentResource, resource, suffix);
 }
 
-const SESSION_LIST_SECTIONS = new Set(["notes", "npcs", "locations", "scenes", "encounters"]);
+const SESSION_LIST_SECTIONS = new Set(["notes", "characters", "npcs", "locations", "scenes", "encounters"]);
 
 function isNestedResourceOf(
 	parentResource: PreviewResource,

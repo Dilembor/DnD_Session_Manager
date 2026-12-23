@@ -17,6 +17,7 @@ export interface AiResponseDetailRow {
 }
 
 export interface AiResponseModalProps {
+	journalHeader?: ReactNode;
 	generatedPrompt?: string;
 	generatedPromptRef: RefObject<HTMLDivElement | null>;
 	isGeneratedPromptCopied: boolean;

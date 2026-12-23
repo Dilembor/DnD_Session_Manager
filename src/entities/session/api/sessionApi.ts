@@ -9,13 +9,7 @@ export interface SessionRecord extends Record<string, unknown> {
 	order?: number;
 }
 
-export interface SessionOrder {
-	id?: SessionDomainId;
-	fileName?: string;
-	order: number;
-}
-
-export type SessionOrderPayload = SessionOrder[] | Record<string, number>;
+export type SessionOrderPayload = Record<string, number>;
 
 export interface EntityScopeMovePayload extends Record<string, unknown> {
 	targetScope: "campaign" | "session";
@@ -76,10 +70,18 @@ export const sessionApi = {
 			method: "PATCH",
 			body: JSON.stringify(payload),
 		}),
+	updateNote: (
+		slug: string,
+		fileName: string,
+		payload: { noteId: SessionDomainId; sceneId?: SessionDomainId; expected: unknown; updates: unknown },
+	) => request<SessionRecord>(`${sessionPath(slug, fileName)}/notes/${encodeURIComponent(String(payload.noteId))}`, {
+		method: "PATCH",
+		body: JSON.stringify(payload),
+	}),
 	deleteSession: (slug: string, fileName: string) =>
 		request<void>(sessionPath(slug, fileName), { method: "DELETE" }),
 	reorderSessions: (slug: string, orders: SessionOrderPayload) =>
-		request<SessionRecord[]>(`${sessionPath(slug)}/reorder`, {
+		request<{ ok: true }>(`${sessionPath(slug)}/reorder`, {
 			method: "POST",
 			body: JSON.stringify({ orders }),
 		}),

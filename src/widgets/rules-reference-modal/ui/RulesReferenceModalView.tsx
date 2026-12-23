@@ -344,7 +344,7 @@ export default function RulesReferenceModalView(props: RulesReferenceModalViewPr
 		<div className="RulesReferenceModalContent RulesReferenceModalContent__withTabs">
 			<ReferenceTabs idPrefix={tabsId} tabs={tabs} activeTab={activeTab} tabsWithSearchMatches={tabsWithSearchMatches} onSelectTab={onSelectTab} />
 			<ReferenceSearch {...{ query, isDetailedSearch, canNavigateBack, canNavigateForward, onNavigateHistory, onQueryChange, onToggleDetailedSearch }} />
-			<div className="RulesReferenceModalContent__panel" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${activeTab.id}`}>
+			<div className="RulesReferenceModalContent__panel" role="tabpanel" data-reference-tab={activeTab.id} id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${activeTab.id}`}>
 			{activeTab.id === "bestiary" ? (
 				<EmbeddedBestiaryReference {...{ query, isDetailedSearch, activeSelectedName, onEmbeddedSelection, onSelectBestiary, BestiaryBrowser }} />
 			) : activeTab.id === "spells" ? (

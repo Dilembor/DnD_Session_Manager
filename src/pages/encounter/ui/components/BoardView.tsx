@@ -123,7 +123,7 @@ export default function BoardView({ controller, header, error, turns, participan
 			);
 		if (t.kind === "bestiary")
 			return <MonsterStatBlock monster={t.data as BestiaryMonster} layoutMode="grid" />;
-		if (t.kind === "spells") return <SpellCard spell={t.data} />;
+		if (t.kind === "spells") return t.data ? <SpellCard spell={t.data as import("../../../../entities/spell/index.js").SpellData} /> : null;
 		if (t.kind === "image")
 			return <img className="dmImage" alt={t.name} src={String(t.data?.url || "")} />;
 		if (t.kind === "npc")

@@ -181,6 +181,40 @@ export function initializeSchema(db: SqliteDatabase): void {
 			value_json TEXT NOT NULL
 		);
 
+		CREATE TABLE IF NOT EXISTS ai_connections (
+			id TEXT PRIMARY KEY,
+			config TEXT NOT NULL,
+			secret TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE IF NOT EXISTS ai_provider_models (
+			id TEXT PRIMARY KEY,
+			connection_id TEXT NOT NULL REFERENCES ai_connections(id) ON DELETE CASCADE,
+			remote_id TEXT NOT NULL,
+			manual INTEGER NOT NULL DEFAULT 0,
+			config TEXT NOT NULL DEFAULT '{}',
+			UNIQUE(connection_id, remote_id)
+		);
+
+		CREATE TABLE IF NOT EXISTS ai_model_directories (
+			path TEXT PRIMARY KEY
+		);
+		CREATE TABLE IF NOT EXISTS ai_model_files (
+			id TEXT PRIMARY KEY,
+			location TEXT UNIQUE NOT NULL,
+			manifest TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS ai_model_downloads (
+			id TEXT PRIMARY KEY,
+			job TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS ai_model_links (
+			file_id TEXT NOT NULL REFERENCES ai_model_files(id) ON DELETE CASCADE,
+			model_id TEXT NOT NULL REFERENCES ai_provider_models(id) ON DELETE CASCADE,
+			method TEXT NOT NULL,
+			linked_at TEXT NOT NULL,
+			PRIMARY KEY(file_id,model_id)
+		);
+
 		CREATE TABLE IF NOT EXISTS ai_responses (
 			id TEXT NOT NULL,
 			scope TEXT NOT NULL,

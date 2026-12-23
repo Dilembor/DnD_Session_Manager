@@ -1,3 +1,4 @@
+export { default as DatabaseStartup } from "./ui/DatabaseStartup.tsx";
 export {
 	settingsApi,
 	type AiHistoryClearScope,

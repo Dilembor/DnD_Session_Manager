@@ -53,6 +53,7 @@ export interface DatabaseUpdateCommandDeps {
 		onProgress: (progress: Record<string, unknown>) => void;
 		onLog: (entry: { stream?: string; text?: string }) => void;
 	}) => Promise<{ exitCode?: number } | null | undefined>;
+	finishInstallation?: () => Promise<void>;
 	readDatabaseFingerprint: () => Promise<string>;
 	now?: () => string;
 	maxLogsPerStep?: number;
@@ -123,25 +124,26 @@ function computeStepPercent(
 				break;
 			case "downloading":
 				computed = clamp(
-					5 + Math.round((completed / Math.max(1, total)) * 65),
-					5,
-					70,
+					5 + Math.round((completed / Math.max(1, total)) * 50), 5, 55,
 				);
 				break;
 			case "applying":
-				computed = 74;
-				break;
-			case "reference":
-				computed = 78;
-				break;
-			case "tokens":
-				computed =
-					total > 0
-						? clamp(78 + Math.round((completed / total) * 10), 78, 88)
-						: 86;
+				computed = 56;
 				break;
 			case "materialize":
-				computed = 90;
+				computed = 60;
+				break;
+			case "bundle-bestiary":
+				computed = 65;
+				break;
+			case "bestiary-ready":
+				computed = 70;
+				break;
+			case "downloading-reference":
+				computed = clamp(70 + Math.round((completed / Math.max(1, total)) * 20), 70, 90);
+				break;
+			case "reference":
+				computed = 92;
 				break;
 			case "bundle":
 				computed = 95;
@@ -175,13 +177,12 @@ function computeStepPercent(
 }
 
 function computeOverallPercent(steps: DatabaseUpdateStepState[]): number {
-	if (steps.length === 0) return 0;
-	const sum = steps.reduce((acc, step) => acc + (Number(step.percent) || 0), 0);
-	return Math.round(sum / steps.length);
+	return Math.round(steps[0].percent * 0.2 + steps[1].percent * 0.8);
 }
 
 export function createDatabaseUpdateCommands({
 	runStep,
+	finishInstallation,
 	readDatabaseFingerprint,
 	now = () => new Date().toISOString(),
 	maxLogsPerStep = 250,
@@ -242,16 +243,17 @@ export function createDatabaseUpdateCommands({
 
 	async function runPipeline(): Promise<void> {
 		let initialFingerprint: string | undefined;
-		let changed = false;
-		for (let index = 0; index < state.steps.length; index += 1) {
-			const step = state.steps[index];
+		const [update, tokens] = state.steps;
+		let tokenTask: Promise<void> | undefined;
+
+		async function execute(step: DatabaseUpdateStepState): Promise<void> {
 			step.status = "running";
 			step.startedAt = now();
 			state.currentStepId = step.id;
 			emit();
 
 			try {
-				if (index === 0) {
+				if (step === update) {
 					initialFingerprint = await readDatabaseFingerprint();
 				}
 				const result = await runStep({
@@ -259,6 +261,9 @@ export function createDatabaseUpdateCommands({
 					onProgress: (progress) => {
 						if (!progress || typeof progress !== "object") return;
 						step.progress = { ...progress };
+						if (step === update && progress.phase === "bestiary-ready" && !tokenTask) {
+							tokenTask = execute(tokens);
+						}
 						step.percent = computeStepPercent(step.id, progress, step.percent);
 						state.percent = computeOverallPercent(state.steps);
 						emit();
@@ -268,9 +273,6 @@ export function createDatabaseUpdateCommands({
 						emit();
 					},
 				});
-				if (index === state.steps.length - 1) {
-					changed = (await readDatabaseFingerprint()) !== initialFingerprint;
-				}
 
 				step.status = "completed";
 				step.percent = 100;
@@ -280,29 +282,34 @@ export function createDatabaseUpdateCommands({
 					step.summary = getLastStdoutLine(step);
 				}
 				state.percent = computeOverallPercent(state.steps);
-				emit();
 			} catch (error) {
 				const errorMessage =
 					error instanceof Error && error.message ? error.message : "Command failed.";
 				step.status = "failed";
 				step.error = errorMessage;
 				step.finishedAt = now();
-				for (let rest = index + 1; rest < state.steps.length; rest += 1) {
-					state.steps[rest].status = "skipped";
-				}
-				state.status = "failed";
-				state.currentStepId = null;
-				state.error = errorMessage;
-				state.finishedAt = now();
-				state.percent = computeOverallPercent(state.steps);
+				state.error ??= errorMessage;
+			} finally {
+				state.currentStepId = state.steps.find(item => item.status === "running")?.id ?? null;
 				emit();
-				return;
 			}
 		}
 
-		state.status = "completed";
-		state.changed = changed;
-		state.percent = 100;
+		await execute(update);
+		if (tokenTask) await tokenTask;
+		else if (update.status === "completed") await execute(tokens);
+		else tokens.status = "skipped";
+
+		if (!state.error) {
+			try {
+				await finishInstallation?.();
+				state.changed = (await readDatabaseFingerprint()) !== initialFingerprint;
+			} catch (error) {
+				state.error = error instanceof Error ? error.message : "Database verification failed.";
+			}
+		}
+		state.status = state.error ? "failed" : "completed";
+		state.percent = computeOverallPercent(state.steps);
 		state.currentStepId = null;
 		state.finishedAt = now();
 		emit();

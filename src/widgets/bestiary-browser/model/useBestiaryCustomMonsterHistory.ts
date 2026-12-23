@@ -1,4 +1,5 @@
 import {
+	useCallback,
 	useMemo,
 	useState,
 	type Dispatch,
@@ -58,6 +59,10 @@ export function useBestiaryCustomMonsterHistory({
 }: Options) {
 	const [undoStack, setUndoStack] = useState<BestiaryMonster[][]>([]);
 	const [redoStack, setRedoStack] = useState<BestiaryMonster[][]>([]);
+	const clearCustomHistory = useCallback(() => {
+		setUndoStack([]);
+		setRedoStack([]);
+	}, []);
 	const customMonsters = useMemo(
 		() => allMonsters.filter((monster) => isCustomSource(monster.source)),
 		[allMonsters],
@@ -103,6 +108,7 @@ export function useBestiaryCustomMonsterHistory({
 	): Promise<BestiaryMonster[]> => {
 		const updated = await bestiaryApi.replaceCustomBestiaryMonsters(
 			nextCustomMonsters,
+			customMonsters,
 		);
 		const normalized = Array.isArray(updated) ? updated : [];
 		applyCustomMonsterList(normalized, options);
@@ -175,6 +181,7 @@ export function useBestiaryCustomMonsterHistory({
 	};
 
 	return {
+		clearCustomHistory,
 		customMonsters,
 		handleCustomBestiaryUpdate,
 		handleRedo,

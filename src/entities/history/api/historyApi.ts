@@ -46,6 +46,9 @@ export interface HistoryFocusTarget {
 }
 
 export interface HistoryTransactionSummary {
+	targetName?: string;
+	section?: string;
+	field?: string | null;
 	id: string;
 	createdAt: string;
 	operation: string;
@@ -103,7 +106,18 @@ export function isHistoryConflict(error: unknown): boolean {
 const campaignHistoryPath = (slug: string) =>
 	`/campaigns/${encodeURIComponent(slug)}/history`;
 
+const journalPath = (slug: string | null) =>
+	slug === null ? "/history/journal" : campaignHistoryPath(slug) + "/journal";
+
 export const historyApi = {
+	getJournal: (slug: string | null) =>
+		request<{ past: HistoryTransactionSummary[]; future: HistoryTransactionSummary[] }>(
+			journalPath(slug),
+		),
+	getJournalEntry: (slug: string | null, id: string) =>
+		request<{ resources: Array<{ id: string; kind: string; type?: string; label: string; before: unknown; after: unknown }> }>(
+			journalPath(slug) + "?entry=" + encodeURIComponent(id),
+		),
 	getCampaign: (slug: string) =>
 		request<HistoryStatus>(campaignHistoryPath(slug)),
 	undoCampaign: (slug: string, expectedRevision: number) =>

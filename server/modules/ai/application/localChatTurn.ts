@@ -25,7 +25,7 @@ function isRecord(value: unknown): value is RecordValue {
 }
 
 // A prose-only answer cannot confirm a write. Leave ordinary conversation alone.
-function claimsWrite(text: string): boolean {
+export function claimsWrite(text: string): boolean {
 	return /^(?:done|готово|виконано)[.!]*$/iu.test(text.trim())
 		|| /\b(?:has|have) been (?:successfully )?(?:created|updated|deleted|added|populated|filled|saved|modified|removed|changed)\b/iu.test(text)
 		|| /(?:сесію|сцену|сутичку|нотатку|локацію|кампанію|зміни)\s+(?:успішно )?(?:заповнено|додано|оновлено|збережено|внесено|створено|видалено)/iu.test(text)

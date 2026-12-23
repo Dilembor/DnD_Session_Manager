@@ -210,10 +210,6 @@ export function releaseModalZIndex(id: string): void {
 	}
 }
 
-export function getActiveModalCount(): number {
-	return activeModalIds.size;
-}
-
 export function resetModalZIndexStack(): void {
 	activeModalIds.clear();
 	nextModalZIndex = BASE_MODAL_Z_INDEX;

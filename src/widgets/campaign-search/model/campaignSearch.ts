@@ -15,6 +15,7 @@ export interface CampaignSearchTarget {
 	sessionFileName?: string | null;
 	encounterId?: string | number | null;
 	hash?: string;
+	tab?: "story" | "notes" | "characters" | "npc" | "locations" | "entities" | "scenes";
 }
 
 export interface CampaignSearchResult {
@@ -238,11 +239,11 @@ export function buildCampaignSearchIndex(
 	const entityName = (entity: CampaignSearchRecord) => getEntityName(entity, "", untitled);
 	const locationName = (location: CampaignSearchRecord) => String(location.name || location.title || untitled);
 
-	pushResult(results, { id: "campaign-description", filter: "notes", title: translate("Campaign description"), subtitle: campaign.name, text: campaign.description || "", target: { ...campaignTarget, hash: makeDomId("campaign", "description") } });
-	normalizeCampaignSearchRecords(campaign.notes).forEach((note, index) => pushNote(results, note, { idPrefix: `campaign-note-${String(note.id || index)}`, subtitle: `${campaign.name} · ${translate("Campaign notes")}`, target: { ...campaignTarget, hash: makeDomId("campaign", "note", note.id || index) } }));
-	entities.characters.forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: "campaign-character", subtitle: translate("Character"), title: entityName, target: { ...campaignTarget, hash: makeDomId("campaign", "character", entity.id || entity.slug) } }));
-	entities.npc.forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: "campaign-npc", subtitle: `${translate("NPC")} · ${translate("Campaign scope")}`, title: entityName, target: { ...campaignTarget, hash: makeDomId("campaign", "npc", entity.id || entity.slug) } }));
-	entities.locations.forEach((entity) => pushEntity(results, entity, { filter: "locations", idPrefix: "campaign-location", subtitle: `${translate("Location")} · ${translate("Campaign scope")}`, title: locationName, target: { ...campaignTarget, hash: makeDomId("campaign", "location", entity.id || entity.slug) } }));
+	pushResult(results, { id: "campaign-description", filter: "notes", title: translate("Campaign description"), subtitle: campaign.name, text: campaign.description || "", target: { ...campaignTarget, tab: "story", hash: makeDomId("campaign", "description") } });
+	normalizeCampaignSearchRecords(campaign.notes).forEach((note, index) => pushNote(results, note, { idPrefix: `campaign-note-${String(note.id || index)}`, subtitle: `${campaign.name} · ${translate("Campaign notes")}`, target: { ...campaignTarget, tab: "notes", hash: makeDomId("campaign", "note", note.id || index) } }));
+	entities.characters.forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: "campaign-character", subtitle: translate("Character"), title: entityName, target: { ...campaignTarget, tab: "characters", hash: makeDomId("campaign", "character", entity.id || entity.slug) } }));
+	entities.npc.forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: "campaign-npc", subtitle: `${translate("NPC")} · ${translate("Campaign scope")}`, title: entityName, target: { ...campaignTarget, tab: "npc", hash: makeDomId("campaign", "npc", entity.id || entity.slug) } }));
+	entities.locations.forEach((entity) => pushEntity(results, entity, { filter: "locations", idPrefix: "campaign-location", subtitle: `${translate("Location")} · ${translate("Campaign scope")}`, title: locationName, target: { ...campaignTarget, tab: "locations", hash: makeDomId("campaign", "location", entity.id || entity.slug) } }));
 	sessions.forEach((entry) => appendSessionResults(results, campaign.slug, entry, translate, entityName, locationName));
 	return results;
 }
@@ -260,16 +261,16 @@ function appendSessionResults(
 	const data = asRecord(session.data);
 	const target = { campaignSlug, sessionFileName: fileName };
 	const sessionName = String(session.name || fileName);
-	normalizeCampaignSearchRecords(data.notes).forEach((note, index) => pushNote(results, note, { idPrefix: `session-${fileName}-note-${String(note.id || index)}`, subtitle: `${sessionName} · ${translate("Notes")}`, target: { ...target, hash: makeDomId("session", "note", note.id || index) } }));
-	normalizeCampaignSearchRecords(data.npcs).forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: `session-${fileName}-npc`, subtitle: `${translate("NPC")} · ${sessionName}`, title: entityName, target: { ...target, hash: makeDomId("session", "npc", entity.id) } }));
-	normalizeCampaignSearchRecords(data.locations).forEach((entity) => pushEntity(results, entity, { filter: "locations", idPrefix: `session-${fileName}-location`, subtitle: `${translate("Location")} · ${sessionName}`, title: locationName, target: { ...target, hash: makeDomId("session", "location", entity.id) } }));
+	normalizeCampaignSearchRecords(data.notes).forEach((note, index) => pushNote(results, note, { idPrefix: `session-${fileName}-note-${String(note.id || index)}`, subtitle: `${sessionName} · ${translate("Notes")}`, target: { ...target, tab: "notes", hash: makeDomId("session", "note", note.id || index) } }));
+	normalizeCampaignSearchRecords(data.npcs).forEach((entity) => pushEntity(results, entity, { filter: "npc", idPrefix: `session-${fileName}-npc`, subtitle: `${translate("NPC")} · ${sessionName}`, title: entityName, target: { ...target, tab: "entities", hash: makeDomId("session", "npc", entity.id) } }));
+	normalizeCampaignSearchRecords(data.locations).forEach((entity) => pushEntity(results, entity, { filter: "locations", idPrefix: `session-${fileName}-location`, subtitle: `${translate("Location")} · ${sessionName}`, title: locationName, target: { ...target, tab: "locations", hash: makeDomId("session", "location", entity.id) } }));
 	normalizeCampaignSearchRecords(data.scenes).forEach((scene, index) => appendSceneResults(results, scene, index, sessionName, fileName, target, translate));
 }
 
 function appendSceneResults(results: CampaignSearchResult[], scene: CampaignSearchRecord, index: number, sessionName: string, fileName: string, target: CampaignSearchTarget, translate: CampaignSearchTranslate): void {
 	const identity = getCampaignSearchIdentity(scene.id, index);
 	const title = getCampaignSearchSceneTitle(scene, index, translate);
-	const sceneTarget = { ...target, hash: makeDomId("session", "scene", identity) };
+	const sceneTarget: CampaignSearchTarget = { ...target, tab: "scenes", hash: makeDomId("session", "scene", identity) };
 	pushResult(results, { id: `session-${fileName}-scene-${String(identity)}`, filter: "scenes", title, subtitle: `${translate("Scene")} · ${sessionName}`, text: campaignSearchValueToText(scene), target: sceneTarget });
 	appendCampaignSearchSceneNotes(results, scene, { identity, title, fileName, target: sceneTarget, translate });
 }

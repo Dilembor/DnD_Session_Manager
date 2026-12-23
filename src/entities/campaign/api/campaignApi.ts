@@ -121,7 +121,7 @@ export const campaignApi = {
 		);
 	},
 	reorderCampaigns: (orders: CampaignOrder) =>
-		request<CampaignRecord[]>("/campaigns/reorder", {
+		request<{ ok: true }>("/campaigns/reorder", {
 			method: "POST",
 			body: JSON.stringify({ orders }),
 		}),

@@ -32,6 +32,7 @@ interface SessionDiffSnapshots {
 
 const SESSION_ARRAY_PATHS = [
 	"notes",
+	"characters",
 	"npcs",
 	"locations",
 	"scenes",
@@ -131,7 +132,7 @@ function getGranularArrayDiff(
 	const beforeByKey = indexDiffItems(before, getName);
 	const afterByKey = indexDiffItems(after, getName);
 	const keys = new Set([...beforeByKey.keys(), ...afterByKey.keys()]);
-	return [...keys].flatMap((key) => {
+	const changes = [...keys].flatMap((key) => {
 		const diff = createGranularArrayItemDiff(
 			resource,
 			pathLabel,
@@ -142,6 +143,11 @@ function getGranularArrayDiff(
 		);
 		return diff ? [diff] : [];
 	});
+	if (pathLabel === "scenes" && !changes.length && !snapshotsEqual([...beforeByKey.keys()], [...afterByKey.keys()])) {
+		const order = createGranularDiff(resource, "scene-order", before, after);
+		if (order) return [order];
+	}
+	return changes;
 }
 
 function getSessionSnapshotData(snapshot: SnapshotRecord): SnapshotRecord {
@@ -169,6 +175,7 @@ function getSessionArrayDiffPolicies(
 			path: "notes",
 			getName: (note) => note.title || note.text || labels.note || "Note",
 		},
+		characters: { path: "characters", getName: getCharacterDiffName },
 		npcs: { path: "npcs", getName: getCharacterDiffName },
 		locations: { path: "locations", getName: getLocationDiffName },
 		scenes: {

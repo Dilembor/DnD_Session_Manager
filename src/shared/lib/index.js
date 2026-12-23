@@ -6,7 +6,8 @@ export { downloadBlob, downloadJsonFile } from "./download.js";
 export { formatBytes } from "./formatBytes.js";
 export { isJsonObject, isJsonString } from "./json.js";
 export { lang } from "./localization.js";
-export { decodeEntityMentionLabel, ENTITY_MENTION_PATTERN, formatEntityMention, splitEntityMentions } from "./entityMentions.ts";
+export { plainNoteText, notePreview } from "../../../shared/notePreview.ts";
+export { decodeEntityMentionLabel, ENTITY_MENTION_PATTERN, formatEntityMention, splitEntityMentions } from "../../../shared/entityMentions.ts";
 export { makeDomId, scrollToHashTarget } from "./domNavigation.js";
 export { rankSearchResultsByName } from "./searchRanking.ts";
 export {
@@ -57,3 +58,5 @@ export {
 } from "./themes.ts";
 
 export { getPreferredAiModel, rememberAiModel } from "./aiModelPreference.ts";
+
+export { lookupSource, setSourceCatalog } from "./sourceCatalog.ts";

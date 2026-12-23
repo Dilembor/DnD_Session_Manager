@@ -18,7 +18,7 @@ const parseSpellCardRollsAndSpells = spellCardRichContent.parseRollsAndSpells;
 export const renderSpellCardContent = spellCardRichContent.renderRecursiveContent;
 
 export interface SpellCardProps {
-	spell?: SpellData | null;
+	spell: SpellData;
 	searchHighlight?: string;
 	renderOptions?: RichContentRenderOptions;
 }
@@ -36,7 +36,6 @@ function SpellProperties({ model, searchHighlight }: { model: SpellCardModel; se
 }
 
 export default function SpellCard({ spell, searchHighlight = "", renderOptions = {} }: SpellCardProps) {
-	if (!spell) return null;
 	const spellData: SpellData = spell;
 
 	const [selectedSource, setSelectedSource] = useState<string | null>(null);

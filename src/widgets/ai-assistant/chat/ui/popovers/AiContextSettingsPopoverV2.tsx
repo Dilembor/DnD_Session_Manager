@@ -94,6 +94,12 @@ export default function AiContextSettingsPopoverV2({
 				items: catalog?.scenes || [],
 			},
 			{
+				key: "campaignNotes",
+				label: lang.t("Campaign notes"),
+				emptyLabel: lang.t("Empty"),
+				items: catalog?.campaignNotes || [],
+			},
+			{
 				key: "characters",
 				label: lang.t("Player characters"),
 				emptyLabel: lang.t("Empty"),

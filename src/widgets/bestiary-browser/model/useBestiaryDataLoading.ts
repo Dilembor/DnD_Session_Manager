@@ -39,6 +39,7 @@ interface Options {
 	setSources: Dispatch<SetStateAction<string[]>>;
 	shouldAutoSelectMonsterRef: MutableRefObject<boolean>;
 	sources: string[];
+	clearCustomHistory(): void;
 	rawSyncEvent: unknown;
 }
 
@@ -57,6 +58,7 @@ export function useBestiaryDataLoading({
 	setSources,
 	shouldAutoSelectMonsterRef,
 	sources,
+	clearCustomHistory,
 	rawSyncEvent,
 }: Options): void {
 	const syncEvent = useMemo(
@@ -112,11 +114,12 @@ export function useBestiaryDataLoading({
 				shouldAutoSelectMonsterRef.current = false;
 			},
 			onReloadMonsters: () => {
+				clearCustomHistory();
 				setReloadToken((current) => current + 1);
 			},
 		});
 		return () => controller.abort();
-	}, [syncEvent]);
+	}, [syncEvent, clearCustomHistory]);
 
 	useEffect(() => {
 		if (sources.length === 0) return;

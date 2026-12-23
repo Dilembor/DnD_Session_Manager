@@ -108,8 +108,8 @@ export default function useSessionView() {
 	);
 	const reportSessionSaveError = useCallback((error: unknown) => {
 		failedTransferSaveRef.current.add(`${campaignSlug}\0${sessionId}`);
-		console.error("Save failed", error);
-	}, [campaignSlug, sessionId]);
+		showMessage({ title: lang.t("Error"), message: error instanceof Error ? error.message : String(error) });
+	}, [campaignSlug, sessionId, showMessage]);
 	const reportSessionHistoryError = useCallback((error: unknown) => {
 		console.error("Failed to restore session history", error);
 		showMessage({
@@ -211,28 +211,32 @@ export default function useSessionView() {
 	}, [normalizeLoadedSession]);
 
 	const lastLoadedSessionIdRef = useRef<string | null>(null);
+	const loadRevision = useRef(0);
 
 	const loadSession = useCallback(
 		async ({ force = false }: SessionLoadOptions = {}) => {
 			const routeKey = `${campaignSlug}:${sessionId}`;
 			if (!force && lastLoadedSessionIdRef.current === routeKey) return;
+			const revision = ++loadRevision.current;
 
 			try {
 				const data = normalizeLoadedSession(
 					await api.getSession(campaignSlug, sessionId),
 				);
 
+				if (revision !== loadRevision.current || hasPendingSave()) return;
 				setSession(data);
 				lastLoadedSessionIdRef.current = routeKey;
 			} catch (err) {
 				console.error("Failed to load session", err);
 			}
 		},
-		[campaignSlug, sessionId, normalizeLoadedSession],
+		[campaignSlug, sessionId, normalizeLoadedSession, hasPendingSave],
 	);
 
 	useEffect(() => {
 		loadSession();
+		return () => { loadRevision.current += 1; };
 	}, [loadSession]);
 
 	useEffect(() => {
@@ -242,15 +246,9 @@ export default function useSessionView() {
 			sessionId,
 			hasPendingSave(),
 		);
-		if (action === "discard-and-reload") {
-			discardPendingSessionSave();
-			loadSession({ force: true });
-			return;
-		}
 		if (action === "reload") loadSession({ force: true });
 	}, [
 		campaignSlug,
-		discardPendingSessionSave,
 		hasPendingSave,
 		loadSession,
 		sessionId,
@@ -275,6 +273,7 @@ export default function useSessionView() {
 	}, [handleBack, handleUndo, handleRedo]);
 
 	const updateSession = (updates: SessionUpdate, instant = false): void => {
+		loadRevision.current += 1;
 		setSession((prev) => {
 			const next = { ...prev, ...updates };
 			triggerSave(next, instant);

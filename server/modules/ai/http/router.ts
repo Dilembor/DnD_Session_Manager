@@ -1,3 +1,6 @@
+import { connectionRepository } from "../infrastructure/connectionRepository.ts";
+import { createChatJobs } from "../application/chatJobs.ts";
+import { historyService } from "../../history/runtime.ts";
 import crypto from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
@@ -51,11 +54,14 @@ import {
 	buildImageParts,
 } from "../infrastructure/attachmentParts.ts";
 import { createEnvApiKeyStore } from "../infrastructure/envApiKeyStore.ts";
-import { generateOllamaText } from "../infrastructure/ollamaGateway.ts";
+import { configured as isTextProviderConfigured, gatewayFor } from "../infrastructure/providerRegistry.ts";
 import { geminiGateway } from "../infrastructure/geminiGateway.ts";
 import { createLegacyAiHistoryChatMigration } from "../infrastructure/legacyAiHistoryChatMigration.ts";
 import { createSqliteAiChatRepository } from "../infrastructure/sqliteAiChatRepository.ts";
 import { createSqliteAiHistoryRepository } from "../infrastructure/sqliteAiHistoryRepository.ts";
+
+import connectionRouter, { requireLocalManager } from "./connectionRouter.ts";
+import libraryRouter from "./libraryRouter.ts";
 
 interface HttpError extends Error {
 	status?: number;
@@ -64,6 +70,8 @@ interface HttpError extends Error {
 }
 
 const router = express.Router();
+router.use("/connections", connectionRouter);
+router.use("/library", libraryRouter);
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = path.join(currentDir, "..", "..", "..", "..", ".env");
 const envApiKeyStore = createEnvApiKeyStore({
@@ -83,19 +91,14 @@ const legacyAiHistoryChatMigration = createLegacyAiHistoryChatMigration({
 	storage,
 	chatRepository: aiChatRepository,
 });
-async function isTextProviderConfigured(model?: unknown) {
-	if (typeof model === "string" && model.trim()) {
-		return model.trim().startsWith("ollama/") || Boolean(process.env.GEMINI_API_KEY);
-	}
-	return Boolean(process.env.GEMINI_API_KEY || (await storage.readSettings()).ollamaModel);
-}
+
 const aiChatCommands = createAiChatCommands({
 	chatRepository: aiChatRepository,
 	legacyMigration: legacyAiHistoryChatMigration,
 	storage,
 	aiService,
 	geminiGateway,
-	ollamaGateway: { generateText: generateOllamaText, generateTextStream: generateOllamaText },
+	gatewayFor,
 	historyWriter: aiHistoryWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -464,6 +467,60 @@ async function handleAiChatRequest(
 	}
 }
 
+const jobs = createChatJobs(aiChatCommands, historyService, storage,
+	model => connectionRepository(storage.getDb()).owner(model)?.category === "local");
+router.get("/jobs/events", (req, res) => {
+	const scope = getAiHistoryCampaignSlug(req);
+	if (!scope) return res.status(400).json({ error: "campaign is required." });
+	const initial = jobs.list(scope);
+	res.set({
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-transform",
+		"X-Accel-Buffering": "no",
+	});
+	res.write(`data: ${JSON.stringify({ initial })}\n\n`);
+	// Coalesce rapid token updates and retain only the latest snapshot per chat under backpressure.
+	const pending = new Map<string, (typeof initial)[number]>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function flush() {
+		timer = undefined;
+		if (!pending.size || res.destroyed || res.writableNeedDrain) return;
+		res.write(`data: ${JSON.stringify({ changes: [...pending.values()] })}\n\n`);
+		pending.clear();
+	}
+	const unsubscribe = jobs.subscribe(scope, job => {
+		pending.set(job.chatId, job);
+		if (!timer) timer = setTimeout(flush, 35);
+	});
+	const heartbeat = setInterval(() => {
+		if (!res.writableNeedDrain) res.write(": keepalive\n\n");
+	}, 15000);
+	res.on("drain", flush);
+	res.once("close", () => {
+		unsubscribe();
+		clearTimeout(timer);
+		clearInterval(heartbeat);
+		res.off("drain", flush);
+	});
+});
+router.get("/jobs", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope => jobs.list(scope)),
+);
+router.post("/jobs/:chatId", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope =>
+		jobs.start(scope, String(req.params.chatId), req.body), 202),
+);
+router.delete("/jobs/:id", (req, res, next) =>
+	handleAiChatRequest(req, res, next, async scope => jobs.cancel(scope, String(req.params.id))),
+);
+router.use("/chats/:chatId", (req, res, next) => {
+	if (req.method !== "GET" && jobs.busy(getAiHistoryCampaignSlug(req), String(req.params.chatId))) {
+		res.status(409).json({ error: "Chat is busy." });
+		return;
+	}
+	next();
+});
+
 router.get("/chats", (req, res, next) =>
 	handleAiChatRequest(req, res, next, (campaignSlug) =>
 		aiChatCommands.listChats({ campaignSlug }),
@@ -645,7 +702,7 @@ router.post("/chats/:chatId/actions/:actionId/reject", (req, res, next) =>
 	),
 );
 
-router.post("/api-key", async (req, res, next) => {
+router.post("/api-key", requireLocalManager, async (req, res, next) => {
 	try {
 		const result = await saveGeminiApiKey(req.body?.apiKey);
 		res.status(result.status).json(result.body);

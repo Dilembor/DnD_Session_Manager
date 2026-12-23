@@ -3,7 +3,7 @@ import path from "node:path";
 import { TextDecoder } from "node:util";
 
 const ROOT = process.cwd();
-const TARGET_DIRS = ["src", "server"];
+const TARGET_DIRS = ["src", "server", "shared", "tests", "scripts", "public"];
 const ALLOWED_EXTENSIONS = new Set([
 	".js",
 	".jsx",
@@ -19,7 +19,7 @@ const ALLOWED_EXTENSIONS = new Set([
 ]);
 
 // Typical mojibake markers when UTF-8 text was decoded as Latin-1/Windows-1252.
-const mojibakePattern = /(?:[ÐÑ][\u0080-\u00BF]|Ã[\u0080-\u00BF]|ï¿½|�)/u;
+const mojibakePattern = /(?:[ÐÑ][\u0080-\u00BF]|Ã[\u0080-\u00BF]|\u00ef\u00bf\u00bd|\ufffd)/u;
 
 // Suspicious replacement with '?' inside Cyrillic word fragments.
 const badQuestionMarkBetweenCyrillicPattern =

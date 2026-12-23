@@ -32,10 +32,10 @@ export async function loadAiModelOptions({
 		const models = Array.isArray(result.models) ? result.models : [];
 		if (!models.length) throw new Error(lang.t(result.error || "No models found"));
 		const preferred = getPreferredAiModel() || result.defaultModel || models[0].name;
-		const selected = models.find((model) => model.name === preferred)
-			?? models.find((model) => model.name.startsWith("ollama/") === preferred.startsWith("ollama/"));
+		const selected = models.find((model) => model.name === preferred);
 		setAiModels(models);
 		setSelectedAiModel(() => selected?.name || "");
+		if (!selected) onError?.(new Error(lang.t("Selected model unavailable. Refresh the model list.")));
 	} catch (error) {
 		if (!signal?.aborted) onError?.(error);
 	} finally {

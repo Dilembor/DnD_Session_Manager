@@ -48,7 +48,7 @@ import {
 	estimateChatHistoryTokens,
 	estimateTokensFromText,
 } from "./chatPromptBuilder.ts";
-import { describeLocalResult, runLocalChatTurn, type ChatReply } from "./localChatTurn.ts";
+import { claimsWrite, describeLocalResult, runLocalChatTurn, type ChatReply } from "./localChatTurn.ts";
 import { runChatToolTurn } from "./chatToolTurn.ts";
 import { hydrateEncounterContext } from "./encounterBestiaryContext.ts";
 
@@ -97,9 +97,9 @@ function resolveRequestedModelName(
 	if (cleaned && models.some((m) => m.name === cleaned)) {
 		return cleaned;
 	}
-	if (availableModels?.source === "ollama" || cleaned.startsWith("ollama/")) {
+	if (availableModels?.source || (cleaned && models.length)) {
 		const preferred = availableModels?.defaultModel;
-		if (preferred && models.some((m) => m.name === preferred) && !cleaned.startsWith("ollama/")) return preferred;
+		if (!cleaned && preferred && models.some(item => item.name === preferred)) return preferred;
 		throw createHttpError(availableModels?.error || "Selected model unavailable. Refresh the model list.", 400, "NO_MODELS_AVAILABLE");
 	}
 	if (availableModels?.defaultModel) {
@@ -121,7 +121,7 @@ function resolveRequestedModelName(
 
 function resolveModelMaxTokens(
 	availableModels: {
-		models?: Array<{ name?: string; inputTokenLimit?: unknown }>;
+		models?: Array<{ name?: string; inputTokenLimit?: unknown; adapter?: string }>;
 		defaultModel?: string;
 	} | null | undefined,
 	modelName: string,
@@ -132,7 +132,8 @@ function resolveModelMaxTokens(
 	const match = models.find((m) => m.name === modelName) ??
 		models.find((m) => m.name === availableModels?.defaultModel);
 	const limit = Number(match?.inputTokenLimit);
-	return Number.isFinite(limit) && limit > 0 ? limit : modelName.startsWith("ollama/") ? DEFAULT_OLLAMA_CONTEXT : 1000000;
+	if (Number.isFinite(limit) && limit > 0) return limit;
+	return match?.adapter && match.adapter !== "gemini" ? DEFAULT_OLLAMA_CONTEXT : 1000000;
 }
 
 function parseAssistantJsonOutput({
@@ -202,14 +203,27 @@ export function extractStreamingReplyPreview(rawText: unknown): {
 		};
 	}
 
-	const match = /(?:^|[{,\s])"reply"\s*:\s*"/.exec(raw);
-	if (!match) {
+	// Only the outer reply belongs in the chat. Skip quoted strings and nested tool data.
+	let depth = 0;
+	let replyStart = -1;
+	const tokens = /"(?:\\.|[^"\\])*"(?:\s*:\s*)?|[{}[\]]/g;
+	let token: RegExpExecArray | null;
+	while ((token = tokens.exec(raw))) {
+		const value = token[0];
+		if (value === "{" || value === "[") depth++;
+		else if (value === "}" || value === "]") depth--;
+		else if (depth === 1 && value.startsWith('"reply"') && value.includes(":") && raw[tokens.lastIndex] === '"') {
+			replyStart = tokens.lastIndex + 1;
+			break;
+		}
+	}
+	if (replyStart < 0) {
 		return { text: "", replyComplete: false };
 	}
 
 	let out = "";
 	let replyComplete = false;
-	for (let i = match.index + match[0].length; i < raw.length; i += 1) {
+	for (let i = replyStart; i < raw.length; i += 1) {
 		const ch = raw[i];
 		if (ch === '"') {
 			replyComplete = true;
@@ -427,7 +441,7 @@ export function createAiChatCommands({
 	storage,
 	aiService,
 	geminiGateway,
-	ollamaGateway,
+	gatewayFor,
 	historyWriter,
 	applyAiOperations,
 	restoreAiResponseSnapshot,
@@ -460,7 +474,7 @@ export function createAiChatCommands({
 		}>;
 	} | null;
 	geminiGateway: AnyRecord;
-	ollamaGateway?: AnyRecord;
+	gatewayFor?: (model: string) => AnyRecord;
 	historyWriter: Parameters<typeof prepareChatActionCards>[0]["historyWriter"];
 	applyAiOperations: Parameters<typeof prepareChatActionCards>[0]["applyAiOperations"];
 	restoreAiResponseSnapshot: Parameters<
@@ -490,9 +504,7 @@ export function createAiChatCommands({
 }) {
 	const proposals = createProposalCache();
 	function textGateway(model: string) {
-		if (!model.startsWith("ollama/")) return geminiGateway;
-		if (!ollamaGateway) throw new Error("Ollama is unavailable.");
-		return ollamaGateway;
+		return model && gatewayFor ? gatewayFor(model) : geminiGateway;
 	}
 
 	async function listChats({ campaignSlug }: { campaignSlug: string }) {
@@ -678,7 +690,7 @@ export function createAiChatCommands({
 					availableModels as AnyRecord,
 					payload.model || chat.model,
 				);
-				if (modelName.startsWith("ollama/")) {
+				if (["ollama", "openai"].includes(String((availableModels as AnyRecord).source))) {
 					contextLength = resolveModelMaxTokens(availableModels as AnyRecord, modelName);
 				}
 			} catch {
@@ -729,6 +741,8 @@ export function createAiChatCommands({
 	}
 
 	async function sendMessage({
+		beforeRetry,
+		beginCommit,
 		campaignSlug,
 		chatId,
 		payload = {},
@@ -738,11 +752,16 @@ export function createAiChatCommands({
 		campaignSlug: string;
 		chatId: string;
 		payload?: AnyRecord;
+		beforeRetry?: () => Promise<void>;
+		beginCommit?: () => Promise<boolean>;
 		onStreamEvent?: ((event: AnyRecord) => void) | null;
 		signal?: AbortSignal | null;
 	}) {
 		signal?.throwIfAborted();
 		if (!(await isTextProviderConfigured(payload.model))) {
+			if (payload.model && gatewayFor) {
+				throw createHttpError("Selected model unavailable. Refresh the model list.", 400, "NO_MODELS_AVAILABLE");
+			}
 			throw createHttpError(
 				"Gemini API key is required.",
 				400,
@@ -862,6 +881,10 @@ export function createAiChatCommands({
 			payload.model || effectiveChat.model,
 		);
 		const gateway = textGateway(selectedModel);
+		const selectedDescriptor = availableModels.models?.find(item =>
+			(item as { name?: string }).name === selectedModel) as { adapter?: string; capabilities?: { stream?: boolean } } | undefined;
+		const streamEnabled = selectedDescriptor?.capabilities?.stream !== false;
+		const externalText = ["ollama", "openai"].includes(String(selectedDescriptor?.adapter ?? availableModels.source));
 		const maxTokens = resolveModelMaxTokens(
 			availableModels as AnyRecord,
 			selectedModel,
@@ -926,8 +949,8 @@ export function createAiChatCommands({
 				>[0]["geminiGateway"],
 			},
 			{
-				chat: effectiveChat, modelName: selectedModel, responseLanguage,
-				contextLength: selectedModel.startsWith("ollama/") ? maxTokens : undefined,
+				chat: effectiveChat, modelName: selectedModel, responseLanguage, signal,
+				contextLength: externalText ? maxTokens : undefined,
 			},
 		);
 
@@ -1083,7 +1106,7 @@ export function createAiChatCommands({
 				workspace: contextPayload,
 				bestiaryOnly: campaignSlug === "bestiary",
 				signal: signal ?? undefined,
-				onStreamEvent: onStreamEvent ?? undefined,
+				onStreamEvent: streamEnabled ? onStreamEvent ?? undefined : undefined,
 				language: responseLanguage,
 				rulesEdition: String(effectiveContextSettings.rulesEdition || "5.5e"),
 				suggestBestiaryMonsters,
@@ -1161,15 +1184,17 @@ export function createAiChatCommands({
 			});
 		}
 
-		const isLocal = !useTools && selectedModel.startsWith("ollama/");
+		const isLocal = !useTools && externalText;
 		const generate = async (userPrompt: string) => {
+			if (isLocal) await beforeRetry?.();
+			signal?.throwIfAborted();
 			const request = {
 				modelName: selectedModel, systemInstruction, useJsonResponse: true,
 				...(isLocal ? { contextLength: maxTokens } : {}),
 				userPrompt, attachmentParts, signal,
 			};
 			if (
-				typeof onStreamEvent === "function" &&
+				streamEnabled && typeof onStreamEvent === "function" &&
 				typeof gateway.generateTextStream === "function"
 			) {
 				let lastEmittedText = "";
@@ -1180,8 +1205,11 @@ export function createAiChatCommands({
 				return generateTextStream({
 					...request,
 					onChunk: (_delta: string, fullText: string) => {
-						if (isLocal) return;
+						// A local turn can require repair. Keep completed drafts and operation data private.
+						if (isLocal && (!/^(?:\x60{3}(?:json)?\s*)?\{/.test(fullText.trimStart())
+							|| /"actions"\s*:\s*\[\s*\{/.test(fullText))) return;
 						const preview = extractStreamingReplyPreview(fullText);
+						if (isLocal && (preview.replyComplete || claimsWrite(preview.text))) return;
 						const cleanPreviewText = stripMonsterOnlyTags(
 							preview.text,
 							responseLanguage,
@@ -1243,6 +1271,7 @@ export function createAiChatCommands({
 
 			const mismatch = choice && choice.kind !== "ambiguous" && parsed.actions.length > 0
 				&& !usesCreatureChoice(parsed.actions, choice);
+			const unchanged = await beginCommit?.() ?? true;
 			const actionResult = await prepareChatActionCards(
 				{
 					storage,
@@ -1263,8 +1292,8 @@ export function createAiChatCommands({
 					modelName: selectedModel,
 					language: responseLanguage,
 					simplifiedNotes,
-					autoApply: Boolean(effectiveAutoApply),
-					mutationPermission: effectiveContextSettings.mutationPermission as
+					autoApply: unchanged && Boolean(effectiveAutoApply),
+					mutationPermission: !unchanged ? "diff_only" : effectiveContextSettings.mutationPermission as
 						| string
 						| undefined,
 					mentionCandidateNames: allMentionCandidates,
@@ -1425,12 +1454,14 @@ export function createAiChatCommands({
 	}
 
 	async function generateImage({
+		beginCommit,
 		campaignSlug,
 		chatId,
 		payload = {},
 	}: {
 		campaignSlug: string;
 		chatId: string;
+		beginCommit?: () => Promise<boolean>;
 		payload?: AnyRecord;
 	}) {
 		if (!isApiKeyConfigured()) {
@@ -1502,6 +1533,7 @@ export function createAiChatCommands({
 			attachmentParts,
 		});
 
+		await beginCommit?.();
 		const imageBuffer = Buffer.from(String(result?.data || ""), "base64");
 		if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) {
 			throw createHttpError("Generated image is empty or too large.", 500);

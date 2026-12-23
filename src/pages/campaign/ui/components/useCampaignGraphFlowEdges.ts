@@ -63,6 +63,7 @@ export function useCampaignGraphFlowEdges({
 				type: presentation.type,
 				hidden: !isVisible,
 				selectable: false,
+				interactionWidth: 0,
 				focusable: false,
 				deletable: false,
 				animated: presentation.animated,

@@ -16,7 +16,6 @@ export type {
 } from "./model.ts";
 export {
 	applyMonsterAiDraftSaveResult,
-	findCustomMonsterByName,
 	buildMonsterAiRequestPayload,
 	executeMonsterAiRequest,
 	executeMonsterFieldSavePlan,
@@ -28,7 +27,6 @@ export {
 	getMonsterAiRestoreScope,
 	getMonsterFieldEditPlan,
 	getMonsterFieldSavePlan,
-	hasCustomMonsterName,
 	normalizeMonsterName,
 	persistMonsterFieldSavePlan,
 } from "./model.ts";

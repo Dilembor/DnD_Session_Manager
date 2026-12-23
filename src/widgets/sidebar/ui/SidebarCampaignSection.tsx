@@ -1,18 +1,15 @@
-import type { KeyboardEvent, MouseEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { lang, makeDomId } from "../../../shared/lib/index.js";
 import {
 	Button,
-	CollapseToggleButton,
 	DraggableList,
 	ListCard,
 	Tooltip,
 } from "../../../shared/ui/index.js";
-import { StatusBadge } from "../../../features/status-badge/index.js";
 import { makeHistoryTargetId } from "../../../entities/history/index.js";
 import {
 	getSidebarCampaignMonogram,
-	isSidebarToggleKey,
 	SIDEBAR_SHORTCUT_LABELS,
 	type SidebarCampaign,
 	type SidebarCampaignGroup,
@@ -20,13 +17,11 @@ import {
 } from "../model/sidebar.ts";
 
 interface SidebarCampaignSectionProps {
+	historyActions: ReactNode;
 	groups: SidebarCampaignGroups;
 	activeCampaignId: string;
-	isCompletedCollapsed: boolean;
-	onToggleCompleted: () => void;
 	onCreateCampaign: () => void;
 	onSelectCampaign: (campaignSlug: string) => void;
-	onToggleCampaignStatus: (campaign: SidebarCampaign) => void;
 	onReorder: (
 		group: SidebarCampaignGroup,
 		campaigns: SidebarCampaign[],
@@ -37,53 +32,46 @@ interface SidebarCampaignSectionProps {
 	) => void;
 }
 
-function CompletedCampaignsHeader({
-	count,
-	collapsed,
-	onToggle,
-}: {
-	count: number;
-	collapsed: boolean;
-	onToggle: () => void;
-}) {
-	const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (!isSidebarToggleKey(event.key)) return;
-		event.preventDefault();
-		onToggle();
-	};
-
-	return (
-		<div
-			role="button"
-			tabIndex={0}
-			className="Sidebar__completedHeader"
-			onClick={onToggle}
-			onKeyDown={handleKeyDown}
-		>
-			<CollapseToggleButton
-				size={Button.SIZES.SMALL}
-				collapsed={collapsed}
-				onClick={onToggle}
-			/>
-			<span className="Sidebar__completedLabel">
-				{lang.t("Completed campaigns")}
-			</span>
-			<span className="Sidebar__completedCount">{count}</span>
-		</div>
-	);
-}
-
 export default function SidebarCampaignSection({
+	historyActions,
 	groups,
 	activeCampaignId,
-	isCompletedCollapsed,
-	onToggleCompleted,
 	onCreateCampaign,
 	onSelectCampaign,
-	onToggleCampaignStatus,
 	onReorder,
 	onDrop,
 }: SidebarCampaignSectionProps) {
+	const [open, setOpen] = useState(false);
+	const actions = useRef<HTMLDivElement>(null);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const hasCompleted = groups.completed.length > 0;
+
+	useEffect(() => {
+		if (!open) return;
+		if (!hasCompleted) {
+			setOpen(false);
+			return;
+		}
+		const dismiss = (event: Event) => {
+			if (event.target instanceof Node && !actions.current?.contains(event.target)) {
+				setOpen(false);
+			}
+		};
+		const escape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			setOpen(false);
+			trigger.current?.focus();
+		};
+		document.addEventListener("pointerdown", dismiss);
+		document.addEventListener("focusin", dismiss);
+		document.addEventListener("keydown", escape);
+		return () => {
+			document.removeEventListener("pointerdown", dismiss);
+			document.removeEventListener("focusin", dismiss);
+			document.removeEventListener("keydown", escape);
+		};
+	}, [open, hasCompleted]);
+
 	const renderCampaignCard = (campaign: SidebarCampaign) => (
 		<ListCard
 			id={makeDomId("sidebar", "campaign", campaign.slug)}
@@ -92,49 +80,27 @@ export default function SidebarCampaignSection({
 				"campaign",
 				campaign.slug,
 			)}
-			className={campaign.completed ? "Sidebar__campaignCompleted" : ""}
 			active={activeCampaignId === campaign.slug}
 			href={`/campaign/${encodeURIComponent(campaign.slug)}`}
-			onClick={() => onSelectCampaign(campaign.slug)}
-
+			onClick={() => {
+				setOpen(false);
+				onSelectCampaign(campaign.slug);
+			}}
 		>
 			<div className="ListCard__sidebar_content">
 				<div className="Sidebar__campaignCompact" aria-hidden="true">
 					<span className="Sidebar__campaignMonogram">
 						{getSidebarCampaignMonogram(campaign.name)}
 					</span>
-					<span className="Sidebar__campaignCompactMeta">
-						<span
-							className={`Sidebar__campaignStatusDot${campaign.completed ? " Sidebar__campaignStatusDot__done" : ""}`}
-						/>
-						<span className="Sidebar__campaignCompactCount">
-							{campaign.sessionCount || 0}
-						</span>
-					</span>
+					<span
+						className={`Sidebar__campaignStatusDot${campaign.completed ? " Sidebar__campaignStatusDot__done" : ""}`}
+					/>
 				</div>
-				<div className="ListCard__sidebar_info">
-					<div
-						className="ListCard__title Sidebar__campaignTitle"
-						title={campaign.name}
-					>
-						{campaign.name}
-					</div>
-					<div className="ListCard__meta">
-						<span className="Sidebar__campaignSessions">
-							{(campaign.sessionCount || 0) === 1
-								? lang.t("1 session")
-								: lang.t("{count} sessions", {
-										count: campaign.sessionCount || 0,
-									})}
-						</span>
-						<StatusBadge
-							completed={Boolean(campaign.completed)}
-							onClick={(event: MouseEvent<HTMLSpanElement>) => {
-								event.stopPropagation();
-								onToggleCampaignStatus(campaign);
-							}}
-						/>
-					</div>
+				<div
+					className="ListCard__title Sidebar__campaignTitle"
+					title={campaign.name}
+				>
+					{campaign.name}
 				</div>
 			</div>
 		</ListCard>
@@ -150,14 +116,49 @@ export default function SidebarCampaignSection({
 				<h2 className="Sidebar__sectionTitle">
 					<span>{lang.t("Campaigns")}</span>
 				</h2>
+				{historyActions}
 			</div>
-			<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.newCampaign}>
-				<Button variant="create" onClick={onCreateCampaign} icon="plus">
-					<span className="Sidebar__buttonLabel">
-						{lang.t("New campaign")}
-					</span>
-				</Button>
-			</Tooltip>
+			<div className="Sidebar__campaignActions" ref={actions}>
+				<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.newCampaign}>
+					<Button
+						variant="create"
+						icon="plus"
+						onClick={() => {
+							setOpen(false);
+							onCreateCampaign();
+						}}
+					>
+						<span className="Sidebar__buttonLabel">
+							{lang.t("New campaign")}
+						</span>
+					</Button>
+				</Tooltip>
+				{hasCompleted && (
+					<Button
+						ref={trigger}
+						variant="ghost"
+						className="Sidebar__completedTrigger"
+						icon="archive"
+						title={lang.t("Completed campaigns")}
+						aria-label={lang.t("Completed campaigns")}
+						aria-expanded={open}
+						onClick={() => setOpen(!open)}
+					/>
+				)}
+				{open && hasCompleted && (
+					<div className="Sidebar__completedDropdown">
+						<div className="Sidebar__sectionTitle">{lang.t("Completed campaigns")}</div>
+						<DraggableList
+							items={groups.completed}
+							className="Sidebar__list"
+							onReorder={(items) => onReorder("completed", items)}
+							onDrop={(items) => onDrop("completed", items)}
+							keyExtractor={(campaign) => campaign.slug}
+							renderItem={renderCampaignCard}
+						/>
+					</div>
+				)}
+			</div>
 
 			<DraggableList
 				items={groups.active}
@@ -167,25 +168,6 @@ export default function SidebarCampaignSection({
 				keyExtractor={(campaign) => campaign.slug}
 				renderItem={renderCampaignCard}
 			/>
-			{groups.completed.length > 0 && (
-				<div className="Sidebar__completedCampaigns">
-					<CompletedCampaignsHeader
-						count={groups.completed.length}
-						collapsed={isCompletedCollapsed}
-						onToggle={onToggleCompleted}
-					/>
-					{!isCompletedCollapsed && (
-						<DraggableList
-							items={groups.completed}
-							className="Sidebar__list Sidebar__completedList"
-							onReorder={(items) => onReorder("completed", items)}
-							onDrop={(items) => onDrop("completed", items)}
-							keyExtractor={(campaign) => campaign.slug}
-							renderItem={renderCampaignCard}
-						/>
-					)}
-				</div>
-			)}
 		</div>
 	);
 }

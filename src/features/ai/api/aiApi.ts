@@ -1,9 +1,12 @@
 import { request } from "../../../shared/api/index.ts";
-import { lang } from "../../../shared/lib/index.js";
 
 export type AiHistoryId = string | number;
 
 export interface AiModelDescriptor {
+	category?: "local" | "cloud";
+	adapter?: "gemini" | "ollama" | "openai";
+	connectionName?: string;
+	capabilities?: { vision?: boolean; json?: boolean; stream?: boolean; tools?: boolean };
 	name: string;
 	displayName: string;
 	description?: string;
@@ -100,12 +103,14 @@ export interface AiChatContextSettings {
 	includeCampaignNpc: boolean;
 	includeCampaignLocations: boolean;
 	includeRecentSessionHistory: boolean;
+	includeCampaignNotes?: boolean;
 	includeBestiary: boolean;
 	selectedCharacterIds?: string[] | null;
 	selectedNpcIds?: string[] | null;
 	selectedLocationIds?: string[] | null;
 	selectedSceneIds?: string[] | null;
 	selectedSessionFileNames?: string[] | null;
+	selectedCampaignNoteIds?: string[] | null;
 	selectedBestiaryIds?: string[] | null;
 	mutationPermission: "diff_only" | "direct_mutation";
 	responseTone: "concise" | "narrative" | "rules_strict";
@@ -134,6 +139,7 @@ export interface AiChatContextPreview {
 		locations: AiContextCatalogItem[];
 		scenes: AiContextCatalogItem[];
 		sessions: AiContextCatalogItem[];
+		campaignNotes: AiContextCatalogItem[];
 		bestiary: AiContextCatalogItem[];
 	};
 	totals: {
@@ -326,12 +332,6 @@ export interface GenerateAiChatImageResult {
 
 export type AiChatStreamPhase = "thinking" | "streaming" | "preparing_actions";
 
-export interface SendAiChatMessageStreamOptions {
-	signal?: AbortSignal;
-	onDelta?: (text: string, replyComplete: boolean) => void;
-	onStatus?: (phase: AiChatStreamPhase) => void;
-}
-
 export interface SendAiChatMessageResult {
 	chat: AiChatRecord;
 	userMessage: AiChatMessageRecord;
@@ -363,7 +363,61 @@ const historyPath = (campaign: string, id?: AiHistoryId) =>
 const chatPath = (campaign: string, chatId?: string, suffix = "") =>
 	`/ai/chats${chatId === undefined ? "" : `/${encodeURIComponent(String(chatId))}`}${suffix}?campaign=${encodeURIComponent(campaign)}`;
 
+interface ChatJob {
+	phase?: AiChatStreamPhase;
+	id: string;
+	scope: string;
+	chatId: string;
+	started: number;
+	status: "queued" | "running" | "completed" | "cancelled" | "failed" | "interrupted";
+	text: string;
+	prompt: string;
+	truncate?: string;
+	error?: string;
+	applied?: boolean;
+	image: boolean;
+}
+
+function jobPath(scope: string, id?: string) {
+	return "/ai/jobs" + (id ? "/" + encodeURIComponent(id) : "") + "?campaign=" + encodeURIComponent(scope);
+}
+
 export const aiApi = {
+	watchJobs(scope: string, onJobs: (jobs: ChatJob[]) => void) {
+		const jobs = new Map<string, ChatJob>();
+		const source = new EventSource(jobPath(scope, "events"));
+		let disposed = false;
+		let fallback: number | undefined;
+		async function poll() {
+			try {
+				const list = await request<ChatJob[]>(jobPath(scope), { cache: "no-store" });
+				if (!disposed && source.readyState !== EventSource.OPEN && list) onJobs(list);
+			} catch {
+				// EventSource reconnects automatically after transient errors.
+			} finally {
+				if (!disposed && source.readyState !== EventSource.OPEN) fallback = window.setTimeout(poll, 2000);
+			}
+		}
+		source.onerror = () => {
+			if (fallback === undefined) fallback = window.setTimeout(poll, 500);
+		};
+		source.onmessage = event => {
+			window.clearTimeout(fallback);
+			fallback = undefined;
+			const { initial, changes } = JSON.parse(event.data) as { initial?: ChatJob[]; changes?: ChatJob[] };
+			if (initial) jobs.clear();
+			for (const job of initial ?? changes ?? []) jobs.set(job.chatId, job);
+			onJobs([...jobs.values()]);
+		};
+		return () => {
+			disposed = true;
+			window.clearTimeout(fallback);
+			source.close();
+		};
+	},
+	startJob: (scope: string, id: string, payload: Record<string, unknown>) =>
+		request<ChatJob>(jobPath(scope, id), { method: "POST", body: JSON.stringify(payload) }),
+	cancelJob: (scope: string, id: string) => request<{ cancelled: boolean }>(jobPath(scope, id), { method: "DELETE" }),
 	listAiModels: (signal?: AbortSignal) => request<AiModelListResult>("/ai/models", { signal, cache: "no-store" }),
 	listAiChats: (campaign: string) =>
 		request<AiChatSummary[]>(chatPath(campaign)),
@@ -430,104 +484,6 @@ export const aiApi = {
 				body: JSON.stringify(payload),
 			},
 		),
-	sendAiChatMessageStream: async (
-		campaign: string,
-		chatId: string,
-		payload: SendAiChatMessagePayload,
-		{ signal, onDelta, onStatus }: SendAiChatMessageStreamOptions = {},
-	): Promise<SendAiChatMessageResult> => {
-		const response = await fetch(
-			`/api${chatPath(campaign, chatId, "/messages/stream")}`,
-			{
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Accept: "text/event-stream",
-				},
-				body: JSON.stringify(payload),
-				signal,
-			},
-		);
-
-		if (!response.ok) {
-			const data = (await response.json().catch(() => null)) as {
-				error?: string;
-				code?: string;
-			} | null;
-			const error = new Error(
-				data?.error || `Request failed with status ${response.status}`,
-			) as Error & { status?: number; code?: string };
-			error.status = response.status;
-			if (data?.code) error.code = data.code;
-			throw error;
-		}
-
-		if (!response.body) {
-			throw new Error("Streaming response body is unavailable.");
-		}
-
-		const reader = response.body.getReader();
-		const decoder = new TextDecoder("utf-8");
-		let buffer = "";
-		let finalResult: SendAiChatMessageResult | null = null;
-
-		const handleEventBlock = (block: string) => {
-			if (!block.trim()) return;
-			let eventType = "message";
-			const dataLines: string[] = [];
-			for (const line of block.split("\n")) {
-				if (line.startsWith("event:")) {
-					eventType = line.slice(6).trim();
-				} else if (line.startsWith("data:")) {
-					dataLines.push(line.slice(5).trimStart());
-				}
-			}
-			if (dataLines.length === 0) return;
-			let parsed: Record<string, unknown>;
-			try {
-				parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-			} catch {
-				return;
-			}
-			if (eventType === "status" && typeof parsed.phase === "string") {
-				onStatus?.(parsed.phase as AiChatStreamPhase);
-			} else if (eventType === "delta") {
-				onDelta?.(String(parsed.text ?? ""), Boolean(parsed.replyComplete));
-			} else if (eventType === "done") {
-				finalResult = parsed as unknown as SendAiChatMessageResult;
-			} else if (eventType === "error") {
-				const err = new Error(
-					String(parsed.error || lang.t("Failed to get a response from the AI assistant.")),
-				) as Error & { status?: number; code?: string };
-				if (typeof parsed.status === "number") err.status = parsed.status;
-				if (typeof parsed.code === "string") err.code = parsed.code;
-				throw err;
-			}
-		};
-
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-			let sepIndex = buffer.indexOf("\n\n");
-			while (sepIndex !== -1) {
-				const block = buffer.slice(0, sepIndex);
-				buffer = buffer.slice(sepIndex + 2);
-				handleEventBlock(block);
-				sepIndex = buffer.indexOf("\n\n");
-			}
-		}
-
-		buffer += decoder.decode().replace(/\r\n/g, "\n");
-		if (buffer.trim()) {
-			handleEventBlock(buffer);
-		}
-
-		if (!finalResult) {
-			throw new Error(lang.t("Response stream ended without a final result."));
-		}
-		return finalResult;
-	},
 	applyAiChatAction: (
 		campaign: string,
 		chatId: string,

@@ -19,6 +19,7 @@ export function createSqliteBestiaryRepository(
 	storage: SqliteStorage,
 ): Readonly<BestiaryRepository> {
 	return createBestiaryRepositoryPort({
+		transaction: (work) => storage.getDb().asyncTransaction(work),
 		getIndex: () => storage.getBestiaryIndex() as Promise<Map<string, MonsterRecord>>,
 		readCustomMonsters: () =>
 			storage.readCustomBestiaryMonsters() as Promise<MonsterRecord[]>,

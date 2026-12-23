@@ -19,10 +19,8 @@ import {
 	getCreateBasedMonsterPlan,
 	getCustomMonsterDeleteStartPlan,
 	getEditedCustomMonsterPayload,
-	getMonsterListFromResponse,
 	isCustomSource,
 	mergeImportedCustomMonsters,
-	normalizeMonsterName,
 	parseImportedCustomMonsters,
 	removeDeletedCustomMonsterFavorite,
 	replaceDeletedCustomMonsterList,
@@ -130,14 +128,11 @@ export function useBestiaryCustomMonsterEditing({
 	const createBasedCustomMonster = async (
 		draftMonster: BestiaryMonster,
 	): Promise<BestiaryMonster> => {
-		const storedCustomMonsters = getMonsterListFromResponse(
-			await bestiaryApi.getCustomBestiaryData(),
-		);
 		const fallbackImageUrl = fieldEditingOriginalMonster
 			? new MonsterStatBlockModel(fieldEditingOriginalMonster).localTokenSrc
 			: "";
 		const plan = getCreateBasedMonsterPlan(
-			storedCustomMonsters,
+			customMonsters,
 			draftMonster,
 			fieldEditingOriginalMonster,
 			fallbackImageUrl,
@@ -145,15 +140,9 @@ export function useBestiaryCustomMonsterEditing({
 		if (plan.duplicate) {
 			throw new Error(lang.t("Custom creature with this name already exists."));
 		}
-		const updated = await bestiaryApi.replaceCustomBestiaryMonsters([
-			...storedCustomMonsters,
-			plan.monster,
-		]);
-		return (
-			(updated ?? []).find(
-				(monster) => normalizeMonsterName(monster.name) === plan.normalizedName,
-			) ?? plan.monster
-		);
+		const created = await bestiaryApi.createCustomBestiaryMonster(plan.monster);
+		if (!created) throw new Error(lang.t("Empty custom creature response."));
+		return created;
 	};
 
 	const updateEditedCustomMonster = async (

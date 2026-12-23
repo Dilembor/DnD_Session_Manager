@@ -9,6 +9,7 @@ export interface SessionRecord extends Record<string, unknown> {
 }
 
 export interface SessionRepository {
+	transaction<T>(work: () => Promise<T>): Promise<T>;
 	exists(campaignSlug: string, fileName: string): Promise<boolean>;
 	list(campaignSlug: string): Promise<SessionRecord[]>;
 	read(campaignSlug: string, fileName: string): Promise<SessionRecord>;
@@ -34,6 +35,7 @@ export interface SessionRepository {
 }
 
 const REQUIRED_METHODS: readonly (keyof SessionRepository)[] = Object.freeze([
+	"transaction",
 	"exists",
 	"list",
 	"read",

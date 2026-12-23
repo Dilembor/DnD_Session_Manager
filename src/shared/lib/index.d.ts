@@ -1,6 +1,7 @@
 export function idsEqual(left: unknown, right: unknown): boolean;
-export { decodeEntityMentionLabel, ENTITY_MENTION_PATTERN, formatEntityMention, splitEntityMentions } from "./entityMentions.ts";
-export type { EntityMentionPart } from "./entityMentions.ts";
+export { plainNoteText, notePreview } from "../../../shared/notePreview.ts";
+export { decodeEntityMentionLabel, ENTITY_MENTION_PATTERN, formatEntityMention, splitEntityMentions } from "../../../shared/entityMentions.ts";
+export type { EntityMentionPart } from "../../../shared/entityMentions.ts";
 export function mapWithConcurrency<TItem, TResult>(
 	items: Iterable<TItem> | ArrayLike<TItem> | null | undefined,
 	concurrency: unknown,
@@ -177,3 +178,5 @@ export {
 } from "./themes.ts";
 
 export { getPreferredAiModel, rememberAiModel } from "./aiModelPreference.ts";
+
+export { lookupSource, setSourceCatalog } from "./sourceCatalog.ts";

@@ -6,7 +6,6 @@ import { createSqliteBackupRepository } from "./modules/backups/infrastructure/s
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { recoverPendingChatPlans } from "./aiResponseHistoryService.ts";
@@ -135,6 +134,8 @@ app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
 	res.status(status).json(payload);
 });
 
+import { modelLibrary } from "./modules/ai/application/modelLibraryCommands.ts";
+
 storage
 	.initializeStorage()
 	.then(() => storage.ensureDir(storage.IMAGES_DIR))
@@ -142,24 +143,13 @@ storage
 		recoverPendingChatPlans((error) => console.error(error.message)),
 	)
 	.then(() => {
+		modelLibrary();
 		const server = http.createServer(app);
 		setupRealtime(server, drive);
-		server.listen(PORT, "0.0.0.0", () => {
+		const host = process.env.PRM_HOST || "127.0.0.1";
+		server.listen(PORT, host, () => {
 			if (PORT === 5000) void drive.start("startup");
-			const networkInterfaces = os.networkInterfaces();
-			let localIp = "localhost";
-
-			for (const name of Object.keys(networkInterfaces)) {
-				for (const iface of networkInterfaces[name] || []) {
-					if (iface.family === "IPv4" && !iface.internal) {
-						localIp = iface.address;
-						break;
-					}
-				}
-			}
-			console.log(
-				`Server running on http://localhost:${PORT} and http://${localIp}:${PORT}`,
-			);
+			console.log(`Server running on http://${host}:${PORT}`);
 		});
 	})
 	.catch((error: unknown) => {

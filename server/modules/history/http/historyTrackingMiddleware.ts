@@ -19,8 +19,7 @@ function decodePathPart(value: string): string {
 function campaignSlugFromPath(pathname: string): string | null {
 	const match = pathname.match(/^\/api\/campaigns\/([^/]+)/);
 	if (!match) return null;
-	const slug = decodePathPart(match[1]);
-	return slug === "reorder" ? null : slug;
+	return decodePathPart(match[1]);
 }
 
 function campaignSlugFromAiRequest(req: Request): string | null {
@@ -38,11 +37,7 @@ function campaignSlugFromAiRequest(req: Request): string | null {
 }
 
 function isHistoryPath(pathname: string): boolean {
-	return (
-		pathname === "/api/history" ||
-		pathname.includes("/history/") ||
-		pathname.endsWith("/history")
-	);
+	return /^\/api\/(?:campaigns\/[^/]+\/)?history(?:\/|$)/.test(pathname);
 }
 
 function isApplicationMutation(req: Request, pathname: string): boolean {
@@ -127,7 +122,8 @@ function getTrackingTarget(req: Request): TrackingTarget {
 	if (!MUTATION_METHODS.has(req.method)) return null;
 	const pathname = req.path;
 	if (isHistoryPath(pathname)) return null;
-	if (pathname.includes("/import") || pathname.includes("/archive")) return null;
+	if (/^\/api\/campaigns\/[^/]+\/import\/partial-archive\/?$/.test(pathname)) return null;
+	if (/^\/api\/ai\/jobs(?:\/|$)/.test(pathname)) return null;
 	if (pathname === "/api/ai/chats/context-preview") return null;
 	if (/^\/api\/campaigns\/[^/]+\/images(?:\/|$)/.test(pathname)) return null;
 	if (isApplicationMutation(req, pathname)) return { kind: "application" };

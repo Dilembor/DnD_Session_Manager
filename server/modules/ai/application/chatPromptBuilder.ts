@@ -1,3 +1,5 @@
+import { plainNoteText } from "../../../../shared/notePreview.ts";
+import { createHash } from "node:crypto";
 import type { SqliteStorage } from "../../../storage.ts";
 import {
 	creatureTextInstruction,
@@ -130,6 +132,15 @@ function getSceneSelectionKey(scene: AnyRecord = {}): string {
 
 function getMonsterSelectionKey(monster: AnyRecord = {}): string {
 	return String(monster?.id ?? monster?.name ?? "").trim();
+}
+
+function visibleCampaignNotes(notes: unknown) {
+	if (!Array.isArray(notes)) return [];
+	return notes.filter(note => note && !note._aiIgnored).map((note: AnyRecord) => {
+		const id = String(note.id ?? "").trim()
+			|| "legacy-" + createHash("sha256").update(JSON.stringify(note)).digest("hex");
+		return { id, note };
+	});
 }
 
 function filterByOptionalIds<T extends AnyRecord>(
@@ -388,11 +399,11 @@ export async function buildChatWorkspaceContext(
 		: {
 				name: (campaign?.name as string | undefined) || campaignSlug,
 				description: (campaign?.description as string | undefined) || "",
-				notes: Array.isArray(campaign?.notes)
-					? campaign.notes.filter(
-							(note) => !(note as AnyRecord | null)?._aiIgnored,
-						)
-					: [],
+				notes: contextSettings.includeCampaignNotes === false ? [] : filterByOptionalIds<{ id: string; note: AnyRecord }>(
+					visibleCampaignNotes(campaign?.notes),
+					contextSettings.selectedCampaignNoteIds,
+					item => item.id,
+				).map(item => item.note),
 			};
 	const contextPayload: AnyRecord = {
 		workspace: {
@@ -539,13 +550,19 @@ export async function buildChatWorkspaceContext(
 		}
 	}
 
-	if (
+	// Named creatures are already supplied in full through mentionedEntities.
+	const focusedBestiary =
+		(commands.includes("bestiary") || viewType === "bestiary") &&
+		mentionedNames.length > 0 &&
+		!commands.includes("encounter") &&
+		!Array.isArray(contextSettings.selectedBestiaryIds);
+	if (!focusedBestiary && (
 		contextSettings.includeBestiary ||
 		commands.includes("encounter") ||
 		commands.includes("bestiary") ||
 		viewType === "encounter" ||
 		viewType === "bestiary"
-	) {
+	)) {
 		const hasExplicitBestiary = Array.isArray(
 			contextSettings.selectedBestiaryIds,
 		);
@@ -576,14 +593,27 @@ export async function buildChatWorkspaceContext(
 		session && currentSessionData !== session.data
 			? { ...session, data: currentSessionData }
 			: session;
+	const targetName = String(workspaceContext.monsterName || "").trim().toLowerCase();
+	const targetSource = String(workspaceContext.monsterSource || "").trim().toUpperCase();
+	const isTarget = (name: unknown) => Boolean(targetSource && targetName) &&
+		String(name || "").trim().toLowerCase() === targetName;
 	const mentionedEntities = resolveMentionedEntities({
-		mentionedNames,
+		mentionedNames: mentionedNames.filter((name) => !isTarget(name)),
 		characters,
 		npcs,
 		locations,
 		session: mentionedSession,
 		customMonsters,
 	});
+	if (targetSource === "CUSTOM" && mentionedNames.some(isTarget)) {
+		const target = customMonsters.find((monster) => isTarget(monster.name));
+		if (target) {
+			mentionedEntities.push({
+				id: target.id, name: String(target.name), scope: "bestiary",
+				entityType: "monster", source: targetSource, data: stripIgnoredNotesFromEntity(target),
+			});
+		}
+	}
 	const matchedKeys = new Set<string>();
 	for (const entry of mentionedEntities) {
 		for (const key of collectEntityMatchKeys(entry?.data)) {
@@ -603,7 +633,9 @@ export async function buildChatWorkspaceContext(
 		const bestiaryIndex = await storage.getBestiaryIndex().catch(() => null);
 		const seenBestiary = new Set<string>();
 		for (const name of unmatchedMentionNames) {
-			const monster = findBestiaryIndexMonster(bestiaryIndex, name);
+			const monster = isTarget(name)
+				? bestiaryIndex?.get(`${targetName}|${targetSource}`)
+				: findBestiaryIndexMonster(bestiaryIndex, name);
 			if (!monster?.name) continue;
 			const uniqueKey = `${String(monster.name).trim().toLowerCase()}|${String(monster.source || "").toUpperCase()}`;
 			if (seenBestiary.has(uniqueKey)) continue;
@@ -937,6 +969,7 @@ export async function compactChatHistoryIfNeeded(
 		geminiGateway?: {
 			generateText?: (input: {
 				modelName: string;
+				signal?: AbortSignal;
 				contextLength?: number;
 				systemInstruction?: string;
 				useJsonResponse?: boolean;
@@ -946,6 +979,7 @@ export async function compactChatHistoryIfNeeded(
 	},
 	{
 		chat,
+		signal,
 		modelName,
 		contextLength,
 		responseLanguage = "uk",
@@ -953,6 +987,7 @@ export async function compactChatHistoryIfNeeded(
 		keepRecent = SUMMARY_KEEP_RECENT,
 	}: {
 		chat?: AnyRecord | null;
+		signal?: AbortSignal | null;
 		modelName?: string;
 		contextLength?: number;
 		responseLanguage?: unknown;
@@ -1009,7 +1044,9 @@ export async function compactChatHistoryIfNeeded(
 	}
 
 	try {
+		signal?.throwIfAborted();
 		const summaryText = await geminiGateway.generateText({
+			...(signal ? { signal } : {}),
 			...(contextLength ? { contextLength } : {}),
 			modelName,
 			systemInstruction: `Summarize this D&D campaign assistant conversation concisely in ${targetLang}. Preserve key narrative decisions, created/modified entities, exact IDs/names, and active quest/scene facts.`,
@@ -1029,6 +1066,7 @@ export async function compactChatHistoryIfNeeded(
 			compactedCount,
 		};
 	} catch {
+		signal?.throwIfAborted();
 		return {
 			summary: buildFallbackDigest(chat?.summary, sliceToCompact),
 			summarizedMessageCount: nextSummarizedCount,
@@ -1211,6 +1249,7 @@ export async function buildChatContextPreview(
 		tokenEstimate: number;
 	};
 	const catalog: {
+		campaignNotes: CatalogItem[];
 		characters: CatalogItem[];
 		npcs: CatalogItem[];
 		locations: CatalogItem[];
@@ -1218,6 +1257,13 @@ export async function buildChatContextPreview(
 		sessions: CatalogItem[];
 		bestiary: CatalogItem[];
 	} = {
+		campaignNotes: visibleCampaignNotes(campaign?.notes).map(({ id, note }, index) => ({
+			id,
+			name: plainNoteText(note.title) || plainNoteText(note.text, 80)
+				|| (isUk ? "Нотатка " : "Note ") + (index + 1),
+			meta: "",
+			tokenEstimate: estimateTokensFromText(JSON.stringify(note)),
+		})),
 		characters: visibleCharacters.map((c) => {
 			const levelText = c?.level
 				? isUk
@@ -1310,11 +1356,7 @@ export async function buildChatContextPreview(
 					campaign: {
 						name: campaign?.name || campaignSlug,
 						description: campaign?.description || "",
-						notes: Array.isArray(campaign?.notes)
-							? campaign.notes.filter(
-									(note) => !(note as AnyRecord | null)?._aiIgnored,
-								)
-							: [],
+						notes: [],
 					},
 				}),
 	};
@@ -1381,6 +1423,7 @@ export async function buildChatContextPreview(
 
 	const contextTokens =
 		campaignBaseTokens +
+		sumSelected(catalog.campaignNotes, contextSettings.includeCampaignNotes !== false, contextSettings.selectedCampaignNoteIds) +
 		(filteredSessionData && contextSettings.includeCurrentScene !== false
 			? currentSessionBaseTokens +
 				sumSelected(catalog.scenes, true, contextSettings.selectedSceneIds)

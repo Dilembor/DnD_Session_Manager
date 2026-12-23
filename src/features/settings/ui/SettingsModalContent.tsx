@@ -11,12 +11,14 @@ type SettingsModalContentInternalProps = SettingsModalContentProps &
 	SettingsModalCompositionSlots;
 
 function SettingsModalContent({
+	initialAi,
+	archiveControls,
 	onCancel,
 	runtime,
 	EditableField,
 }: SettingsModalContentInternalProps) {
 	const viewProps = useSettingsModalController(onCancel, runtime);
-	return <SettingsModalView {...viewProps} EditableField={EditableField} />;
+	return <SettingsModalView initialAi={initialAi} archiveControls={archiveControls} {...viewProps} EditableField={EditableField} />;
 }
 
 export function createSettingsModalContentComponent({

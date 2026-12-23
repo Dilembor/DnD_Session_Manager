@@ -49,7 +49,7 @@ function send(socket: net.Socket, payload: unknown): void {
 }
 
 function closeSocket(socket: net.Socket, clientId: string): void {
-	clients.delete(clientId);
+	if (clients.get(clientId) === socket) clients.delete(clientId);
 	if (!socket.destroyed) socket.destroy();
 }
 
@@ -125,8 +125,8 @@ export function setupRealtime(server: http.Server, drive: { start(mode: "exit"):
 		socket.on("data", (chunk: Buffer) =>
 			handleClientFrame(socket, clientId, chunk),
 		);
-		socket.on("close", () => clients.delete(clientId));
-		socket.on("error", () => clients.delete(clientId));
+		socket.on("close", () => closeSocket(socket, clientId));
+		socket.on("error", () => closeSocket(socket, clientId));
 
 		send(socket, {
 			type: "sync:connected",
@@ -138,7 +138,13 @@ export function setupRealtime(server: http.Server, drive: { start(mode: "exit"):
 
 function getPathSegments(originalUrl = ""): string[] {
 	const parsedUrl = new URL(originalUrl, "http://localhost");
-	return parsedUrl.pathname.split("/").filter(Boolean);
+	return parsedUrl.pathname.split("/").filter(Boolean).map((part) => {
+		try {
+			return decodeURIComponent(part);
+		} catch {
+			return part;
+		}
+	});
 }
 
 function getRequestUrl(req: { originalUrl?: string; url?: string }): string {
@@ -186,10 +192,13 @@ function describeImagesChange(event: ChangeEvent): void {
 
 function describeAiChange(
 	event: ChangeEvent,
-	_segments: string[],
+	segments: string[],
 	requestUrl: string,
 ): void {
-	event.resource = "ai";
+	const chatMetadata = segments[2] === "chats" &&
+		(segments.length <= 4 || ["compact", "reject", "generate-image"].includes(segments.at(-1) || ""));
+	event.resource = chatMetadata || ["connections", "library", "api-key"].includes(segments[2])
+		? "ai-settings" : "ai";
 	const parsedUrl = new URL(requestUrl, "http://localhost");
 	event.campaignSlug = parsedUrl.searchParams.get("campaign");
 }

@@ -15,6 +15,14 @@ export function validateSessionMutation(value: unknown, path = "body"): Validati
 	) {
 		return issues;
 	}
+	if (value.data && typeof value.data === "object") {
+		const data = value.data as Record<string, unknown>;
+		for (const field of ["notes", "scenes", "encounters", "npcs", "locations"]) {
+			if (data[field] !== undefined && !Array.isArray(data[field])) {
+				issues.push({ path: `${path}.data.${field}`, code: "invalid_type", message: "Expected an array." });
+			}
+		}
+	}
 	return issues;
 }
 

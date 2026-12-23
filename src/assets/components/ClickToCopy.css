@@ -1,9 +1,10 @@
 .ClickToCopy {
 	cursor: pointer;
-	display: contents;
-	/* Avoid breaking layout with a wrapper. */
+	display: inline-block;
+	max-width: 100%;
 }
 
+.ClickToCopy:focus-visible,
 .ClickToCopy:hover {
 	color: var(--accent);
 }

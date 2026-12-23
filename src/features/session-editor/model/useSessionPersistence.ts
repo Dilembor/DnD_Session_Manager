@@ -51,6 +51,10 @@ export function useSessionPersistence({
 	const saveTrackerRef = useRef<ReturnType<typeof createSessionSaveTracker> | null>(null);
 	if (!saveTrackerRef.current) saveTrackerRef.current = createSessionSaveTracker();
 	const saveTracker = saveTrackerRef.current;
+	const savedRevision = useRef<{ base: unknown; current: unknown } | null>(null);
+	const editVersion = useRef(0);
+	const failed = useRef<unknown>(null);
+	const scope = `${campaignSlug}\0${sessionId}`;
 
 	const clearTimer = useCallback(() => {
 		if (!saveTimeoutRef.current) return;
@@ -59,6 +63,9 @@ export function useSessionPersistence({
 	}, []);
 
 	const discardPendingSave = useCallback(() => {
+		editVersion.current++;
+		failed.current = null;
+		savedRevision.current = null;
 		clearTimer();
 		pendingSessionRef.current = null;
 		setIsSaving(false);
@@ -72,25 +79,42 @@ export function useSessionPersistence({
 			if (!session) return null;
 			clearTimer();
 			pendingSessionRef.current = null;
-			const saveScope = `${campaignSlug}\0${sessionId}`;
-			const previousSave = saveTracker.last(saveScope);
+			const version = editVersion.current;
+			const previousSave = saveTracker.last(scope);
 			const activeSave = (async () => {
 				const previousSaved = previousSave ? await previousSave.catch(() => null) : null;
-				return executeSessionSave({
-				campaignSlug,
-				sessionId: previousSaved?.fileName || sessionId,
-				session,
-				policy: normalizeSessionSavePolicy(options),
-				updateSession: sessionApi.updateSession,
-				setSaving: setIsSaving,
-				onSessionRenamed,
-				onSaveError,
+				const revision = savedRevision.current;
+				const payload = revision && session._revision === revision.base
+					? { ...session, _revision: revision.current }
+					: session;
+				const result = await executeSessionSave({
+					campaignSlug,
+					sessionId: previousSaved?.fileName || sessionId,
+					session: payload,
+					policy: normalizeSessionSavePolicy(options),
+					updateSession: sessionApi.updateSession,
+					setSaving: (busy) => {
+						if (version === editVersion.current) setIsSaving(busy);
+					},
+					onSessionRenamed,
+					onSaveError: (error) => {
+						if (version === editVersion.current) {
+							pendingSessionRef.current = session;
+							failed.current = error;
+						}
+						onSaveError?.(error);
+					},
 				});
+				if (result) {
+					savedRevision.current = { base: session._revision, current: result._revision };
+					failed.current = null;
+				}
+				return result;
 			})();
-			saveTracker.track(activeSave, saveScope);
+			saveTracker.track(activeSave, scope);
 			return activeSave;
 		},
-		[campaignSlug, clearTimer, onSaveError, onSessionRenamed, saveTracker, sessionId],
+		[campaignSlug, clearTimer, onSaveError, onSessionRenamed, saveTracker, scope, sessionId],
 	);
 
 	const flushPendingSave = useCallback(
@@ -100,13 +124,17 @@ export function useSessionPersistence({
 			pendingSessionRef.current = null;
 			return pendingSession
 				? save(pendingSession, options)
-				: Promise.resolve(null);
+				: saveTracker.wait(scope).then((result) => {
+					if (options.throwOnError && failed.current) throw failed.current;
+					return result;
+				});
 		},
-		[clearTimer, save],
+		[clearTimer, save, saveTracker, scope],
 	);
 
 	const scheduleSave = useCallback<ScheduleSessionSave>(
 		(session, instant = false) => {
+			editVersion.current++;
 			pendingSessionRef.current = session;
 			clearTimer();
 			if (instant) return flushPendingSave();
@@ -123,10 +151,20 @@ export function useSessionPersistence({
 	);
 
 	const hasPendingSave = useCallback(
-		() => Boolean(saveTimeoutRef.current || pendingSessionRef.current),
-		[],
+		() => Boolean(saveTimeoutRef.current || pendingSessionRef.current || saveTracker.last(scope)),
+		[saveTracker, scope],
 	);
-	const waitForActiveSave = useCallback(() => saveTracker.wait(`${campaignSlug}\0${sessionId}`), [campaignSlug, saveTracker, sessionId]);
+	const waitForActiveSave = useCallback(() => saveTracker.wait(scope), [scope, saveTracker]);
+
+	useEffect(() => {
+		const guard = (event: BeforeUnloadEvent) => {
+			if (!hasPendingSave()) return;
+			event.preventDefault();
+			event.returnValue = true;
+		};
+		window.addEventListener("beforeunload", guard);
+		return () => window.removeEventListener("beforeunload", guard);
+	}, [hasPendingSave]);
 
 	useEffect(
 		() => () => {

@@ -26,14 +26,15 @@ function entityTypeFromPath(path: unknown): string {
 function operationByMethod(
 	method: unknown,
 	labels: { create: string; edit: string; remove: string },
+	variables: Record<string, string> = {},
 ): string {
 	switch (parameterText(method).toUpperCase()) {
 		case "POST":
-			return lang.t(labels.create);
+			return lang.t(labels.create, variables);
 		case "DELETE":
-			return lang.t(labels.remove);
+			return lang.t(labels.remove, variables);
 		default:
-			return lang.t(labels.edit);
+			return lang.t(labels.edit, variables);
 	}
 }
 
@@ -86,7 +87,7 @@ export function formatHistoryOperationLabel(
 				create: "Create {entityType}",
 				edit: "Edit {entityType}",
 				remove: "Delete {entityType}",
-			}).replace("{entityType}", entityType);
+			}, { entityType });
 		case "session.reorder":
 			return lang.t("Reorder sessions");
 		case "session.post":
@@ -116,6 +117,36 @@ export function formatHistoryOperationLabel(
 		default:
 			return lang.t("Edit campaign data");
 	}
+}
+
+const journalFields = new Map([
+	["scenes", "Scenes"], ["notes", "Notes"], ["characters", "Characters"],
+	["npcs", "NPC"], ["locations", "Locations"], ["encounters", "Combat encounters"],
+	["result_text", "Summary"], ["summary", "Scene summary"], ["goal", "Players' goal"],
+	["stakes", "Stakes"], ["location", "Location"], ["story", "Campaign story"],
+	["description", "Description"], ["title", "Title"], ["text", "Text"],
+]);
+
+export function formatJournalLabel(transaction: HistoryTransactionSummary): string {
+	const { operation, params = {}, section, field } = transaction;
+	const name = parameterText(transaction.targetName) || parameterText(params.newName);
+	const label = formatHistoryOperationLabel(transaction);
+	if (operation.endsWith(".reorder") || ["campaign.create", "campaign.delete", "campaign.rename"].includes(operation)) return label;
+	if (operation === "entity.rename-global" && parameterText(params.oldName) !== name) return label;
+	if (name && operation.startsWith("entity.")) {
+		const variables = { entityType: entityTypeFromPath(params.path), name };
+		if (operation === "entity.move" || operation === "entity.transfer") {
+			return lang.t("Move {entityType}: {name}", variables);
+		}
+		return operationByMethod(params.method, {
+			create: "Create {entityType}: {name}",
+			edit: "Edit {entityType}: {name}",
+			remove: "Delete {entityType}: {name}",
+		}, variables);
+	}
+	const details = [section, field].map(key => journalFields.get(key || ""))
+		.filter((key): key is string => Boolean(key)).map(key => lang.t(key));
+	return [name ? `${label}: ${name}` : label, ...new Set(details)].join(" · ");
 }
 
 export function formatHistoryActionTitle(

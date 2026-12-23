@@ -322,7 +322,6 @@ function CampaignView({ campaign }: { campaign: CampaignPageCampaign }) {
 			<CampaignHeader
 				view={view}
 				viewModel={viewModel}
-				onCreateSession={view.handleCreateSession}
 				onOpenSearch={() => setIsGlobalSearchOpen(true)}
 				onOpenPartialArchive={() => setIsPartialArchiveOpen(true)}
 			/>

@@ -14,7 +14,9 @@ import {
 	setActiveCampaignAction,
 	setActiveEncounterAction,
 	setActiveSessionAction,
+	setUiSettingsAction,
 } from "../../shared/model/index.js";
+import { settingsApi } from "../../features/settings/index.js";
 import { navigateTo } from "../model/index.js";
 import { useAppDispatch, useAppSelector } from "../model/index.js";
 
@@ -24,6 +26,14 @@ export default function AiAssistantRuntimeHost({
 	children?: ReactNode;
 }) {
 	const dispatch = useAppDispatch();
+	const autoApplyAiChanges = useAppSelector((state) => state.ui.autoApplyAiChanges !== false);
+	const setAutoApplyAiChanges = useCallback((enabled: boolean) => {
+		const patch = { autoApplyAiChanges: enabled };
+		dispatch(setUiSettingsAction(patch));
+		void settingsApi.updateSettings(patch).catch((error) => {
+			console.error("Failed to save settings", error);
+		});
+	}, [dispatch]);
 	const currentLanguage = useAppSelector(
 		(state) => state.localization.language,
 	);
@@ -111,6 +121,8 @@ export default function AiAssistantRuntimeHost({
 			campaignAiBasePrompts,
 			campaignImagePromptBasePrompts,
 			currentLanguage,
+			autoApplyAiChanges,
+			setAutoApplyAiChanges,
 			globalAiBasePrompt,
 			imagePromptBasePrompt,
 			navigation,
@@ -141,6 +153,8 @@ export default function AiAssistantRuntimeHost({
 			campaignAiBasePrompts,
 			campaignImagePromptBasePrompts,
 			currentLanguage,
+			autoApplyAiChanges,
+			setAutoApplyAiChanges,
 			globalAiBasePrompt,
 			imagePromptBasePrompt,
 			navigation,

@@ -13,8 +13,7 @@ import {
 	parseAiResponseText,
 	stripOuterJsonFence,
 } from "./modules/ai/application/parseAiResponse.ts";
-import { generateOllamaText, listOllamaModels } from "./modules/ai/infrastructure/ollamaGateway.ts";
-import { geminiGateway } from "./modules/ai/infrastructure/geminiGateway.ts";
+import { discover, gatewayFor } from "./modules/ai/infrastructure/providerRegistry.ts";
 import {
 	buildFileParts,
 	buildImageParts,
@@ -34,14 +33,7 @@ interface ModelDescriptor {
 	outputTokenLimit: unknown;
 }
 
-interface AvailableModelsResult {
-	models: ModelDescriptor[];
-	imageModels: ModelDescriptor[];
-	defaultModel: string;
-	source: string;
-	error?: string;
-	geminiKeyMissing?: boolean;
-}
+type AvailableModelsResult = Awaited<ReturnType<typeof discover>>;
 
 let modelCache: {
 	expiresAt: number;
@@ -91,34 +83,8 @@ function toModelDescriptor(model: Record<string, unknown>): ModelDescriptor {
 	};
 }
 
-async function listAvailableModels(options: {
-	forceRefresh?: boolean;
-	modelName?: unknown;
-	catalog?: "all" | "gemini";
-} = {}): Promise<AvailableModelsResult> {
-	const requested = normalizeModelName(options.modelName);
-	if (options.catalog === "gemini" || (requested && !requested.startsWith("ollama/"))) {
-		return listGeminiModels(options);
-	}
-	const { ollamaModel, ollamaContext } = await storage.readSettings();
-	const preferred = typeof ollamaModel === "string" ? ollamaModel : "";
-	if (options.catalog === "all") {
-		const [cloud, local] = await Promise.all([
-			listGeminiModels(options),
-			listOllamaModels("", ollamaContext),
-		]);
-		const localDefault = local.models.find((item) => item.name === preferred)?.name || local.defaultModel;
-		return {
-			models: [...cloud.models, ...local.models],
-			imageModels: cloud.imageModels,
-			defaultModel: preferred ? localDefault || preferred : cloud.defaultModel || localDefault,
-			source: "combined",
-			geminiKeyMissing: !process.env.GEMINI_API_KEY,
-			error: local.error || cloud.error,
-		};
-	}
-	if (requested || preferred) return listOllamaModels(requested || preferred, ollamaContext);
-	return listGeminiModels(options);
+async function listAvailableModels(options: Parameters<typeof discover>[0] = {}): Promise<AvailableModelsResult> {
+	return discover(options, listGeminiModels);
 }
 
 async function listGeminiModels({
@@ -359,12 +325,10 @@ async function generateContent({
 		userPrompt,
 		attachmentParts,
 	};
-	const text = availableModels.source === "ollama"
-		? await generateOllamaText({
-			...request,
-			contextLength: Number(availableModels.models.find((item) => item.name === selectedModel)?.inputTokenLimit),
-		})
-		: await geminiGateway.generateText(request);
+	const text = await gatewayFor(selectedModel).generateText({
+		...request,
+		contextLength: Number(availableModels.models.find((item) => item.name === selectedModel)?.inputTokenLimit) || undefined,
+	});
 
 	return parseAiResponseText({
 		text,

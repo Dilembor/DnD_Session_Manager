@@ -59,6 +59,7 @@ function getInitialUiSettings(): UiSettingsState {
 		campaignImagePromptBasePrompts: {},
 		ignoreSourcesList: [],
 		autoApplyAiChanges: false,
+		autoCollapseSidebar: false,
 		useSearchDebounce: true,
 		animationMode: "auto",
 	};

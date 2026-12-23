@@ -52,10 +52,9 @@ function ResponseToolbar({
 					icon="undo"
 					onClick={() => onUndo()}
 					disabled={isRestoring}
+					aria-label={lang.t("Undo AI changes")}
 					title={lang.t("Undo AI changes")}
-				>
-					{lang.t("Undo")}
-				</Button>
+				/>
 			)}
 			<Button
 				variant="primary"
@@ -202,6 +201,14 @@ function DiffViewSwitch({
 				{lang.t("Comparison")}
 			</Button>
 			<Button
+				variant={viewMode === "detailed" ? "primary" : "ghost"}
+				aria-pressed={viewMode === "detailed"}
+				size={Button.SIZES.SMALL}
+				onClick={() => setViewMode("detailed")}
+			>
+				{lang.t("Detailed")}
+			</Button>
+			<Button
 				variant={viewMode === "json" ? "primary" : "ghost"}
 				aria-pressed={viewMode === "json"}
 				size={Button.SIZES.SMALL}
@@ -222,7 +229,7 @@ function ResponseDiff(props: ResponseDiffProps) {
 				<span>{props.getHistoryChangeSummary(props.entry)}</span>
 			</div>
 			<DiffViewSwitch viewMode={props.viewMode} setViewMode={props.setViewMode} />
-			{props.viewMode === "preview" ? props.preview : props.jsonDiff}
+			{props.viewMode === "json" ? props.jsonDiff : props.preview}
 			{hasDraftResources && props.draftError && (
 				<div className="AiAssistantPanel__draft_error">{props.draftError}</div>
 			)}
@@ -232,6 +239,7 @@ function ResponseDiff(props: ResponseDiffProps) {
 }
 
 export interface AiResponseModalViewProps extends DraftEditorProps {
+	journalHeader?: ReactNode;
 	generatedPrompt: string;
 	generatedPromptRef: RefObject<HTMLDivElement | null>;
 	isGeneratedPromptCopied: boolean;
@@ -256,18 +264,18 @@ export interface AiResponseModalViewProps extends DraftEditorProps {
 export default function AiResponseModalView(props: AiResponseModalViewProps) {
 	return (
 		<Modal
-			title={lang.t("Response")}
+			title={props.journalHeader ? props.generatedPrompt : lang.t("Response")}
 			onConfirm={() => {}}
 			onCancel={props.onCancel}
 			showFooter={false}
 			overlayClassName={classNames(
 				"AiAssistantPanel__response_overlay",
-				props.selectedResponseHasChanges && "AiAssistantPanel__response_overlay_wide",
+				(props.journalHeader || props.selectedResponseHasChanges) && "AiAssistantPanel__response_overlay_wide",
 			)}
 			cancelDisabled={props.isRestoringResponse}
 		>
 			<div className="AiAssistantPanel__prompt_result_wrap">
-				<div className="AiAssistantPanel__prompt_result_actions">
+				{props.journalHeader || <div className="AiAssistantPanel__prompt_result_actions">
 					<ResponseToolbar
 						hasChanges={props.selectedResponseHasChanges}
 						isDraft={props.selectedResponseEntry?.applyState === "draft"}
@@ -277,8 +285,8 @@ export default function AiResponseModalView(props: AiResponseModalViewProps) {
 						onCopy={props.onCopy}
 						onUndo={props.onUndo}
 					/>
-				</div>
-				{!props.selectedResponseHasChanges && (
+				</div>}
+				{!props.journalHeader && !props.selectedResponseHasChanges && (
 					<div
 						className="AiAssistantPanel__prompt_result"
 						ref={props.generatedPromptRef as RefObject<HTMLDivElement>}
@@ -295,7 +303,7 @@ export default function AiResponseModalView(props: AiResponseModalViewProps) {
 						</ReactMarkdown>
 					</div>
 				)}
-				{props.selectedResponseHasChanges && <ResponseDestination entry={props.selectedResponseEntry} />}
+				{!props.journalHeader && props.selectedResponseHasChanges && <ResponseDestination entry={props.selectedResponseEntry} />}
 				<ResponseDetails rows={props.selectedResponseDetails} />
 				{props.selectedResponseHasChanges && (
 					<ResponseDiff

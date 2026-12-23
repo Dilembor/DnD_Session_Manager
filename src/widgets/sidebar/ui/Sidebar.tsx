@@ -5,6 +5,7 @@ import {
 	useRef,
 	useState,
 	type ChangeEvent,
+	type ComponentType,
 	type FocusEvent,
 	type PointerEvent,
 } from "react";
@@ -16,7 +17,7 @@ import {
 	type BackupImportStrategy,
 } from "../../../features/backup/index.js";
 import { downloadBlob, lang } from "../../../shared/lib/index.js";
-import { Button, Icon, Tooltip } from "../../../shared/ui/index.js";
+import { Button, getTopModal, Icon, Tooltip } from "../../../shared/ui/index.js";
 import {
 	buildSidebarCampaignOrder,
 	getSidebarCampaignSelection,
@@ -29,10 +30,14 @@ import {
 	SIDEBAR_SHORTCUT_LABELS,
 	type SidebarCampaign,
 	type SidebarCampaignGroup,
+	type SidebarShortcutAction,
 } from "../model/sidebar.ts";
+import DriveSync from "./DriveSync";
 import SidebarArchiveControls from "./SidebarArchiveControls.tsx";
 import SidebarCampaignSection from "./SidebarCampaignSection.tsx";
 import SidebarLinks from "./SidebarLinks.tsx";
+import { readResources } from "../model/resources.ts";
+import ResourceEditor from "./ResourceEditor.tsx";
 import SidebarResources from "./SidebarResources.tsx";
 import { SidebarPlayerQuestionsModalContent } from "./sidebarPlayerQuestionsComposition.tsx";
 import {
@@ -52,6 +57,7 @@ const DB_IMPORT_STRATEGIES: Array<{
 	];
 
 export interface SidebarProps {
+	HistoryJournalButton: ComponentType<{ slug: null; disabled: boolean }>;
 	campaigns: SidebarCampaign[];
 	activeCampaignId?: string | null;
 	isMobileOpen?: boolean;
@@ -60,10 +66,23 @@ export interface SidebarProps {
 	isGalleryActive: boolean;
 	onSelectCampaign: (campaignSlug: string) => void;
 	onCreateCampaign: () => void;
-	onToggleCampaignStatus: (campaign: SidebarCampaign) => void;
 }
 
+const shortcutModalSelectors: Partial<
+	Record<NonNullable<SidebarShortcutAction>, string>
+> = {
+	bestiary: '[data-reference-tab="bestiary"]',
+	spells: '[data-reference-tab="spells"]',
+	rulesReference: '[data-reference-tab="conditions"]',
+	playerQuestions: ".PlayerQuestionsModalContent__modal",
+	settings: ".SettingsModal__modal",
+	newCampaign: ".CreateCampaignModalContent",
+	importData: ".Sidebar__importStrategyModal",
+	globalSearch: ".GlobalSearchModal",
+};
+
 export default function Sidebar({
+	HistoryJournalButton,
 	campaigns,
 	activeCampaignId = "",
 	isMobileOpen = false,
@@ -72,7 +91,6 @@ export default function Sidebar({
 	isGalleryActive,
 	onSelectCampaign,
 	onCreateCampaign,
-	onToggleCampaignStatus,
 }: SidebarProps) {
 	const {
 		activeCampaignSlug: activeNavigationSlug,
@@ -93,12 +111,10 @@ export default function Sidebar({
 		useState<BackupImportStrategy | null>(null);
 	const [localCampaigns, setLocalCampaigns] =
 		useState<SidebarCampaign[]>(campaigns);
-	const [isExportingBackup, setIsExportingBackup] = useState(false);
+	const exportingBackup = useRef(false);
 	const [isSidebarHovered, setIsSidebarHovered] = useState(false);
 	const [isSidebarPinnedOpen, setIsSidebarPinnedOpen] = useState(false);
 	const [isSidebarFocusExpanded, setIsSidebarFocusExpanded] = useState(false);
-	const [isCompletedCampaignsCollapsed, setIsCompletedCampaignsCollapsed] =
-		useState(true);
 	const effectiveActiveSlug = activeCampaignId || activeNavigationSlug;
 	const reportApplicationHistoryError = useCallback((error: unknown) => {
 		reportError({
@@ -177,7 +193,11 @@ export default function Sidebar({
 		newGroupList: SidebarCampaign[],
 	) => {
 		const next = mergeCampaignGroup(group, newGroupList);
-		void campaignApi.reorderCampaigns(buildSidebarCampaignOrder(next));
+		void campaignApi.reorderCampaigns(buildSidebarCampaignOrder(next)).catch((error) => {
+			setLocalCampaigns(campaigns);
+			reportApplicationHistoryError(error);
+			void reloadApplicationCampaigns().catch(reportApplicationHistoryError);
+		});
 	};
 
 	const handleSelectImportStrategy = (strategy: BackupImportStrategy) => {
@@ -229,6 +249,21 @@ export default function Sidebar({
 		requestRulesReferenceNavigation(initialTab, "", options);
 	};
 
+	const [resources, setResources] = useState(readResources);
+	const manageResources = () => {
+		onClose?.();
+		setIsSidebarPinnedOpen(false);
+		void openModal({
+			title: lang.t("Manage links"),
+			type: "confirm",
+			showFooter: false,
+			children: <ResourceEditor initial={resources} onCancel={() => closeModal()} onSave={(items) => {
+				setResources(items);
+				closeModal();
+			}} />,
+		});
+	};
+
 	const handleOpenPlayerQuestions = () => {
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
@@ -241,7 +276,7 @@ export default function Sidebar({
 		});
 	};
 
-	const handleOpenSettings = () => {
+	const handleOpenSettingsModal = (initialAi = false) => {
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		void openModal({
@@ -252,10 +287,24 @@ export default function Sidebar({
 			children: (
 				<SidebarSettingsModalContent
 					onCancel={() => closeModal()}
+					initialAi={initialAi}
+					archiveControls={
+						<SidebarArchiveControls
+							onExport={handleExport}
+							onImport={handleOpenImportDb}
+						/>
+					}
 				/>
 			),
 		});
 	};
+
+	const handleOpenSettings = () => handleOpenSettingsModal();
+	useEffect(() => {
+		const open = () => handleOpenSettingsModal(true);
+		window.addEventListener("prm:manage-ai", open);
+		return () => window.removeEventListener("prm:manage-ai", open);
+	}, [handleOpenSettingsModal]);
 
 	const handleCampaignClick = (campaignSlug: string) => {
 		setIsSidebarPinnedOpen(false);
@@ -295,8 +344,8 @@ export default function Sidebar({
 	};
 
 	const handleExport = async () => {
-		if (isExportingBackup) return;
-		setIsExportingBackup(true);
+		if (exportingBackup.current) return;
+		exportingBackup.current = true;
 		try {
 			const blob = await backupApi.exportAllArchive();
 			downloadBlob(
@@ -309,7 +358,7 @@ export default function Sidebar({
 				message: getSidebarErrorMessage(error, lang.t("Unknown error")),
 			});
 		} finally {
-			setIsExportingBackup(false);
+			exportingBackup.current = false;
 		}
 	};
 
@@ -382,12 +431,26 @@ export default function Sidebar({
 				altKey: event.altKey,
 				shiftKey: event.shiftKey,
 				repeat: event.repeat,
-				isEditableTarget: isSidebarEditableTarget(event.target),
 			});
-			if (!action) return;
+			if (!action || event.defaultPrevented) return;
+
+			const editable = isSidebarEditableTarget(event.target);
+			if (editable && action !== "globalSearch") return;
+
+			const modal = getTopModal();
+			const selector = shortcutModalSelectors[action];
+			if (
+				modal && selector &&
+				(modal.matches(selector) || modal.querySelector(selector))
+			) {
+				event.preventDefault();
+				modal.querySelector<HTMLButtonElement>(".Modal__close")?.click();
+				return;
+			}
+			if (editable) return;
 
 			if (action === "globalSearch") {
-				if (document.querySelector(".Modal__overlay")) return;
+				if (modal) return;
 				const trigger = document.querySelector<HTMLElement>(
 					'[data-global-search-trigger="true"]',
 				);
@@ -493,58 +556,39 @@ export default function Sidebar({
 					aria-expanded={isSidebarPinnedOpen}
 					onClick={() => setIsSidebarPinnedOpen((value) => !value)}
 				/>
-				<div className="Sidebar__header">
-					<h1 className="Sidebar__title">
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.diceCalculator}>
-							<div
-								className="Sidebar__brandIcon"
-								onClick={() =>
-									setIsSidebarPinnedOpen(false)}
-							><Icon name="dice" size={20} />
-							</div>
-						</Tooltip>
-						<span className="Sidebar__titleText">
-							{lang.t("Session notebook")}
-						</span>
-					</h1>
-					<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
-						<span className="Sidebar__historyScope">{lang.t("Application history")}</span>
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
-							<Button
-								variant="ghost"
-								size={Button.SIZES.SMALL}
-								icon="undo"
-								aria-label={`${lang.t("Application history")}: ${applicationHistory.undoLabel}`}
-								disabled={!applicationHistory.canUndo || applicationHistory.isRestoring}
-								onClick={() => void applicationHistory.handleUndo()}
-							/>
-						</Tooltip>
-						<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.redo}>
-							<Button
-								variant="ghost"
-								size={Button.SIZES.SMALL}
-								icon="redo"
-								aria-label={`${lang.t("Application history")}: ${applicationHistory.redoLabel}`}
-								disabled={!applicationHistory.canRedo || applicationHistory.isRestoring}
-								onClick={() => void applicationHistory.handleRedo()}
-							/>
-						</Tooltip>
-					</div>
-				</div>
-
 				<SidebarCampaignSection
+					historyActions={
+						<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
+							<HistoryJournalButton slug={null} disabled={applicationHistory.isRestoring} />
+							<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
+								<Button
+									variant="ghost"
+									size={Button.SIZES.SMALL}
+									icon="undo"
+									aria-label={`${lang.t("Application history")}: ${applicationHistory.undoLabel}`}
+									disabled={!applicationHistory.canUndo || applicationHistory.isRestoring}
+									onClick={() => void applicationHistory.handleUndo()}
+								/>
+							</Tooltip>
+							<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.redo}>
+								<Button
+									variant="ghost"
+									size={Button.SIZES.SMALL}
+									icon="redo"
+									aria-label={`${lang.t("Application history")}: ${applicationHistory.redoLabel}`}
+									disabled={!applicationHistory.canRedo || applicationHistory.isRestoring}
+									onClick={() => void applicationHistory.handleRedo()}
+								/>
+							</Tooltip>
+						</div>
+					}
 					groups={campaignGroups}
 					activeCampaignId={activeCampaignId || ""}
-					isCompletedCollapsed={isCompletedCampaignsCollapsed}
-					onToggleCompleted={() =>
-						setIsCompletedCampaignsCollapsed((value) => !value)
-					}
 					onCreateCampaign={() => {
 						setIsSidebarPinnedOpen(false);
 						onCreateCampaign();
 					}}
 					onSelectCampaign={handleCampaignClick}
-					onToggleCampaignStatus={onToggleCampaignStatus}
 					onReorder={handleCampaignGroupReorder}
 					onDrop={handleCampaignGroupDrop}
 				/>
@@ -560,15 +604,18 @@ export default function Sidebar({
 					onOpenRulesReference={() => handleOpenRulesReference()}
 				/>
 				<SidebarResources
+					resources={resources}
+					onManage={manageResources}
 					onOpenPlayerQuestions={handleOpenPlayerQuestions}
 				/>
-				<SidebarArchiveControls
-					fileInputRef={fileInputRef}
-					isExporting={isExportingBackup}
-					onFileChange={handleFileChange}
-					onExport={() => void handleExport()}
-					onImport={handleOpenImportDb}
+				<input
+					hidden
+					type="file"
+					ref={fileInputRef}
+					accept=".json,.gz,.prma,.prma.gz"
+					onChange={handleFileChange}
 				/>
+				<DriveSync />
 				<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.settings}>
 					<button
 						type="button"

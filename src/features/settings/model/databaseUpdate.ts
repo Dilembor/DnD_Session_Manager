@@ -173,7 +173,7 @@ export async function clearApplicationCaches(options?: {
 		try {
 			const keys = await cachesApi.keys();
 			await Promise.all(
-				keys.map(async (cacheName) => {
+				keys.filter((name) => name.startsWith("prm-api-cache-")).map(async (cacheName) => {
 					const deleted = await cachesApi.delete(cacheName);
 					if (deleted !== false) {
 						deletedCacheNames.push(cacheName);
@@ -223,6 +223,7 @@ export function formatDatabaseUpdateStepPhase(
 	switch (progress.phase) {
 		case "listing":
 			return lang.t("Fetching file list from GitHub...");
+		case "downloading-reference":
 		case "downloading":
 			return lang.t("Downloading files: {completed} / {total}", {
 				completed,
@@ -230,6 +231,7 @@ export function formatDatabaseUpdateStepPhase(
 			});
 		case "applying":
 			return lang.t("Writing downloaded JSON files...");
+		case "bestiary-ready":
 		case "reference":
 			return lang.t(
 				"Updating conditions, rules, skills, senses, and sources...",
@@ -248,6 +250,7 @@ export function formatDatabaseUpdateStepPhase(
 			);
 		case "materialize":
 			return lang.t("Materializing Bestiary copies...");
+		case "bundle-bestiary":
 		case "bundle":
 			return lang.t("Building database bundles...");
 		case "complete":
@@ -255,4 +258,58 @@ export function formatDatabaseUpdateStepPhase(
 		default:
 			return null;
 	}
+}
+
+type DatabaseResultRow = {
+	label: string;
+	count?: number;
+	isNew?: boolean;
+};
+
+export function formatDatabaseResult(line: string): DatabaseResultRow[] {
+	const files = /^Downloaded: (\d+) bestiary JSON files, (\d+) spell JSON files,/.exec(line);
+	if (files) return [
+		{ label: lang.t("Bestiary files downloaded"), count: Number(files[1]) },
+		{ label: lang.t("Spell files downloaded"), count: Number(files[2]) },
+	];
+
+	const copies = /^Done: materialized (\d+) monsters in (\d+) files\.$/.exec(line);
+	if (copies) return [
+		{ label: lang.t("Monster copies resolved"), count: Number(copies[1]) },
+		{ label: lang.t("Files with copies"), count: Number(copies[2]) },
+	];
+
+	const bundle = /^Done: bundled (\d+) (monsters|spells)\.$/.exec(line);
+	if (bundle) return [{
+		label: bundle[2] === "monsters" ? lang.t("Bundled monsters") : lang.t("Bundled spells"),
+		count: Number(bundle[1]),
+	}];
+
+	const deleted = /^Done: deleted (\d+) merged source files\.$/.exec(line);
+	if (deleted) return [
+		{ label: lang.t("Merged files deleted"), count: Number(deleted[1]) },
+	];
+
+	const update = /^Done: 5etools data updated\. Wrote (\d+) sources\. New monsters: (\d+)\.$/.exec(line);
+	const tokens = /^Done: checked (\d+) monsters; existing tokens: (\d+); downloaded: (\d+); missing remotely or failed: (\d+); skipped: (\d+)\.$/.exec(line);
+
+	const rows: DatabaseResultRow[] = [];
+	if (update) {
+		const count = Number(update[2]);
+		rows.push(
+			{ label: lang.t("Sources written"), count: Number(update[1]) },
+			{ label: lang.t("New monsters"), count, isNew: count > 0 },
+		);
+		return rows;
+	}
+	if (!tokens) return [{ label: line }];
+	rows.push({ label: lang.t("Monsters checked"), count: Number(tokens[1]) });
+	const [existing, downloaded, missing, skipped] = tokens.slice(-4).map(Number);
+	return [
+		...rows,
+		{ label: lang.t("Existing tokens"), count: existing },
+		{ label: lang.t("Tokens downloaded"), count: downloaded, isNew: downloaded > 0 },
+		{ label: lang.t("Tokens unavailable or failed"), count: missing },
+		{ label: lang.t("Skipped"), count: skipped },
+	];
 }

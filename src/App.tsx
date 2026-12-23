@@ -4,6 +4,7 @@ import { campaignApi } from "./entities/campaign/index.js";
 import { backupApi } from "./features/backup/index.js";
 import { DiceRequestRuntimeProvider } from "./features/dice/index.js";
 import { AiAttachmentAlertRuntimeProvider } from "./features/ai/ui/index.js";
+import { CampaignCreationContext } from "./app/routing/CampaignCreationContext";
 import MainContent from "./app/routing/MainContent.tsx";
 import AiAssistantRuntimeHost from "./app/ui/AiAssistantRuntimeHost.tsx";
 import BestiaryBrowserRuntimeHost from "./app/ui/BestiaryBrowserRuntimeHost.tsx";
@@ -22,6 +23,7 @@ import {
 } from "./widgets/campaign-entity-card/index.js";
 import { CampaignEntityModalProvider } from "./widgets/campaign-entity-modal/index.js";
 import { Icon, Modal } from "./shared/ui/index.js";
+import { createHistoryJournalButton } from "./widgets/ai-response-modal/index.js";
 import { Sidebar } from "./widgets/sidebar/index.js";
 import {
 	EditableFieldEntityLinkProvider,
@@ -70,13 +72,14 @@ import {
 	syncNavigationFromPath,
 } from "./app/model/index.js";
 import { useAppBootstrap } from "./app/model/useAppBootstrap.ts";
-import { useCampaignCompletionToggle } from "./app/model/useCampaignCompletionToggle.ts";
 import { useMobileSidebar } from "./app/model/useMobileSidebar.ts";
 import { useAppRuntimes } from "./app/model/useAppRuntimes.ts";
 import { useAppModifierKey } from "./app/model/useAppModifierKey.ts";
 import { useDicePanelRequest } from "./app/model/useDicePanelRequest.ts";
 import { setCardNotesViewMode } from "./app/model/cardNotesSetting.ts";
 import { useGalleryModal } from "./app/model/useGalleryModal.ts";
+
+const HistoryJournalButton = createHistoryJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
 
 const APP_EDITABLE_FIELD_ENTITY_LINK_RUNTIME = Object.freeze({
 	EntityLinkContext,
@@ -99,6 +102,7 @@ export default function App() {
 		activeCampaignSlug,
 		currentLanguage,
 		currentTheme,
+		compactSidebar,
 		animationMode,
 		simplifiedNotesEnabled,
 		showAllCardNotes,
@@ -147,7 +151,6 @@ export default function App() {
 		currentTheme,
 		syncEvent,
 	});
-	const handleToggleCampaignStatus = useCampaignCompletionToggle(dispatch);
 	const openCreateCampaignModal = useCampaignCreationModal({
 		openModal,
 		closeModal,
@@ -186,7 +189,7 @@ export default function App() {
 						<EditableFieldEntityLinkProvider
 							runtime={APP_EDITABLE_FIELD_ENTITY_LINK_RUNTIME}
 					>
-						<div className="App" data-lang={currentLanguage}>
+						<div className="App" data-lang={currentLanguage} data-compact-sidebar={compactSidebar || undefined}>
 					<CampaignEntityModalProvider
 						CharacterCard={CharacterCard}
 						LocationCard={LocationCard}
@@ -218,6 +221,7 @@ export default function App() {
 							/>
 						)}
 						<Sidebar
+							HistoryJournalButton={HistoryJournalButton}
 							campaigns={campaigns}
 							activeCampaignId={activeCampaignSlug}
 							isMobileOpen={isMobileSidebarOpen}
@@ -235,9 +239,10 @@ export default function App() {
 								setMobileSidebarOpen(false);
 								openCreateCampaignModal();
 							}}
-							onToggleCampaignStatus={handleToggleCampaignStatus}
 						/>
-						<MainContent />
+						<CampaignCreationContext.Provider value={openCreateCampaignModal}>
+							<MainContent />
+						</CampaignCreationContext.Provider>
 						{isGalleryOpen && <ImageGallery isOpen onClose={() => setGalleryOpen(false)} />}
 
 						{modalState.config && (

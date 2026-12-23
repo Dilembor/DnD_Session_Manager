@@ -41,7 +41,7 @@ export default function AiModelSelectorDropdownV2({
 	const selectedItemRef = useRef<HTMLButtonElement>(null);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [tab, setTab] = useState<number | null>(null);
-	const groups = getAiModelGroups();
+	const groups = getAiModelGroups(models);
 	const active = tab ?? groups.findIndex((group) => group.matches(selectedModel));
 	const group = groups[active];
 
@@ -108,6 +108,12 @@ export default function AiModelSelectorDropdownV2({
 					label={lang.t("AI model")}
 					onChange={(index) => { setTab(index); setSearchQuery(""); }}
 				/>
+			)}
+			{!imageOnly && (
+				<button type="button" className="AiModelSelectorDropdownV2__item" onClick={() => {
+					onClose();
+					window.dispatchEvent(new Event("prm:manage-ai"));
+				}}>{lang.t("Manage AI models")}</button>
 			)}
 			{showSearch && (
 				<div className="AiModelSelectorDropdownV2__searchWrap">

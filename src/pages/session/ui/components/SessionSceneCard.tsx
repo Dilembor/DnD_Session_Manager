@@ -1,10 +1,9 @@
 import type { MouseEvent, ReactNode } from "react";
 import "../../../../assets/components/SessionSceneCard.css";
-import type { SessionScene } from "../../../../entities/session/index.js";
+import type { SessionScene, SessionSceneField } from "../../../../entities/session/index.js";
 import { lang, type SharedNote } from "../../../../shared/lib/index.js";
-import SceneCardFields, {
-	type SceneCardFieldDefinition,
-} from "./SceneCardFields.tsx";
+import { SceneCardFields } from "../../../../features/session-editor/ui/index.js";
+import { EditableField } from "../../../../features/editor/ui/index.js";
 import SceneCardHeader from "./SceneCardHeader.tsx";
 import SceneCardMedia from "./SceneCardMedia.tsx";
 import SceneNotes from "./SceneNotes.tsx";
@@ -12,7 +11,7 @@ import SceneNotes from "./SceneNotes.tsx";
 interface SessionSceneCardProps {
 	number: number;
 	scene: SessionScene;
-	fields: readonly SceneCardFieldDefinition[];
+	fields: readonly SessionSceneField[];
 	onRemove: () => void;
 	onOpenEncounter: (event: MouseEvent<HTMLButtonElement>) => void;
 	imageUrl?: string | null;
@@ -51,6 +50,8 @@ export default function SessionSceneCard(props: SessionSceneCardProps) {
 				<div className="SessionSceneCard__content">
 					<div className="SessionSceneCard__textSide">
 						<SceneCardFields
+							EditableField={EditableField}
+							campaignSlug={props.campaignSlug}
 							fields={props.fields}
 							scene={props.scene}
 							enableHistory={false}

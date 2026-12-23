@@ -1,16 +1,25 @@
+import { Suspense } from "react";
+import { DatabaseStartup } from "./features/settings/index.js";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import App from "./App.tsx";
+import { installInterfaceSounds } from "./shared/audio/index.ts";
 import { lang } from "./shared/lib/index.js";
 import { openModalRequest } from "./app/model/index.js";
 import "./assets/scss/main.scss"; // Importing BEM styles
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Application root element was not found");
+const removeInterfaceSounds = installInterfaceSounds();
+if (import.meta.hot) import.meta.hot.dispose(removeInterfaceSounds);
 
 ReactDOM.createRoot(root).render(
 	<BrowserRouter>
-		<App />
+		<Suspense fallback={<p>{lang.t("Loading...")}</p>}>
+			<DatabaseStartup>
+				<App />
+			</DatabaseStartup>
+		</Suspense>
 	</BrowserRouter>,
 );
 
@@ -28,7 +37,7 @@ function reloadForUpdate() {
 async function clearWindowCaches() {
 	if (!("caches" in window)) return;
 	const cacheNames = await caches.keys();
-	await Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)));
+	await Promise.all(cacheNames.filter((name) => name.startsWith("prm-api-cache-")).map((cacheName) => caches.delete(cacheName)));
 }
 
 async function applyServiceWorkerUpdate(

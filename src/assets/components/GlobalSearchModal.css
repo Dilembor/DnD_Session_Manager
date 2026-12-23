@@ -100,7 +100,6 @@
 	border-radius: 3px;
 	background: color-mix(in srgb, var(--warning), transparent 62%);
 	color: var(--text-bright);
-	padding: 0 var(--space-0-5);
 }
 
 .GlobalSearchModal__resultType {

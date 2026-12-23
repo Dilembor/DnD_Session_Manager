@@ -119,12 +119,14 @@ export interface AiContextSettings {
 	includeCampaignNpc: boolean;
 	includeCampaignLocations: boolean;
 	includeRecentSessionHistory: boolean;
+	includeCampaignNotes?: boolean;
 	includeBestiary: boolean;
 	selectedCharacterIds?: string[] | null;
 	selectedNpcIds?: string[] | null;
 	selectedLocationIds?: string[] | null;
 	selectedSceneIds?: string[] | null;
 	selectedSessionFileNames?: string[] | null;
+	selectedCampaignNoteIds?: string[] | null;
 	selectedBestiaryIds?: string[] | null;
 	mutationPermission: "diff_only" | "direct_mutation";
 	responseTone: "concise" | "narrative" | "rules_strict";
@@ -150,7 +152,6 @@ export interface AiChatSession {
 	updatedAt: number;
 	model: string;
 	messages: ChatMessage[];
-	autoApply: boolean;
 	contextSettings?: AiContextSettings;
 	anchor?: AiChatAnchorData | null;
 	summary?: string;
@@ -160,6 +161,8 @@ export interface AiChatSession {
 }
 
 export interface AiChatSessionSummary {
+	jobStatus?: string;
+	unread?: boolean;
 	id: string;
 	campaignSlug?: string;
 	title: string;
@@ -168,7 +171,6 @@ export interface AiChatSessionSummary {
 	createdAt: number;
 	updatedAt: number;
 	model: string;
-	autoApply: boolean;
 	messageCount: number;
 	userMessageCount: number;
 	tokenEstimate?: number;
@@ -206,6 +208,8 @@ export interface AiCommandItem {
 }
 
 export interface AiModelOption {
+	category?: "local" | "cloud";
+	adapter?: string;
 	id: string;
 	name: string;
 	description: string;

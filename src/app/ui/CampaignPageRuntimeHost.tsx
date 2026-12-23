@@ -1,3 +1,4 @@
+import { useCampaignCompletionToggle, type CampaignCompletionRecord } from "../model/useCampaignCompletionToggle.ts";
 import { useCallback, useMemo, type ReactNode } from "react";
 
 import {
@@ -25,6 +26,12 @@ export default function CampaignPageRuntimeHost({
 }) {
 	const dispatch = useAppDispatch();
 	const activeCampaign = useAppSelector((state) => state.active.campaign);
+	const campaign = activeCampaign as CampaignCompletionRecord | null;
+	const toggleCompletion = useCampaignCompletionToggle(dispatch);
+	const toggleCampaignCompletion = useCallback(async () => {
+		if (campaign) await toggleCompletion(campaign);
+	}, [campaign, toggleCompletion]);
+	const campaignCompleted = Boolean(campaign?.completed);
 	const entityRefreshVersion = useAppSelector(
 		(state) => state.entityRefreshVersion,
 	);
@@ -79,6 +86,8 @@ export default function CampaignPageRuntimeHost({
 	const runtime = useMemo<CampaignPageRuntime>(
 		() => ({
 			activeCampaign,
+			campaignCompleted,
+			toggleCampaignCompletion,
 			currentLanguage,
 			entityRefreshVersion,
 			navigateToCampaignList,
@@ -94,6 +103,8 @@ export default function CampaignPageRuntimeHost({
 		}),
 		[
 			activeCampaign,
+			campaignCompleted,
+			toggleCampaignCompletion,
 			currentLanguage,
 			entityRefreshVersion,
 			navigateToCampaignList,

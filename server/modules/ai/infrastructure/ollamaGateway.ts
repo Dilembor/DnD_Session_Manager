@@ -1,7 +1,7 @@
 import { DEFAULT_OLLAMA_CONTEXT, MAX_OLLAMA_CONTEXT, kvBytesPerToken, normalizeOllamaContext } from "../domain/ollamaContext.ts";
 import type { GeminiTextStreamRequest } from "./geminiGateway.ts";
 
-const endpoint = "http://127.0.0.1:11434/api";
+export const defaultOllamaEndpoint = "http://127.0.0.1:11434/api";
 
 interface LocalModel {
 	name: string;
@@ -12,7 +12,7 @@ interface LocalModel {
 	capabilities?: string[];
 }
 
-export async function listOllamaModels(preferred = "", context?: unknown) {
+export async function listOllamaModels(preferred = "", context?: unknown, endpoint = defaultOllamaEndpoint) {
 	const requested = normalizeOllamaContext(context);
 	const source = "ollama";
 	const imageModels: never[] = [];
@@ -27,7 +27,8 @@ export async function listOllamaModels(preferred = "", context?: unknown) {
 			.filter((model) => model.name && !model.remote_model && !model.remote_host &&
 				!/(?:-|:)cloud$/i.test(model.name) &&
 				(!model.capabilities || model.capabilities.includes("completion")))
-			.map(({ name, size, details }) => ({
+			.map(({ name, size, details, capabilities }) => ({
+				vision: capabilities?.includes("vision"),
 				size,
 				maxContext: Math.min(details?.context_length || MAX_OLLAMA_CONTEXT, MAX_OLLAMA_CONTEXT),
 				name: `ollama/${name}`,
@@ -51,7 +52,7 @@ export async function listOllamaModels(preferred = "", context?: unknown) {
 	}
 }
 
-export async function getOllamaMemory(model: string) {
+export async function getOllamaMemory(model: string, endpoint = defaultOllamaEndpoint) {
 	const name = model.slice("ollama/".length);
 	const read = async <T>(path: string, body?: string): Promise<T> => {
 		const response = await fetch(`${endpoint}/${path}`, {
@@ -80,7 +81,7 @@ export async function getOllamaMemory(model: string) {
 export async function generateOllamaText({
 	modelName, systemInstruction, userPrompt, useJsonResponse,
 	attachmentParts = [], onChunk, signal, contextLength = DEFAULT_OLLAMA_CONTEXT,
-}: GeminiTextStreamRequest & { contextLength?: number }): Promise<string> {
+}: GeminiTextStreamRequest & { contextLength?: number }, endpoint = defaultOllamaEndpoint): Promise<string> {
 	const text = [userPrompt];
 	const images: string[] = [];
 	for (const part of attachmentParts) {
@@ -167,6 +168,7 @@ export async function pullOllamaModel(
 	model: string,
 	signal: AbortSignal,
 	report: (progress: { completed?: number; total?: number }) => void,
+	endpoint = defaultOllamaEndpoint,
 ) {
 	const response = await fetch(`${endpoint}/pull`, {
 		method: "POST",

@@ -14,7 +14,7 @@ import {
 	type PreviewResource,
 } from "./aiResponseModal.ts";
 
-export type AiResponseDiffViewMode = "preview" | "json";
+export type AiResponseDiffViewMode = "preview" | "detailed" | "json";
 
 interface DraftControllerOptions {
 	selectedResponseEntry: AiResponseHistoryEntry | null;

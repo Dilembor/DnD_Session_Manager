@@ -39,6 +39,7 @@ export interface SidebarRuntime extends Pick<
 		| "storedCampaigns"
 		| "storedIgnoreSourcesList"
 		| "storedImagePromptBasePrompt"
+		| "autoCollapseSidebar"
 		| "useSearchDebounce"
 		| "animationMode"
 	> {

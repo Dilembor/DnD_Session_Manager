@@ -7,6 +7,7 @@ import { lang } from "../../../shared/lib/index.js";
 import { Button, highlightText, ListCard, Tooltip } from "../../../shared/ui/index.js";
 import {
 	executeSpellInsertAction,
+	getSpellItemKey,
 	getSpellListItemPresentation,
 	type SpellListItemPresentation,
 } from "../model/spellsBrowser.ts";
@@ -29,7 +30,6 @@ function SpellListItem({ spell, selected, search, onSelect, onInsert }: SpellLis
 	});
 	return (
 		<div
-			key={presentation.itemKey}
 			onDoubleClick={() => executeSpellInsertAction(onInsert, spell)}
 		>
 			<ListCard
@@ -115,8 +115,17 @@ export default function SpellsBrowserContent(props: SpellsBrowserContentProps) {
 	const renderSpellItem = (index: number) => {
 		const spell = props.spells[index];
 		if (!spell) return null;
-		const selected = props.selectedSpell?.name === spell.name;
-		return <SpellListItem spell={spell} selected={selected} search={props.search} onSelect={props.onSelect} onInsert={props.onInsert} />;
+		const key = getSpellItemKey(spell);
+		return (
+			<SpellListItem
+				key={key}
+				spell={spell}
+				selected={props.selectedSpell != null && getSpellItemKey(props.selectedSpell) === key}
+				search={props.search}
+				onSelect={props.onSelect}
+				onInsert={props.onInsert}
+			/>
+		);
 	};
 	return (
 		<div className="Spells__content">

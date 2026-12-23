@@ -4,6 +4,7 @@ export { usePersistentApplicationHistory } from "./model/usePersistentApplicatio
 export {
 	formatHistoryActionTitle,
 	formatHistoryOperationLabel,
+	formatJournalLabel,
 } from "./model/historyLabels.ts";
 export {
 	HISTORY_CARET_REQUEST_EVENT,

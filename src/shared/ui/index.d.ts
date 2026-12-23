@@ -18,6 +18,7 @@ export {
 export { default as Icon, type IconName, type IconProps } from "./Icon.tsx";
 export { default as ListCard, type ListCardProps } from "./ListCard.tsx";
 export { default as Modal, type ModalProps } from "./Modal.tsx";
+export { getTopModal } from "./useModalController.ts";
 export { getActiveScrollItemIndex, getScrollTopForVisibleListItem, useHashItemSelection, type ListScrollVisibilityInput } from "./useHashItemSelection.ts";
 export {
 	default as MultiSelect,

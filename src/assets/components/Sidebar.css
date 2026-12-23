@@ -1,4 +1,9 @@
 .Sidebar {
+    --nav-gap: clamp(2px, 1.5dvh - 9px, 4px);
+    --nav-row: clamp(28px, 3.8dvh, 36px);
+    --nav-padding: clamp(6px, 4dvh - 23px, 14px);
+    --nav-accent: color-mix(in srgb, var(--accent) 78%, var(--sidebar-title));
+    --nav-tint: color-mix(in srgb, var(--accent) 13%, var(--sidebar-bg));
     --text: var(--sidebar-title);
     --text-bright: var(--sidebar-title);
     --muted: var(--sidebar-text);
@@ -11,10 +16,10 @@
     z-index: 1100;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--nav-gap);
     width: var(--sidebar-expanded);
     height: 100dvh;
-    padding: var(--space-4) var(--space-3);
+    padding: var(--nav-padding) var(--space-3);
     background: var(--sidebar-bg);
     color: var(--sidebar-text);
     overflow-x: hidden;
@@ -35,74 +40,31 @@
     display: none !important;
 }
 
-.Sidebar__header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    padding-bottom: var(--space-3);
-}
-
-.Sidebar__title {
+.Sidebar__headerSection {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    height: 48px;
-    min-height: 48px;
-    font: 600 20px/28px var(--font-heading);
-    color: var(--sidebar-title);
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.Sidebar__titleText {
+    justify-content: space-between;
+    gap: var(--space-2);
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
-.Sidebar__brandIcon {
-    display: grid;
-    place-items: center;
-    width: var(--size-8);
-    height: var(--size-8);
-    flex-shrink: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: var(--sidebar-brand-bg);
-    color: var(--sidebar-utility-text);
-}
-
-.Sidebar__brandIcon:focus-visible {
-    outline: 2px solid var(--sidebar-title);
-    outline-offset: 2px;
+.Sidebar__headerSection .Sidebar__sectionTitle {
+    margin: 0;
+    min-width: 0;
 }
 
 .Sidebar__historyActions {
-    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.Sidebar__historyScope {
-    flex: 1;
-    min-width: 0;
-    color: var(--sidebar-text);
-    font-size: 0.68rem;
-    line-height: 1.3;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .Sidebar__historyActions .Button {
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
+    width: 30px;
+    min-width: 30px;
+    padding-inline: 0;
+    height: min(32px, var(--nav-row));
+    min-height: min(32px, var(--nav-row));
     background: transparent;
     color: var(--sidebar-text);
 }
@@ -111,16 +73,16 @@
 .Sidebar__workspaceLinks {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--nav-gap);
 }
 
 .Sidebar__link {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: 10px;
     width: 100%;
-    height: var(--size-8);
-    padding: var(--space-1) var(--space-1);
+    height: min(32px, var(--nav-row));
+    padding: 0 var(--space-2);
     border-radius: var(--radius-sm);
     color: var(--sidebar-text);
     font-size: 13px;
@@ -130,8 +92,7 @@
     overflow: hidden;
     transition:
         background var(--anim-duration-fast) var(--anim-ease-standard),
-        color var(--anim-duration-fast) var(--anim-ease-standard),
-        transform var(--anim-duration-fast) var(--anim-ease-spring);
+        color var(--anim-duration-fast) var(--anim-ease-standard);
 }
 
 .Sidebar__link > span {
@@ -141,8 +102,13 @@
     white-space: nowrap;
 }
 
-.Sidebar__link:hover {
-    transform: translateX(3px);
+.Sidebar :is(.Sidebar__link, .Sidebar__resource_item) .Icon {
+    width: 18px;
+    height: 18px;
+}
+
+.Sidebar__link .Icon {
+    color: var(--nav-accent);
 }
 
 .Sidebar__link:hover,
@@ -155,7 +121,7 @@
 .Sidebar__section {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
@@ -164,13 +130,19 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: 24px;
-    padding: var(--space-1) 0;
-    color: var(--sidebar-text);
+    height: calc(16px + var(--nav-gap));
+    padding: 0;
     font: 700 10px/16px var(--font-body);
+    color: var(--nav-accent);
+    letter-spacing: .08em;
     text-transform: uppercase;
     white-space: nowrap;
     overflow: hidden;
+}
+
+:is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle {
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    margin-block: var(--nav-gap);
 }
 
 .Sidebar__sectionTitle > span {
@@ -187,53 +159,47 @@
 .Sidebar__list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
 .Sidebar .ListCard {
-    height: 66px;
+    height: var(--nav-row);
     background: transparent;
     border-color: transparent;
     border-radius: var(--radius-sm);
     overflow: hidden;
 }
 
-.Sidebar .ListCard:hover,
-.Sidebar .ListCard__active {
-    background: var(--sidebar-hover) !important;
+.Sidebar .ListCard.ListCard__active,
+.Sidebar .Sidebar__link__active {
+    background: var(--nav-tint);
+    box-shadow: inset 3px 0 var(--accent);
     border-color: transparent !important;
+}
+
+.Sidebar .ListCard__active .Sidebar__campaignTitle {
+    color: var(--nav-accent);
 }
 
 .Sidebar .ListCard__main {
     min-width: 0;
     height: 100%;
-    padding: var(--space-2);
+    padding: 0 11px;
 }
 
 .ListCard__sidebar_content {
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--space-3);
     min-width: 0;
     width: 100%;
-    height: 48px;
+    height: 100%;
     overflow: hidden;
 }
 
-.ListCard__sidebar_info {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-    width: 100%;
-    height: 48px;
-    transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
-}
-
 .Sidebar__campaignTitle {
+    transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -245,45 +211,6 @@
     font-size: 13px;
     line-height: 20px;
     color: var(--sidebar-title);
-}
-
-.Sidebar .ListCard__meta {
-    height: 24px;
-    font-size: 12px;
-    line-height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1);
-    width: 100%;
-    white-space: nowrap;
-}
-
-.Sidebar__campaignSessions {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.Sidebar .StatusBadge {
-    font-size: 10px;
-    line-height: 16px;
-    flex-shrink: 0;
-    padding: var(--space-0-5) var(--space-1-5);
-}
-
-.Sidebar .StatusBadge:not(.StatusBadge__done),
-.Sidebar .StatusBadge:not(.StatusBadge__done):hover {
-    color: var(--sidebar-utility-text);
-    background: var(--sidebar-utility-bg);
-    border-color: var(--sidebar-utility-bg);
-}
-
-.Sidebar .StatusBadge__done,
-.Sidebar .StatusBadge__done:hover {
-    color: var(--sidebar-title);
-    background: var(--sidebar-hover);
 }
 
 .Sidebar__campaignCompact {
@@ -312,18 +239,11 @@
     color: var(--sidebar-utility-text);
 }
 
-.Sidebar__campaignCompactMeta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    height: 18px;
-    font-size: 11px;
-    line-height: 1;
-    color: var(--sidebar-text);
-}
-
 .Sidebar__campaignStatusDot {
+    position: absolute;
+    top: calc(50% + 6px);
+    left: calc(50% + 10px);
+    box-shadow: 0 0 0 2px var(--sidebar-bg);
     width: 6px;
     height: 6px;
     border-radius: 50%;
@@ -340,68 +260,79 @@
 }
 
 .Sidebar .Button__create {
-    height: var(--size-9);
-    min-height: var(--size-9);
+    height: var(--nav-row);
+    min-height: var(--nav-row);
     font-size: 12px;
-    background: transparent;
-    color: var(--sidebar-text);
-    border-color: var(--sidebar-hover);
+    background: var(--nav-tint);
+    color: var(--nav-accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
     white-space: nowrap;
     overflow: hidden;
 }
 
 .Sidebar .Button__create:hover {
-    background: var(--sidebar-hover);
-    color: var(--sidebar-title);
+    background: var(--accent);
+    color: var(--text-on-accent);
 }
 
-.Sidebar__completedCampaigns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.Sidebar__completedHeader {
+.Sidebar__campaignActions {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    height: var(--size-6);
-    min-height: var(--size-6);
-    cursor: pointer;
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--nav-gap);
 }
 
-.Sidebar__completedLabel {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.Sidebar__campaignActions .Button__create {
+    width: 100%;
+    padding-inline: var(--space-1);
 }
 
-.Sidebar__completedCount {
-    margin-left: auto;
-    flex-shrink: 0;
+.Sidebar .Sidebar__completedTrigger {
+    width: var(--nav-row);
+    justify-self: center;
+    height: var(--nav-row);
+    min-height: var(--nav-row);
+    padding: 0;
+    color: var(--sidebar-text);
+    border: 1px solid var(--sidebar-hover);
 }
 
-.Sidebar__campaignCompleted {
-    opacity: 0.7;
+.Sidebar__completedTrigger[aria-expanded="true"] {
+    background: var(--nav-tint);
+    color: var(--nav-accent);
+}
+
+.Sidebar__completedDropdown {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    z-index: 10;
+    padding: var(--space-1);
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--sidebar-bg);
+    border: 1px solid var(--sidebar-hover);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 6px 18px #0003;
+}
+
+.Sidebar__completedDropdown .Sidebar__sectionTitle {
+    padding: var(--space-1);
 }
 
 .Sidebar__resource_list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+    gap: var(--nav-gap);
     min-width: 0;
 }
 
 .Sidebar__resource_item {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 10px;
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-sm);
     height: var(--space-6);
     min-height: var(--space-6);
     color: var(--sidebar-text);
@@ -420,7 +351,7 @@
 
 .Sidebar button.Sidebar__resource_item {
     width: 100%;
-    padding: 0;
+    padding-block: 0;
     border: 0;
     background: transparent;
     font-family: inherit;
@@ -428,47 +359,14 @@
     cursor: pointer;
 }
 
-.Sidebar__resource_item:hover,
-.Sidebar__resource_item:focus-visible {
+.Sidebar .Sidebar__resource_item:is(:hover, :focus-visible) {
+    background: var(--sidebar-hover);
     color: var(--sidebar-title);
 }
 
 .Sidebar__resource_item:focus-visible {
     outline: 2px solid var(--sidebar-title);
     outline-offset: 2px;
-}
-
-.Sidebar__footer {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    padding-top: var(--space-1);
-    margin-top: auto;
-    border-top: 1px solid var(--sidebar-hover);
-    min-width: 0;
-}
-
-.Sidebar__footerGrid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.Sidebar .Button__footer {
-    height: var(--control-h-sm);
-    min-height: var(--control-h-sm);
-    font-size: 12px;
-    background: var(--sidebar-utility-bg);
-    color: var(--sidebar-utility-text);
-    border-color: var(--sidebar-utility-bg);
-    padding-inline: var(--space-3);
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.Sidebar .Button__footer:hover {
-    background: color-mix(in srgb, var(--sidebar-utility-bg), var(--sidebar-utility-text) 10%);
 }
 
 .Sidebar .Button .Sidebar__buttonLabel {
@@ -481,56 +379,30 @@
 
 .Sidebar__settings {
     border: 0;
-    border-top: 1px solid var(--sidebar-hover);
-    border-radius: 0;
     background: transparent;
-    color: var(--sidebar-text);
     text-align: left;
     cursor: pointer;
 }
 
-.Sidebar__settings:hover,
-.Sidebar__settings:focus-visible {
-    color: var(--sidebar-title);
-}
-
-:root[data-color-scheme="dark"] .Sidebar .Button__footer,
-:root[data-theme="dark"] .Sidebar .Button__footer {
-    background: var(--sidebar-hover);
-    color: var(--sidebar-title);
-    border-color: var(--sidebar-hover);
-}
-
-:root[data-color-scheme="dark"] .Sidebar .Button__footer:hover,
-:root[data-theme="dark"] .Sidebar .Button__footer:hover {
-    background: color-mix(in srgb, var(--sidebar-hover), var(--sidebar-title) 10%);
+.Sidebar > .Tooltip__trigger:has(.Sidebar__settings) {
+    margin-top: auto;
+    padding-top: var(--nav-gap);
+    border-top: 1px solid var(--sidebar-hover);
 }
 
 .Sidebar > .Tooltip__trigger,
 .Sidebar__links > .Tooltip__trigger,
 .Sidebar__section > .Tooltip__trigger,
-.Sidebar__resource_list > .Tooltip__trigger,
-.Sidebar__footerGrid > .Tooltip__trigger {
+.Sidebar__resource_list > .Tooltip__trigger {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     width: 100%;
     min-width: 0;
 }
 
-.Sidebar__title > .Tooltip__trigger,
 .Sidebar__historyActions > .Tooltip__trigger {
     display: inline-flex;
     flex-shrink: 0;
-}
-
-.Sidebar__backupLoader {
-    width: var(--size-4);
-    height: var(--size-4);
-    flex-shrink: 0;
-    border: 2px solid currentColor;
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: SidebarBackupLoaderSpin 0.7s linear infinite;
 }
 
 .Sidebar__importStrategyRow {
@@ -559,27 +431,29 @@
 }
 
 .Sidebar .DraggableList__handle {
-    right: 0;
+    top: 50%;
+    right: var(--space-1);
     left: auto;
-    transform: unset;
+    transform: translateY(-50%);
+    width: 24px;
+    border-radius: var(--radius-xs);
 }
 
-@keyframes SidebarBackupLoaderSpin {
-    to {
-        transform: rotate(360deg);
-    }
+.Sidebar .DraggableList > div:hover .ListCard:not(.ListCard__active) {
+    box-shadow: none;
+    border-color: transparent;
+    background: var(--sidebar-hover);
+    transform: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .Sidebar__backupLoader {
-        animation-duration: 1.5s;
-    }
+.Sidebar .DraggableList > div:hover .ListCard__main {
+    padding-right: var(--size-8);
 }
 
-@media (min-width: 767.02px) and (max-width: 1399.98px) {
-    .Sidebar {
+@media (min-width: 767.02px) {
+    :where(.App[data-compact-sidebar]) .Sidebar {
         width: var(--sidebar-collapsed);
-        padding: var(--space-4) var(--space-2);
+        padding: var(--nav-padding) var(--space-2);
         box-shadow: 0 0 0 rgba(0, 0, 0, 0);
         transition:
             width var(--anim-duration-normal) var(--anim-ease-standard),
@@ -587,69 +461,53 @@
             box-shadow var(--anim-duration-normal) var(--anim-ease-standard);
     }
 
-    .Sidebar.Sidebar__hovered {
+    :where(.App[data-compact-sidebar]) .Sidebar.Sidebar__hovered {
         width: var(--sidebar-expanded);
-        padding: var(--space-4) var(--space-3);
+        padding: var(--nav-padding) var(--space-3);
         box-shadow: 10px 0 30px color-mix(in srgb, var(--shadow-ink), transparent 65%);
     }
 
-    .Sidebar__campaignCompact {
+    :where(.App[data-compact-sidebar]) .Sidebar__campaignCompact {
         position: absolute;
         inset: 0;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: var(--space-1);
         opacity: 0;
         pointer-events: none;
         transition: opacity var(--anim-duration-fast) var(--anim-ease-standard);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__title {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection {
         justify-content: center;
+    }
+
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__headerSection .Sidebar__sectionTitle {
+        display: none;
+    }
+
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__titleText {
-        width: 0;
-        max-width: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions {
-        justify-content: center;
-        gap: var(--space-1);
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyScope {
-        position: absolute;
-        width: 0;
-        height: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button {
-        width: 22px;
-        min-width: 22px;
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button {
+        width: 18px;
+        min-width: 18px;
         padding: 0;
         border-color: transparent;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button .Icon {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions .Button .Icon {
         width: 15px;
         height: 15px;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
         justify-content: center;
+        border-bottom: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle > span {
         position: absolute;
         width: 0;
         opacity: 0;
@@ -657,7 +515,7 @@
         pointer-events: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle::after {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle::after {
         content: "";
         display: block;
         width: 24px;
@@ -666,12 +524,16 @@
         background: color-mix(in srgb, var(--sidebar-text), transparent 72%);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__create {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) :is(.Sidebar__links, .Sidebar__section__resources) > .Sidebar__sectionTitle::after {
+        background: var(--accent);
+    }
+
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Button__create {
         padding-inline: 0;
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__create > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Button__create > span {
         width: 0;
         max-width: 0;
         opacity: 0;
@@ -679,90 +541,63 @@
         gap: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .ListCard__main {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .ListCard__main {
         padding-inline: var(--space-0-5);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .ListCard__sidebar_info {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignTitle {
         opacity: 0;
         pointer-events: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignCompact {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignCompact {
         opacity: 1;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .DraggableList__handle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .DraggableList__handle {
         display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedHeader {
-        justify-content: center;
-        gap: var(--space-0-5);
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions {
+        grid-template-columns: 1fr;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedLabel {
-        position: absolute;
-        width: 0;
-        opacity: 0;
-        overflow: hidden;
-        pointer-events: none;
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__campaignActions > :is(.Tooltip__trigger:has(.Sidebar__completedTrigger), .Sidebar__completedDropdown) {
+        display: none;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__completedCount {
-        margin-left: 0;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__link {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__link {
         justify-content: center;
         gap: 0;
         padding-inline: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__link:hover {
-        transform: none;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__link > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__link > span {
         width: 0;
         max-width: 0;
         opacity: 0;
         overflow: hidden;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item {
         justify-content: center;
         gap: 0;
         padding-inline: 0;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item > span {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__resource_item > span {
         width: 0;
         max-width: 0;
         opacity: 0;
         overflow: hidden;
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__footer {
-        padding-inline: 0;
-        gap: 0;
-    }
 
-    .Sidebar:not(.Sidebar__hovered) .Button__footer > span {
-        gap: 0;
-    }
-
-    .Sidebar:not(.Sidebar__hovered) .Button__footer .Sidebar__buttonLabel {
-        width: 0;
-        max-width: 0;
-        opacity: 0;
-        overflow: hidden;
-    }
 }
 
-@media (min-width: 767.02px) and (max-width: 1399.98px) and (hover: none),
-       (min-width: 767.02px) and (max-width: 1399.98px) and (pointer: coarse) {
-    .Sidebar__touchToggle {
+@media (min-width: 767.02px) and (hover: none),
+       (min-width: 767.02px) and (pointer: coarse) {
+    :where(.App[data-compact-sidebar]) .Sidebar__touchToggle {
         display: inline-flex !important;
         width: var(--size-8);
         min-width: var(--size-8);
@@ -774,12 +609,17 @@
         border-color: var(--sidebar-hover);
     }
 
-    .Sidebar:not(.Sidebar__hovered) .Sidebar__touchToggle {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__touchToggle {
         align-self: center;
     }
 }
 
 @media (max-width: 767px) {
+    .Sidebar {
+        --nav-row: 44px;
+        --nav-gap: var(--space-2);
+    }
+
     .Sidebar {
         width: min(86vw, 320px);
         transform: translateX(-105%);
@@ -883,3 +723,129 @@ body .AiCollapsedRailV2>:not(button),body .AiFloatingTriggerV2>*{display:none!im
 body .AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,body .AiFloatingTriggerV2{right:4px!important;left:auto!important}
 body .AiFloatingTriggerV2:after{content:"\2039";font-size:21px}
 body:has(.dmFocus) :is(.notebookToggle.folded,.AiCollapsedRailV2 .AiCollapsedRailV2__expandBtn,.AiFloatingTriggerV2){display:none!important}
+.Sidebar__manageResources {
+    display: grid;
+    place-items: center;
+    margin-left: auto;
+    padding: 3px 5px;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.Sidebar__manageResources:is(:hover, :focus-visible) {
+    background: var(--sidebar-hover);
+    color: var(--sidebar-title);
+}
+
+@media (min-width: 767.02px) {
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__manageResources {
+        display: none;
+    }
+}
+
+.SidebarResourceEditor,
+.SidebarResourceEditor__labels,
+.SidebarResourceEditor__row {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.SidebarResourceEditor__labels,
+.SidebarResourceEditor__row {
+    grid-template-columns: var(--control-h) minmax(0, 2fr) minmax(0, 3fr) var(--control-h);
+    align-items: center;
+}
+
+.SidebarResourceEditor > .DraggableList,
+.SidebarResourceEditor__labels {
+    padding-left: 24px;
+}
+
+.SidebarResourceEditor .DraggableList__handle {
+    opacity: .75;
+    width: 22px;
+    top: 50%;
+    transform: translate(-100%, -50%);
+    touch-action: none;
+}
+
+.SidebarResourceEditor__labels {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.SidebarResourceEditor__row button,
+.SidebarResourceEditor__icons button {
+    width: var(--control-h);
+    padding: 0;
+    color: var(--muted);
+    border-color: transparent;
+}
+
+.SidebarResourceEditor__icons {
+    display: grid;
+    grid-template-columns: repeat(8, var(--control-h));
+    gap: var(--space-1);
+}
+
+.SidebarResourceEditor__row .SidebarResourceEditor__icon,
+.SidebarResourceEditor__icons button:is(:hover, [aria-pressed="true"]) {
+    color: var(--accent);
+    border-color: var(--border);
+}
+
+.SidebarResourceEditor__icons button[aria-pressed="true"] {
+    border-color: var(--accent);
+}
+
+.SidebarResourceEditor__row .SidebarResourceEditor__delete:hover {
+    color: var(--danger);
+}
+
+.SidebarResourceEditor .SidebarResourceEditor__add {
+    border-style: dashed;
+    color: var(--accent);
+}
+
+.SidebarResourceEditor > footer > :first-child {
+    margin-right: auto;
+}
+
+.SidebarResourceEditor > footer > button:first-child {
+    border-color: transparent;
+    color: var(--muted);
+}
+
+.SidebarResourceEditor > footer {
+    margin-top: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+    gap: var(--space-2);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+    .SidebarResourceEditor__icons { grid-template-columns: repeat(4, var(--control-h)); }
+    .SidebarResourceEditor > .SidebarResourceEditor__labels { display: none; }
+    .SidebarResourceEditor__row {
+        grid-template-columns: var(--control-h) minmax(0, 1fr) var(--control-h);
+    }
+
+    .SidebarResourceEditor__row input {
+        grid-column: 2;
+    }
+
+    .SidebarResourceEditor__row > :first-child {
+        grid-area: 1 / 1 / 3;
+    }
+
+    .SidebarResourceEditor__delete {
+        grid-area: 1 / 3 / 3;
+    }
+}

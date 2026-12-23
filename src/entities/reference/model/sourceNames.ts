@@ -1,25 +1,10 @@
-import sources from "../../../../database/sources.json" with { type: "json" };
-
-const CUSTOM_SOURCE_NAMES: Record<string, string> = {
-	CUSTOM: "Custom creatures",
-};
-
-const sourceEntries: Array<[string, string]> = [
-	...sources.map(
-		(entry): [string, string] => [
-			String(entry.source || "").toUpperCase(),
-			String(entry.name || "").trim(),
-		],
-	),
-	...Object.entries(CUSTOM_SOURCE_NAMES),
-].filter(([source, name]) => Boolean(source && name));
-
-const SOURCE_NAME_BY_CODE = new Map<string, string>(sourceEntries);
+import { lookupSource } from "../../../shared/lib/index.js";
 
 export function getSourceFullName(source: unknown): string {
 	const normalized = String(source || "").trim();
 	if (!normalized) return "";
-	return SOURCE_NAME_BY_CODE.get(normalized.toUpperCase()) || normalized;
+	if (normalized.toUpperCase() === "CUSTOM") return "Custom creatures";
+	return lookupSource(normalized)?.name.trim() || normalized;
 }
 
 export interface SourceLabelOptions {

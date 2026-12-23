@@ -79,7 +79,7 @@ export function AiModelPicker({
 	return (
 		<label className="AiAssistantPanel__modelPicker">
 			<Select
-				groups={getAiModelGroups()}
+				groups={getAiModelGroups(aiModels)}
 				dropdownMinWidth={265}
 				className={classNames("AiAssistantPanel__modelSelect", {
 					is_disabled: disabled,
@@ -89,7 +89,7 @@ export function AiModelPicker({
 				value={selectedModel}
 				onChange={(event) => {
 					if (disabled) return;
-					rememberAiModel(event.target.value);
+					rememberAiModel(event.target.value, aiModels.find(item => item.name === event.target.value)?.category);
 					setSelectedModel(event.target.value);
 				}}
 			>
