@@ -206,13 +206,111 @@ function buildGoblinBossParticipant(
 	};
 }
 
+const BURNING_HANDS_SPELL: Record<string, unknown> = {
+	name: "Burning Hands",
+	source: "PHB",
+	level: 1,
+	school: "V",
+	time: [{ number: 1, unit: "action" }],
+	range: {
+		type: "cone",
+		distance: { type: "feet", amount: 15 },
+	},
+	components: { v: true, s: true },
+	duration: [{ type: "instant" }],
+	entries: [
+		"As you hold your hands with thumbs touching and fingers spread, a thin sheet of flames shoots forth from your outstretched fingertips. Each creature in a 15-foot cone must make a Dexterity saving throw. A creature takes {@damage 3d6} fire damage on a failed save, or half as much damage on a successful one.",
+		"The fire ignites any flammable objects in the area that aren't being worn or carried.",
+	],
+	entriesHigherLevel: [
+		{
+			type: "entries",
+			name: "At Higher Levels",
+			entries: [
+				"When you cast this spell using a spell slot of 2nd level or higher, the damage increases by {@scaledamage 3d6|1-9|1d6} for each slot level above 1st.",
+			],
+		},
+	],
+	classes: ["Sorcerer", "Wizard"],
+};
+
+function buildGoblinShamanParticipant(
+	name: string,
+	instanceId: string,
+): Record<string, unknown> {
+	return {
+		name,
+		source: "CUSTOM",
+		_localOverride: true,
+		size: ["S"],
+		type: { type: "humanoid", tags: ["goblinoid"] },
+		alignment: ["N", "E"],
+		ac: [{ ac: 13, from: ["{@item hide armor|phb}"] }],
+		hp: { average: 14, formula: "4d6" },
+		speed: { walk: 30 },
+		str: 8,
+		dex: 12,
+		con: 12,
+		int: 10,
+		wis: 14,
+		cha: 10,
+		senses: ["darkvision 60 ft."],
+		passive: 12,
+		languages: ["Common", "Goblin"],
+		cr: "1/2",
+		trait: [
+			{
+				name: "Nimble Escape",
+				entries: [
+					"The goblin can take the {@action Disengage} or {@action Hide} action as a bonus action on each of its turns.",
+				],
+			},
+		],
+		action: [
+			{
+				name: "Quarterstaff",
+				entries: [
+					"{@atk mw} {@hit 1} to hit, reach 5 ft., one target. {@h}2 ({@damage 1d6 - 1}) bludgeoning damage, or 3 ({@damage 1d8 - 1}) bludgeoning damage if used with two hands.",
+				],
+			},
+		],
+		spellcasting: [
+			{
+				name: "Spellcasting",
+				type: "spellcasting",
+				headerEntries: [
+					"The shaman casts one of the following spells, using Wisdom as the spellcasting ability (spell save {@dc 12}, {@hit 4} to hit with spell attacks):",
+				],
+				daily: {
+					"2e": ["{@spell Burning Hands|PHB}"],
+				},
+				ability: "wis",
+				displayAs: "action",
+			},
+		],
+		instanceId,
+		currentHp: 14,
+		hit_points: 14,
+		armor_class: 13,
+		encounterConditions: [],
+	};
+}
+
 function buildHeroParticipant(
 	hero: ReturnType<typeof buildPerson>,
 	hitPoints: number,
 	armorClass: number,
 	instanceId: string,
+	createId: () => string,
 ): Record<string, unknown> {
+	const heroFields: Record<string, unknown> = { ...hero };
+	delete heroFields.id;
+	const notes = Array.isArray(hero.notes)
+		? hero.notes.map((note) => ({ ...note, id: createId() }))
+		: [];
 	return {
+		...heroFields,
+		notes,
 		name: `${hero.firstName} ${hero.lastName}`.trim(),
 		participantType: "character",
 		originalCharacterId: hero.id,
@@ -246,19 +344,91 @@ export function buildDemoCampaignBundle({
 	);
 
 	const encounterId = createId();
+	const shamanInstanceId = instanceId(6);
 	const encounter = {
 		id: encounterId,
 		name: content.encounter.name,
 		monsters: [
-			buildHeroParticipant(characters[0], 12, 16, instanceId(1)),
-			buildHeroParticipant(characters[1], 7, 12, instanceId(2)),
+			buildHeroParticipant(characters[0], 12, 16, instanceId(1), createId),
+			buildHeroParticipant(characters[1], 7, 12, instanceId(2), createId),
 			buildGoblinParticipant(content.encounter.goblinName, instanceId(3)),
 			buildGoblinParticipant(content.encounter.goblinName, instanceId(4)),
 			buildGoblinBossParticipant(
 				content.encounter.goblinBossName,
 				instanceId(5),
 			),
+			buildGoblinShamanParticipant(
+				content.encounter.shamanName,
+				shamanInstanceId,
+			),
 		],
+		dmBoard: {
+			cols: 4,
+			rows: 2,
+			custom: false,
+			dc: 11,
+			round: 1,
+			active: "p1",
+			phases: [
+				{ id: "p1", name: "Players I" },
+				{ id: "dm", name: "DM Phase" },
+				{ id: "p2", name: "Players II" },
+			],
+			tiles: [
+				{
+					id: "tracker",
+					kind: "tracker",
+					name: "Participants",
+					x: 0,
+					y: 0,
+					w: 1,
+					h: 2,
+				},
+				{
+					id: "live:goblin|mm",
+					kind: "live",
+					name: "goblin|mm",
+					x: 1,
+					y: 0,
+					w: 1,
+					h: 1,
+				},
+				{
+					id: "live:goblin boss|mm",
+					kind: "live",
+					name: "goblin boss|mm",
+					x: 2,
+					y: 0,
+					w: 1,
+					h: 1,
+				},
+				{
+					id: `live:local:${shamanInstanceId}`,
+					kind: "live",
+					name: `local:${shamanInstanceId}`,
+					x: 3,
+					y: 0,
+					w: 1,
+					h: 1,
+				},
+				{
+					id: createId(),
+					kind: "spells",
+					name: String(BURNING_HANDS_SPELL.name),
+					x: 1,
+					y: 1,
+					w: 1,
+					h: 1,
+					data: BURNING_HANDS_SPELL,
+				},
+			],
+			hidden: [],
+			ac: {},
+			resources: {},
+			sidebar: true,
+			locked: false,
+			single: false,
+		},
 	};
 
 	const scenes = content.session.scenes.map((scene) => ({

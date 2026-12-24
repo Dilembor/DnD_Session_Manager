@@ -47,6 +47,7 @@ export interface DemoCampaignContent {
 		name: string;
 		goblinName: string;
 		goblinBossName: string;
+		shamanName: string;
 		heroNames: [string, string];
 	};
 }
@@ -220,6 +221,7 @@ function buildEnglishContent(): DemoCampaignContent {
 			name: "Goblin ambush",
 			goblinName: "Goblin",
 			goblinBossName: "Goblin Boss",
+			shamanName: "Ashfang Shaman",
 			heroNames: [`${n.hero1}`, `${n.hero2}`],
 		},
 	};
@@ -370,6 +372,7 @@ function buildUkrainianContent(): DemoCampaignContent {
 			name: "Гоблінська засідка",
 			goblinName: "Гоблін",
 			goblinBossName: "Ватажок гоблінів",
+			shamanName: "Шаман Попелястого Ікла",
 			heroNames: [`${n.hero1}`, `${n.hero2}`],
 		},
 	};
