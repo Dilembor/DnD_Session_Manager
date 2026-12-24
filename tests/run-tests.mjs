@@ -6466,7 +6466,7 @@ await run(
 				"gridMonsters={gridMonsters}",
 				"gridColumns={effectiveGridColumns}",
 				"selectedInstance={view.selectedInstance}",
-				"selectedGridInstanceId={selectedGridInstanceId}",
+				"selectedGridInstanceId={groupInitiative ? null : selectedGridInstanceId}",
 				"focusedMonsterId={focusedMonsterId}",
 				"campaignSlug={campaign.slug}",
 				"getParticipantInstanceId={getParticipantInstanceId}",
@@ -6546,6 +6546,16 @@ await run(
 			runtimeEntrySource,
 			typeEntrySource,
 		} = await getEncounterPrivateComponentSources("EncounterMonsterRow");
+		assertSourceTokensInOrder(
+			await (await import("node:fs/promises")).readFile(new URL("../src/pages/encounter/model/useHpWheel.ts", import.meta.url), "utf8"),
+			[
+				"document.activeElement !== input",
+				"resolveEncounterHpInputValue(input.value, currentHp)",
+				'input.addEventListener("wheel", handleWheel, { passive: false })',
+				'input.removeEventListener("wheel", handleWheel)',
+			],
+			"Encounter HP wheel",
+		);
 		assertEncounterPrivateComponentBoundary({
 			componentName: "EncounterMonsterRow",
 			encounterSource,
@@ -6580,7 +6590,7 @@ await run(
 				"monster={monster}",
 				"isDragging={isDragging}",
 				"hpDrafts={hpEditing.drafts}",
-				"selectedInstanceId={selectedParticipantId}",
+				"selectedInstanceId={board.custom ? undefined : selectedParticipantId}",
 				"view={view}",
 				"onSelect={monsterInteractions.select}",
 				"onHpChange={hpEditing.onChange}",
@@ -6599,7 +6609,7 @@ await run(
 				"getEncounterCharacterDisplayName,",
 				"hasMonsterHpFormula,",
 				"isEncounterCharacterParticipant,",
-				'getEncounterMonsterRowStats, resolveEncounterHpInputValue',
+				'import { getEncounterMonsterRowStats }',
 				"type EncounterMonsterRowView = Pick<",
 				'| "getHpColor"',
 				'| "updateMonsterMaxHp"',
@@ -6615,12 +6625,9 @@ await run(
 				"<EncounterCurrentHpInput",
 				"maxHp={rowStats.maxHp}",
 				"<EncounterMaxHpInput",
-				'{lang.t("AC")} {rowStats.ac}',
+				'aria-label={lang.t("Armor class")}', 'placeholder={String(rowStats.ac)}',
 				"function EncounterCurrentHpInput({",
-				"document.activeElement !== input",
-				"resolveEncounterHpInputValue(input.value, monster.currentHp)",
-				'input.addEventListener("wheel", handleWheel, { passive: false })',
-				'input.removeEventListener("wheel", handleWheel)',
+				"useHpWheel(instanceId, monster.currentHp, onHpChange)",
 				'type="text"',
 				"getEncounterHpInputDisplay(hpDrafts[instanceId], monster.currentHp)",
 				"onChange={(event) => onHpChange(instanceId, event.target.value)}",
@@ -6628,7 +6635,8 @@ await run(
 				'event.key === "Enter"',
 				"event.currentTarget.blur()",
 				"event.currentTarget.select()",
-				"event.stopPropagation(); event.currentTarget.select();",
+				"event.stopPropagation();",
+				"event.currentTarget.select();",
 				'"EncounterMonsterRow__hpInput"',
 				"view.getHpColor(toEncounterStatNumber(monster.currentHp), toEncounterStatNumber(maxHp))",
 				"function EncounterMaxHpInput({",
@@ -6658,8 +6666,8 @@ await run(
 				"is_dragging: isDragging",
 				"onClick={() => onSelect(monster)}",
 				"renderMentionText(displayName)",
-				'{lang.t("Player")}',
 				"<EncounterMonsterRowActions",
+				'{lang.t("Player")}',
 			],
 			"Encounter private monster-row presentation",
 		);
@@ -6695,7 +6703,6 @@ await run(
 				"const headerActionsRef = useRef<HTMLDivElement | null>(null);",
 				"const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);",
 				"useEncounterHeaderDismissal(isHeaderActionsOpen, headerActionsRef, () => setIsHeaderActionsOpen(false));",
-				"const displaySettings = useEncounterDisplaySettings({ patchUiSettings });",
 				"<EncounterHeader",
 				"view={view}",
 				"displayMode={effectiveDisplayMode}",
@@ -7411,11 +7418,12 @@ await run(
 			"export function useEncounterGridFocus(",
 			"const gridItemRefs = useRef(new Map<string, HTMLDivElement>());",
 			"representativeByInstanceId.get(instanceId) || instanceId;",
-			'node.scrollIntoView({ behavior: "auto", block: "center" });',
+			"setFocusedMonsterId(representativeId);",
 			"if (focusTimeoutRef.current) {",
 			"clearTimeout(focusTimeoutRef.current);",
 			"}, 1800);",
 		], "Encounter page-model grid focus");
+		assert.doesNotMatch(focusSource, /scrollIntoView/);
 		assert.doesNotMatch(focusSource, /useEncounterView|useEncounterPageRuntime|campaignApi|bestiaryApi|aiApi|app\/model|shared\/model/);
 	},
 );
@@ -7496,31 +7504,108 @@ await run("Phase 207 isolates Encounter character modal in page model", async ()
 	assertSourceTokensInOrder(hook, ["export function useEncounterCharacterModal", "onUpdate(instanceId, nextCharacter);", 'participantType: "character"', "instanceId", "return { value, open, close, getOnChange }"], "Encounter page-model character modal");
 });
 
-await run("Phase 208 isolates Encounter display settings in page model", async () => {
-	const [page, hook, entry, types] = await Promise.all([
-		getEncounterPageCompositionSource(),
-		fs.readFile("src/pages/encounter/model/useEncounterDisplaySettings.ts", "utf8"),
-		fs.readFile("src/pages/encounter/index.js", "utf8"),
-		fs.readFile("src/pages/encounter/index.d.ts", "utf8"),
-	]);
-	assert.match(page, /import \{ useEncounterDisplaySettings \} from "\.\/useEncounterDisplaySettings\.ts";/);
-	assert.doesNotMatch(page, /const updateEncounterViewMode|const updateEncounterGridColumns|api\.updateSettings\(\{ encounter(?:ViewMode|GridColumns)/);
-	assert.doesNotMatch(`${entry}\n${types}`, /useEncounterDisplaySettings/);
-	assertSourceTokensInOrder(page, [
-		"const displaySettings = useEncounterDisplaySettings({ patchUiSettings });",
-		"onDisplayMode={displaySettings.updateViewMode}",
-		"onGridColumns={displaySettings.updateGridColumns}",
-	], "Encounter raw display-settings composition");
-	assertSourceTokensInOrder(hook, [
-		"export function useEncounterDisplaySettings",
-		'const nextMode = mode === "grid" ? "grid" : "single";',
-		"patchUiSettings({ encounterViewMode: nextMode });",
-		"settingsApi.updateSettings({ encounterViewMode: nextMode }).catch",
-		"const nextColumns = Math.min(4, Math.max(1, Number(columns) || 2));",
-		"patchUiSettings({ encounterGridColumns: nextColumns });",
-		"settingsApi.updateSettings({ encounterGridColumns: nextColumns }).catch",
-	], "Encounter page-model display settings");
-	assert.doesNotMatch(hook, /useEncounterView|useEncounterPageRuntime|app\/model|shared\/model/);
+await run("DM screen resolves spent recharge dice per creature and per group", async () => {
+	const { initial, resources, rechargeTargets, applyRecharge } = await import("../src/pages/encounter/model/board.ts");
+	const a = { instanceId: "a", action: [{ name: "Void Warp {@recharge 5}" }] };
+	const b = { instanceId: "b", bonus: [{ name: "Flame {@recharge}" }] };
+	const spent = (m) => resources(m).map((r) => ({ ...r, left: 0 }));
+	const board = { ...initial, resources: { a: spent(a), b: spent(b) } };
+	assert.equal(resources(a, board.resources.a).length, 1);
+	assert.deepEqual(resources(a, [], ["Void Warp"]), []);
+	assert.equal(rechargeTargets(board, [a, b], "a").length, 1);
+	const group = rechargeTargets(board, [a, b], null);
+	assert.deepEqual(group.map((r) => [r.name, r.threshold]), [["Void Warp", 5], ["Flame", 6]]);
+	const next = applyRecharge(board, group, [5, 5]);
+	assert.equal(board.resources.a[0].left, 0);
+	assert.equal(next.resources.a[0].left, 1);
+	assert.deepEqual(rechargeTargets(next, [a, b], null), [group[1]]);
+});
+
+await run("DM screen respects custom phase resets, player initiative and occupied cells", async () => {
+	const { initial, activate, participantPhase, planTileChange, place } = await import("../src/pages/encounter/model/board.ts");
+	const board = place(initial, [{ name: "A" }, { name: "B" }]);
+	board.resources = { a: [{ reset: "Phase", phaseId: "lava", max: 2, left: 0 }] };
+	assert.equal(activate(board, "dm").resources.a[0].left, 0);
+	assert.equal(activate(board, "lava", 1, false).resources.a[0].left, 0);
+	assert.equal(activate(board, "lava").resources.a[0].left, 2);
+	assert.deepEqual([12, 11, null].map((initiative) =>
+		participantPhase({ participantType: "character", initiative }, 12)), ["p1", "p2", null]);
+	const [first, second] = board.tiles;
+	assert.equal(planTileChange(board, first, { ...first, w: 2 }, false).valid, false);
+	const swap = planTileChange(board, first, { ...first, x: second.x }, true);
+	assert.equal(swap.valid, true);
+	assert.equal(swap.preview.length, 2);
+});
+
+await run("Board uses the hovered tile and skips empty player groups in both directions", async () => {
+	const { initial, emptyPlayerPhase, step, tileAtPointer } = await import("../src/pages/encounter/model/board.ts");
+	const player = initiative => ({ participantType: "character", initiative });
+	assert.equal(emptyPlayerPhase([player(12), player(15)], 12), "p2");
+	assert.equal(emptyPlayerPhase([player(11)], 12), "p1");
+	assert.equal(emptyPlayerPhase([player(11), player(12)], 12), null);
+	assert.equal(step({ ...initial, active: "dm" }, 1, "p2").active, "p1");
+	assert.equal(step({ ...initial, active: "p1", round: 2 }, -1, "p2").active, "dm");
+	const tile = { id: "a", x: 3, y: 1, w: 1, h: 1 };
+	const board = { ...initial, tiles: [tile, { id: "b", x: 0, y: 0, w: 2, h: 2 }] };
+	const tall = { ...tile, y: 0, h: 2 };
+	assert.deepEqual(tileAtPointer(board, tall, 2, 0, true), { ...tall, x: 2, w: 2 });
+	assert.deepEqual(tileAtPointer(board, tile, 1, 1, false), { ...tile, x: 0, y: 0 });
+	assert.deepEqual(tileAtPointer(board, tile, 2, 0, true), { ...tile, x: 2, y: 0, w: 2, h: 2 });
+});
+
+await run("DM screen keeps copies independent and advances optional phases", async () => {
+	const { initial, place, step, resources, fits } = await import("../src/pages/encounter/model/board.ts");
+	const goblin = { name: "Goblin", legendary: [{}], trait: [{ name: "Legendary Resistance (3/Day)" }] };
+	const b = place(initial, [goblin, { ...goblin, name: "Goblin #2" }]);
+	assert.equal(b.tiles.length, 2);
+	assert.equal(b.tiles[0].kind, "tracker");
+	assert.equal(b.tiles[0].x, 0);
+	assert.equal(b.tiles[0].y, 0);
+	assert.equal(b.tiles[0].h, b.rows);
+	assert.equal(b.tiles.filter((t) => t.kind === "live").length, 1);
+	assert.equal(b.cols * b.rows, 8);
+	assert.equal(fits(b, { ...b.tiles[0], id: "second" }), false);
+	b.resources = { a: resources(goblin), b: resources(goblin) };
+	b.resources.a[0].left = 0;
+	b.resources.a[1].left = 1;
+	assert.equal(b.resources.b[0].left, 3);
+	b.phases = [...initial.phases, { id: "lava", name: "Volcano", start: 2, every: 0 }];
+	const dm = step(b, 1);
+	assert.equal(dm.active, "dm");
+	assert.deepEqual(
+		dm.resources.a.map((x) => x.left),
+		[3, 1],
+	);
+	const second = step(step(dm, 1), 1);
+	assert.equal(second.round, 2);
+	assert.equal(second.active, "p1");
+	const lava = step(step(step(second, 1), 1), 1);
+	assert.equal(lava.active, "lava");
+	assert.equal(step(lava, -1).active, "p2");
+	assert.equal(step(lava, 1).round, 3);
+	const saved = {
+		monsters: [{ name: "Goblin", instanceId: "a" }],
+		dmBoard: { ...b, ac: { a: 16, b: 13 } },
+		currentTurnId: "a",
+		round: 3,
+	};
+	const options = { invalidFileMessage: "Invalid board", missingMonstersMessage: "No participants" };
+	const restored = parseEncounterImport(JSON.stringify(saved), { name: "Test", monsters: [] }, options);
+	const id = restored.monsters[0].instanceId;
+	assert.deepEqual(restored.dmBoard.ac, { [id]: 16 });
+	assert.deepEqual(restored.dmBoard.resources, { [id]: JSON.parse(JSON.stringify(b.resources.a)) });
+	assert.equal(restored.currentTurnId, id);
+	assert.equal(restored.round, 3);
+	saved.dmBoard.cols = 0;
+	assert.throws(() => parseEncounterImport(JSON.stringify(saved), restored, options), /Invalid board/);
+});
+await run("Encounter display settings belong to the DM screen of the current fight", async () => {
+	const board = await fs.readFile("src/pages/encounter/ui/components/BoardView.tsx", "utf8");
+	const page = await getEncounterPageCompositionSource();
+	assert.doesNotMatch(page + board, /useEncounterDisplaySettings|settingsApi\.updateSettings|patchUiSettings/);
+	assert.match(page, /view\.encounter\?\.dmBoard/);
+	assert.match(board, /patch\(\{ single: mode === "single" \}\)/);
+	assert.match(board, /patch\(resizeBoard\(b, cols, rows\)\)/);
 });
 
 await run("Phase 209 isolates Encounter monster field editing in page model", async () => {
@@ -8075,7 +8160,6 @@ await run(
 				"const headerActionsRef = useRef<HTMLDivElement | null>(null);",
 				"const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);",
 				"useEncounterHeaderDismissal(isHeaderActionsOpen, headerActionsRef, () => setIsHeaderActionsOpen(false));",
-				"const displaySettings = useEncounterDisplaySettings({ patchUiSettings });",
 				"<EncounterHeader",
 				"isActionsOpen={isHeaderActionsOpen}",
 				"actionsRef={headerActionsRef}",
@@ -8099,7 +8183,7 @@ await run(
 				'import type { ReactNode, RefObject } from "react";',
 				'import type { EncounterViewModel } from "../../model/contracts.ts";',
 				'import { classNames, lang } from "../../../../shared/lib/index.js";',
-				'import { Button, Tooltip } from "../../../../shared/ui/index.js";',
+				'import { Button, Switch, Tooltip, Select } from "../../../../shared/ui/index.js";',
 				'type EncounterDisplayMode = "grid" | "single";',
 				"type EncounterHeaderActionsView = Pick<",
 				'| "encounter"',
@@ -8126,12 +8210,14 @@ await run(
 				'icon="swords"',
 				'aria-label={lang.t("Combat encounters")}',
 				"{view.encounter?.monsters.length || 0}",
+				'"EncounterBoard__focusToggle"',
 				'icon="menu"',
 				'"EncounterView__headerActionsToggle"',
 				"onClick={onToggleActions}",
 				'"EncounterView__headerActionsMenu"',
 				"<EncounterViewModeControls",
 				"<EncounterGridColumnControls",
+				"layout.initiativeControl",
 				"<EncounterHistoryControls",
 				"<input",
 				'type="file"',
@@ -8148,11 +8234,11 @@ await run(
 				'onClick={() => onDisplayMode("single")}',
 				'variant={displayMode === "grid" ? "primary" : "ghost"}',
 				'onClick={() => onDisplayMode("grid")}',
-				"disabled={displayedMonsterCount === 1}",
 				"function EncounterGridColumnControls({",
 				'if (displayMode !== "grid") return null;',
-				'"EncounterView__gridColumnsSwitch"',
-				"[1, 2, 3, 4].map((columns) => (",
+				'"EncounterBoard__layout"',
+ "<Select",
+ "Array.from({ length: index ? MAX_BOARD_ROWS : MAX_BOARD_COLS }, (_, i) => i + 1).map(",
 				"function EncounterHistoryControls({",
 				"disabled={!view.canUndo || view.isSaving || view.isHistoryRestoring}",
 				"title={view.undoLabel}",
@@ -9599,6 +9685,12 @@ await run(
 				uses: 1,
 			},
 			{
+				path: "src/pages/encounter/ui/components/BoardView.tsx",
+				symbol: "EncounterNote",
+				anchor: "const tabs:",
+				uses: 1,
+			},
+			{
 				path: "src/pages/session/ui/components/SessionNoteCard.tsx",
 				symbol: "SessionNoteCard",
 				anchor: "export default SessionNoteCard;",
@@ -10072,6 +10164,7 @@ await run(
 				"src/pages/campaign/ui/components/CampaignGraphDetails.tsx",
 				"src/pages/campaign/ui/components/CampaignNotesSection.tsx",
 				"src/pages/campaign/ui/components/CampaignOverview.tsx",
+				"src/pages/encounter/ui/components/BoardView.tsx",
 				"src/pages/encounter/ui/components/EncounterHeader.tsx",
 				"src/pages/encounter/ui/components/EncounterMonsterRow.tsx",
 				"src/pages/session/ui/components/SceneCardHeader.tsx",
@@ -10722,7 +10815,6 @@ await run(
 				"const view = useEncounterView();",
 				"const participantEditing = useEncounterPageParticipantEditing({",
 				"useEncounterRequestCleanup(displayProjection.focusTimeoutRef, aiEditControllerRef);",
-				"const displaySettings = useEncounterDisplaySettings({ patchUiSettings });",
 				"} = useEncounterMonsterAiWorkflows({",
 				"const monsterInteractions = useEncounterMonsterInteractions({",
 				"renderContext: getEncounterRenderContext(view, campaign, sessionId),",
@@ -10797,7 +10889,6 @@ await run(
 				"const aiEditor = useEncounterMonsterAiEditor();",
 				"useEncounterRequestCleanup(displayProjection.focusTimeoutRef, aiEditControllerRef);",
 				"useEncounterAiModelLoading({",
-				"const displaySettings = useEncounterDisplaySettings({ patchUiSettings });",
 				"const {",
 				"} = useEncounterMonsterAiWorkflows({",
 				"const monsterInteractions = useEncounterMonsterInteractions({",
@@ -18646,8 +18737,6 @@ await run(
 			"activeSessionFileName: string | null;",
 			"currentLanguage: string;",
 			"diceRolledResult: EncounterPageDiceResult | null;",
-			"encounterGridColumns: unknown;",
-			"encounterViewMode: unknown;",
 			"refreshEntities(): void;",
 			"requestCampaignReload(): void;",
 			"setActiveEncounter(encounter: unknown): void;",
@@ -18659,7 +18748,6 @@ await run(
 			runtimeSource,
 			/navigateToSession\(\s*campaignSlug: string,\s*sessionFileName: string\s*\): void;/,
 		);
-		assert.match(runtimeSource, /\bpatchUiSettings\(/);
 		assert.match(runtimeSource, /\brequestDiceRoll\(/);
 		assert.match(runtimeSource, /\brequestPrompt\(/);
 		assert.match(runtimeSource, /\bshowMessage\(/);
@@ -18717,9 +18805,6 @@ await run(
 		assert.match(pageSource, /\buseEncounterPageRuntime\(\)/);
 		for (const runtimeMember of [
 			"currentLanguage",
-			"encounterGridColumns",
-			"encounterViewMode",
-			"patchUiSettings",
 			"refreshEntities",
 			"showMessage",
 		]) {
@@ -18734,14 +18819,11 @@ await run(
 			"state.dice.rolledResult",
 			"state.ui.theme",
 			"state.localization.language",
-			"state.ui.encounterViewMode",
-			"state.ui.encounterGridColumns",
 			"setActiveSessionAction",
 			"setActiveEncounterAction",
 			"requestCampaignsReloadAction",
 			"requestDiceRollAction",
 			"refreshEntitiesAction",
-			"setUiSettingsAction",
 			"dispatch(alert(message));",
 			"dispatch(prompt(copy))",
 			"const runtime = useMemo<EncounterPageRuntime>",
@@ -30378,7 +30460,7 @@ await run("AI operation schema preserves ordered malformed and scope errors", ()
 			{
 				path: "operations[0].entity",
 				message:
-					"must be one of: campaign, session, character, characters, npc, npcs, location, locations, faction, factions, scene, scenes, encounter, encounters, encounter-creature, monster, custom-monster, customMonster",
+					"must be one of: campaign, session, character, characters, npc, npcs, location, locations, faction, factions, scene, scenes, encounter, encounters, encounter-creature, encounter-board, encounter-phase, encounter-tile, encounter-tracker, encounter-combat-state, monster, custom-monster, customMonster",
 			},
 			{
 				path: "operations[0].scope",
@@ -74928,6 +75010,11 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 		update_encounter: { id: "encounter", patch: { name: "Нова назва бою" } },
 		delete_encounter: { id: "encounter" },
 		update_encounter_creature: { id: "instance", encounterId: "encounter", stats: { name: "Новий вартовий", hp: { average: 20 } } },
+		configure_encounter_board: { encounterId: "encounter", settings: { cols: 4, rows: 3, groupInitiative: true, dc: 14 } },
+		manage_encounter_phase: { encounterId: "encounter", action: "add", phaseId: "matrix-phase", name: "Хвиля лави", start: 2, every: 1 },
+		manage_encounter_tile: { encounterId: "encounter", action: "add", kind: "notes", title: "Тактика", text: "Тримати дистанцію" },
+		manage_encounter_tracker: { encounterId: "encounter", action: "add", participantId: "instance", trackerName: "Заряди", max: 2 },
+		update_encounter_combat_state: { encounterId: "encounter", round: 2, currentTurnId: "instance", participants: [{ participantId: "instance", hpDelta: -3, addConditions: ["Prone"] }] },
 		create_character: { data: { firstName: "Новий герой" } },
 		update_character: { id: "character", patch: { motivation: "Ціль героя" } },
 		delete_character: { id: "character" },
@@ -77869,7 +77956,8 @@ await run(
 					newSession.data.encounters[0].id,
 				);
 				assert.equal(newSession.data.scenes[0].notes.length, 1);
-				assert.equal(newSession.data.encounters[0].monsters.length, 2);
+				assert.equal(newSession.data.encounters[0].monsters.length, 3);
+				assert.equal(newSession.data.encounters[0].monsters[2].participantType, "character");
 				assert.equal(newSession.data.encounters[0].monsters[0].name, "Skeleton");
 				assert.equal(
 					newSession.data.encounters[0].monsters[1].name,
@@ -77878,6 +77966,7 @@ await run(
 
 				const chars = await storage.listEntities(slug, "characters");
 				assert.equal(chars.length, 1);
+				assert.equal(newSession.data.encounters[0].monsters[2].originalCharacterId, chars[0].id);
 				assert.equal(chars[0].firstName, "Торін");
 
 				const campLocs = await storage.listEntities(slug, "locations");
@@ -78073,10 +78162,12 @@ await run(
 				assert.equal(createdSession.data.locations.length, 1);
 				assert.equal(createdSession.data.scenes.length, 1);
 				assert.equal(createdSession.data.encounters.length, 1);
-				assert.equal(createdSession.data.encounters[0].monsters.length, 2);
+				assert.equal(createdSession.data.encounters[0].monsters.length, 3);
+				assert.equal(createdSession.data.encounters[0].monsters[2].participantType, "character");
 
 				const charsAfterApply = await storage.listEntities(slug, "characters");
 				assert.equal(charsAfterApply.length, 1);
+				assert.equal(createdSession.data.encounters[0].monsters[2].originalCharacterId, charsAfterApply[0].id);
 				assert.equal(charsAfterApply[0].firstName, "Ліра");
 
 				const existingAfterApply = await storage.readSession(slug, "existing.json");
@@ -84294,6 +84385,256 @@ await run("OpenAI-compatible discovery, JSON, fragmented SSE and cancellation", 
 await run("Concurrent session and bestiary changes preserve other edits", async () => {
 	const { testConcurrentEdits } = await import("./concurrent-edits.mjs");
 	await testConcurrentEdits(storage);
+});
+
+await run("Shared encounter board mutators enforce geometry, system phases, and trackers", async () => {
+	const {
+		initial,
+		normalizeBoardState,
+		findFreeCell,
+		resizeBoard,
+		configureBoard,
+		upsertPhase,
+		mutateTile,
+		mutateTracker,
+	} = await import("../shared/encounterBoard.ts");
+	const goblin = { instanceId: "g1", name: "Goblin", trait: [{ name: "Nimble Escape" }] };
+	let board = normalizeBoardState({ ...initial, tiles: [] }, []);
+	assert.deepEqual(findFreeCell(board, 1, 2, board.tiles, true), { x: 0, y: 0 });
+	board = mutateTile(board, { action: "add", kind: "tracker" });
+	assert.equal(board.tiles[0].x, 0);
+	assert.equal(board.tiles[0].y, 0);
+	assert.equal(board.tiles[0].h, board.rows);
+	board = resizeBoard(board, 4, 3);
+	assert.equal(board.rows, 3);
+	assert.equal(board.tiles[0].h, 3);
+	assert.equal(resizeBoard(board, 10, 3).cols, 10);
+	assert.throws(() => resizeBoard(board, 13, 3));
+	board = configureBoard(board, { groupInitiative: true, dc: 14, round: 2 });
+	assert.equal(board.custom, true);
+	assert.equal(board.dc, 14);
+	assert.equal(board.manualDC, true);
+	assert.equal(board.round, 2);
+	assert.throws(() => upsertPhase(board, { action: "delete", phaseId: "dm" }), /System phase/);
+	assert.throws(() => upsertPhase(board, { action: "update", phaseId: "p1", name: "X" }), /System phase/);
+	board = upsertPhase(board, { action: "add", phaseId: "lava", name: "Lava Wave", start: 2, every: 1 });
+	board = mutateTracker(board, goblin, "g1", {
+		action: "add",
+		trackerName: "Heat Shield",
+		max: 2,
+		reset: "Phase",
+		phaseId: "lava",
+	});
+	board = mutateTracker(board, goblin, "g1", {
+		action: "adjust",
+		trackerName: "Heat Shield",
+		delta: -5,
+	});
+	assert.equal(board.resources.g1[0].left, 0);
+	board = upsertPhase(board, { action: "delete", phaseId: "lava" });
+	assert.equal(board.resources.g1[0].reset, "Manual");
+	assert.equal(board.resources.g1[0].phaseId, undefined);
+	assert.throws(
+		() => mutateTile(board, { action: "add", kind: "notes", text: "Bad", x: 0, y: 0, w: 1, h: 1 }),
+		/overlaps/,
+	);
+	board = mutateTile(board, { action: "add", kind: "notes", title: "Tactics", text: "Stay behind cover" });
+	assert.equal(board.tiles.some((t) => t.kind === "notes" && t.x === 1 && t.y === 0), true);
+	board = mutateTracker(board, goblin, "g1", { action: "remove", trackerName: "Heat Shield" });
+	assert.equal(board.resources.g1.length, 0);
+});
+
+await run("AI chat tool contracts validate encounter board, phase, tile, tracker, and combat state tools", async () => {
+	const { getChatToolDeclarations, resolveChatToolCall } = await import(
+		"../server/modules/ai/domain/chatToolContracts.ts"
+	);
+	const { buildChatSystemInstruction } = await import(
+		"../server/modules/ai/application/chatPromptBuilder.ts"
+	);
+	const names = new Set(getChatToolDeclarations(false).map((d) => d.name));
+	for (const tool of [
+		"configure_encounter_board",
+		"manage_encounter_phase",
+		"manage_encounter_tile",
+		"manage_encounter_tracker",
+		"update_encounter_combat_state",
+	]) {
+		assert.equal(names.has(tool), true, `Missing tool ${tool}`);
+	}
+	const cfg = resolveChatToolCall({
+		name: "configure_encounter_board",
+		args: { encounterId: 12, settings: { cols: 4, rows: 3, groupInitiative: true, dc: 13 } },
+	});
+	assert.equal(cfg.operation.entity, "encounter-board");
+	assert.equal(cfg.operation.encounterId, "12");
+	assert.throws(
+		() => resolveChatToolCall({ name: "configure_encounter_board", args: { settings: { cols: 13 } } }),
+		/1 to 12/,
+	);
+	assert.throws(
+		() =>
+			resolveChatToolCall({
+				name: "manage_encounter_phase",
+				args: { action: "add", name: "Storm", description: "{@damage 2d6}" },
+			}),
+		/monster-only tag/,
+	);
+	assert.throws(
+		() => resolveChatToolCall({ name: "manage_encounter_tile", args: { action: "add", kind: "notes" } }),
+		/text is required/,
+	);
+	assert.throws(
+		() =>
+			resolveChatToolCall({
+				name: "manage_encounter_tracker",
+				args: { action: "add", trackerName: "Shield", max: 2, reset: "Phase" },
+			}),
+		/phaseId is required/,
+	);
+	const combat = resolveChatToolCall({
+		name: "update_encounter_combat_state",
+		args: {
+			round: 2,
+			currentTurnId: "g1",
+			participants: [{ participantId: "g1", hpDelta: -5, addConditions: ["Prone"], acOverride: 16 }],
+		},
+	});
+	assert.equal(combat.operation.entity, "encounter-combat-state");
+	const toolPrompt = buildChatSystemInstruction({ useTools: true, commands: ["encounter"] });
+	const jsonPrompt = buildChatSystemInstruction({ useTools: false, commands: ["encounter"] });
+	assert.match(toolPrompt, /first column/i);
+	assert.match(jsonPrompt, /column 0/i);
+});
+
+await run("AI patch service applies board, phase, tile, tracker, and combat state operations", async () => {
+	const { applyAiOperations } = await import("../server/aiPatchService.ts");
+	await withTestSlug("ai-board-control-test", async (slug) => {
+		await storage.writeCampaign(slug, { id: slug, slug, name: "Board Test", notes: [] });
+		const sessionFileName = "session-1.json";
+		await storage.writeSession(slug, sessionFileName, {
+			id: "session-1",
+			name: "Session 1",
+			data: {
+				notes: [],
+				npcs: [],
+				locations: [],
+				scenes: [],
+				encounters: [
+					{
+						id: "enc-1",
+						name: "Bridge Fight",
+						round: 1,
+						monsters: [
+							{
+								instanceId: "g-1",
+								name: "Goblin #1",
+								hit_points: 10,
+								currentHp: 10,
+								initiative: 12,
+								encounterConditions: [],
+							},
+						],
+					},
+				],
+			},
+		});
+		for (const [overrides, permissions, message] of [
+			[{ encounterClientId: "missing" }, {}, /Unknown encounterClientId/],
+			[{ op: "delete" }, {}, /require update/],
+			[{}, { allowEncounters: false }, /Encounter changes are disabled/],
+		]) {
+			await assert.rejects(
+				applyAiOperations({
+					campaignSlug: slug,
+					sessionFile: sessionFileName,
+					encounterId: "enc-1",
+					permissions,
+					payload: {
+						version: 2,
+						operations: [{ op: "update", entity: "encounter-board", patch: { dc: 19 }, ...overrides }],
+					},
+				}),
+				message,
+			);
+		}
+		const result = await applyAiOperations({
+			campaignSlug: slug,
+			sessionFile: sessionFileName,
+			encounterId: "enc-1",
+			payload: {
+				version: 2,
+				operations: [
+					{
+						op: "update",
+						entity: "encounter-board",
+						encounterId: "enc-1",
+						patch: { cols: 4, rows: 3, groupInitiative: true, dc: 14 },
+					},
+					{
+						op: "update",
+						entity: "encounter-phase",
+						encounterId: "enc-1",
+						patch: { action: "add", phaseId: "bridge-collapse", name: "Bridge Collapse", start: 2, every: 1 },
+					},
+					{
+						op: "update",
+						entity: "encounter-tile",
+						encounterId: "enc-1",
+						patch: { action: "add", kind: "notes", title: "Hazard", text: "Planks crack on round 2." },
+					},
+					{
+						op: "update",
+						entity: "encounter-tracker",
+						encounterId: "enc-1",
+						patch: {
+							action: "add",
+							participantId: "g-1",
+							trackerName: "Smoke Bomb",
+							max: 2,
+							reset: "Phase",
+							phaseId: "bridge-collapse",
+						},
+					},
+					{
+						op: "update",
+						entity: "encounter-combat-state",
+						encounterId: "enc-1",
+						patch: {
+							round: 2,
+							currentTurnId: "g-1",
+							activePhaseId: "bridge-collapse",
+							advancePhase: true,
+							participants: [
+								{
+									participantId: "g-1",
+									hpDelta: -4,
+									addConditions: ["Prone"],
+									acOverride: 15,
+								},
+							],
+						},
+					},
+				],
+			},
+		});
+		assert.equal(result.warnings.length, 0, result.warnings.join("; "));
+		const updatedSession = await storage.readSession(slug, sessionFileName);
+		const enc = updatedSession.data.encounters[0];
+		assert.equal(enc.round, 2);
+		assert.equal(enc.currentTurnId, "g-1");
+		assert.equal(enc.monsters[0].currentHp, 6);
+		assert.deepEqual(enc.monsters[0].encounterConditions, ["Prone"]);
+		assert.equal(enc.dmBoard.cols, 4);
+		assert.equal(enc.dmBoard.rows, 3);
+		assert.equal(enc.dmBoard.custom, true);
+		assert.equal(enc.dmBoard.dc, 14);
+		assert.equal(enc.dmBoard.active, "bridge-collapse");
+		assert.equal(enc.dmBoard.ac["g-1"], 15);
+		assert.equal(enc.dmBoard.phases.some((p) => p.id === "bridge-collapse"), true);
+		assert.equal(enc.dmBoard.tiles.some((t) => t.kind === "tracker" && t.x === 0 && t.y === 0), true);
+		assert.equal(enc.dmBoard.tiles.some((t) => t.kind === "notes" && t.title === "Hazard"), true);
+		assert.equal(enc.dmBoard.resources["g-1"][0].name, "Smoke Bomb");
+	});
 });
 
 storage.close();

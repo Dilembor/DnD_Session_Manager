@@ -12,7 +12,7 @@
     "server": "npm run ensure:env && node --watch --watch-path=server --watch-path=.env server/server.ts",
     "client": "vite",
     "start:prod": "node server/server.ts",
-    "test": "node --experimental-specifier-resolution=node tests/run-tests.mjs",
+    "test": "node --experimental-specifier-resolution=node tests/run-tests.mjs && node tests/backup-library.mjs && node tests/drive-isolation.cjs && node tests/drive-versions.cjs && node tests/audit-regressions.mjs",
     "lint": "eslint . && npm run check:uk",
     "check:uk": "node scripts/check-ukrainian-encoding.mjs",
     "check:architecture": "fallow dead-code --boundary-violations --circular-deps --format json --quiet",

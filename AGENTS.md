@@ -34,6 +34,9 @@
 - `server/storage.ts` & `server/storage/*.ts` - SQLite storage facade, нормалізація шляхів зображень, кампанії, сесії, entities, image refs, imports/exports, isolated `withCampaignPreview`, AI history.
 - `server/modules/history` - durable campaign/application transaction journals, pending-operation recovery, conflict-aware undo/redo, and lifecycle tombstones. HTTP mutation tracking composes existing commands without moving domain persistence policy into routes.
 - `server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts` - canonical, retryable, non-destructive migration of legacy Bestiary AI history.
+- `server/modules/drive/` (`driveSync.ts`, `driveHistory.ts`, `driveDelta.ts`, `libraryData.ts`, `accountProtection.ts`, `types.ts`) - ESM TypeScript Google Drive sync, version history, conditional `If-Match`/`indexLock` writes, and protected local credentials (replacing legacy `.cjs` modules).
+- `server/modules/backups/libraryGate.ts` and `server/modules/backups/infrastructure/backupLibrary.ts` - exclusive library replacement gate (serializing full restores/imports/sync against concurrent writes even on client disconnect) and scheduled/safety/mirrored backup management.
+- `shared/encounterBoard.ts` - shared DM Screen encounter board geometry, system phases, trackers, validation, and card-key logic used by frontend, backend, and AI.
 - `server/routes/*.ts` - ESM TypeScript REST API (0 `.js` files under `server/`):
   - `campaigns.ts` - campaigns/entities/reorder/move/export.
   - `sessions.ts` - session CRUD/reorder.
@@ -47,7 +50,7 @@
 - `database/` - bundled D&D reference data (`bestiary`, `spells`, conditions, skills, senses, etc.).
 - `data/` - local user data. Treat as user-owned runtime data, not source code.
 - [DATA_STRUCTURES.md](DATA_STRUCTURES.md) maps the persisted files, record shapes, and references under `data/`.
-- `tests/run-tests.mjs` - Node-based regression suite.
+- `tests/run-tests.mjs` - Node-based regression suite; `npm test` runs `tests/run-tests.mjs`, `tests/backup-library.mjs`, `tests/drive-isolation.cjs`, `tests/drive-versions.cjs`, and `tests/audit-regressions.mjs`.
 - `scripts/` - local helper scripts for env, project run, encoding/performance checks, database update/bundling.
 
 ## Main Features
@@ -402,7 +405,7 @@
 ### Import, Export, Backups
 
 - What: full backup/archive, campaign archive, partial campaign archive, custom bestiary import/export.
-- Backend: `server/routes/backups.ts`, `server/storage.ts`.
+- Backend: `server/routes/backups.ts`, `server/storage.ts`, `server/modules/backups/` (scheduled/safety/mirrored backups and `libraryGate`), `server/modules/drive/` (cloud sync and backups).
 - UI: `src/features/campaign-create/ui/CreateCampaignModalContent.tsx`, `src/pages/campaign/ui/components/PartialArchiveModal.tsx`, `src/widgets/bestiary-browser`.
 - Partial campaign archive currently covers sessions, NPC, locations, images, AI history. Custom monsters are handled from Bestiary.
 
