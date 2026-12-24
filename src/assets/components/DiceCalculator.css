@@ -722,3 +722,11 @@
 		grid-column: 1 / -1;
 	}
 }
+
+.DiceCalculator__checks {
+	max-height: 9rem;
+	overflow: auto;
+	font-size: 0.8125rem;
+	padding: var(--space-1-5);
+	overflow-wrap: anywhere;
+}

@@ -1,6 +1,7 @@
 import type { ChangeEvent, Dispatch, RefObject, SetStateAction } from "react";
 import type { CampaignEntityRecord } from "../../../entities/campaign/index.js";
 import type { EncounterParticipant } from "../../../features/encounter-editor/index.js";
+import type { Board } from "./board.ts";
 
 export type EncounterViewId = string | number;
 
@@ -50,6 +51,8 @@ export interface InitiativeStats {
 }
 
 export interface EncounterViewModel {
+	beginPhase(board: Board): void;
+	updateBoard(board: Board, delay?: number): void;
 	encounter: EncounterViewState | null;
 	canUndo: boolean;
 	canRedo: boolean;

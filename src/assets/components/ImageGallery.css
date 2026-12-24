@@ -126,7 +126,8 @@
 	color: var(--muted);
 }
 
-.ImageGallery__search input {
+.ImageGallery__search input.Input {
+	min-height: 0;
 	flex: 1;
 	min-width: 0;
 	border: 0;

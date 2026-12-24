@@ -17,9 +17,10 @@ export interface EncounterPagePrompt extends EncounterPageMessage {
 
 export interface EncounterPageDiceResult {
 	resultId?: string | number;
-	result?: { total?: unknown };
+	result?: { total?: unknown; breakdown?: { val: number }[] };
 	context?: {
 		kind?: string;
+		rollKey?: string;
 		campaignSlug?: string;
 		sessionId?: string;
 		encounterId?: string;
@@ -30,7 +31,11 @@ export interface EncounterPageDiceResult {
 export interface EncounterPageDiceRollRequest {
 	formula: string;
 	context: {
-		kind: "encounter_hp";
+		kind: "encounter_hp" | "encounter_recharge";
+		rollKey?: string;
+		type?: "recharge";
+		threshold?: number;
+		checks?: { label: string; threshold: number }[];
 		campaignSlug: string;
 		sessionId: string;
 		encounterId: string;
@@ -38,10 +43,6 @@ export interface EncounterPageDiceRollRequest {
 	};
 }
 
-export interface EncounterPageUiSettingsPatch extends Record<string, unknown> {
-	encounterViewMode?: "grid" | "single";
-	encounterGridColumns?: number;
-}
 
 export interface EncounterPageRuntime {
 	activeCampaign: EncounterPageActiveCampaign;
@@ -49,10 +50,7 @@ export interface EncounterPageRuntime {
 	activeSessionFileName: string | null;
 	currentLanguage: string;
 	diceRolledResult: EncounterPageDiceResult | null;
-	encounterGridColumns: unknown;
-	encounterViewMode: unknown;
 	navigateToSession(campaignSlug: string, sessionFileName: string): void;
-	patchUiSettings(patch: EncounterPageUiSettingsPatch): void;
 	refreshEntities(): void;
 	requestCampaignReload(): void;
 	requestDiceRoll(request: EncounterPageDiceRollRequest): void;

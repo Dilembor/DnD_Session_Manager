@@ -4,6 +4,7 @@ import {
 	ImageGalleryRuntimeProvider,
 	type ImageGalleryRuntime,
 } from "../../features/images/index.js";
+import { Input } from "../../features/editor/ui/index.js";
 import { alert, confirm, prompt } from "../../shared/model/index.js";
 import { useAppDispatch, useAppSelector } from "../model/index.js";
 
@@ -36,6 +37,7 @@ export default function ImageGalleryRuntimeHost({
 	);
 	const runtime = useMemo<ImageGalleryRuntime>(
 		() => ({
+			Input,
 			activeCampaign: activeCampaign as ImageGalleryRuntime["activeCampaign"],
 			globalIgnoreSourcesList,
 			requestConfirmation,

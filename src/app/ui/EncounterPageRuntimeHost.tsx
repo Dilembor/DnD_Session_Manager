@@ -14,13 +14,14 @@ import {
 	requestDiceRollAction,
 	setActiveEncounterAction,
 	setActiveSessionAction,
-	setUiSettingsAction,
 } from "../../shared/model/index.js";
 import { navigateTo, useAppDispatch, useAppSelector } from "../model/index.js";
 
 export default function EncounterPageRuntimeHost({
 	children,
+	standalone = false,
 }: {
+	standalone?: boolean;
 	children?: ReactNode;
 }) {
 	const dispatch = useAppDispatch();
@@ -44,22 +45,11 @@ export default function EncounterPageRuntimeHost({
 	const currentLanguage = useAppSelector(
 		(state) => state.localization.language,
 	) as EncounterPageRuntime["currentLanguage"];
-	const encounterViewMode = useAppSelector(
-		(state) => state.ui.encounterViewMode,
-	);
-	const encounterGridColumns = useAppSelector(
-		(state) => state.ui.encounterGridColumns,
-	);
 	const navigateToSession = useCallback<
 		EncounterPageRuntime["navigateToSession"]
 	>((campaignSlug, sessionFileName) => {
 		navigateTo(campaignSlug, sessionFileName);
 	}, []);
-	const patchUiSettings = useCallback<
-		EncounterPageRuntime["patchUiSettings"]
-	>((patch) => {
-		dispatch(setUiSettingsAction(patch));
-	}, [dispatch]);
 	const refreshEntities = useCallback<EncounterPageRuntime["refreshEntities"]>(
 		() => {
 			dispatch(refreshEntitiesAction());
@@ -107,10 +97,7 @@ export default function EncounterPageRuntimeHost({
 			activeSessionFileName,
 			currentLanguage,
 			diceRolledResult,
-			encounterGridColumns,
-			encounterViewMode,
 			navigateToSession,
-			patchUiSettings,
 			refreshEntities,
 			requestCampaignReload,
 			requestDiceRoll,
@@ -121,17 +108,16 @@ export default function EncounterPageRuntimeHost({
 			showMessage,
 			syncEvent,
 			theme,
+			...(standalone ? { activeCampaign: { slug: "" }, activeSessionFileName: "dm-screen", activeEncounterId: "dm-screen" } : {}),
 		}),
 		[
+			standalone,
 			activeCampaign,
 			activeEncounterId,
 			activeSessionFileName,
 			currentLanguage,
 			diceRolledResult,
-			encounterGridColumns,
-			encounterViewMode,
 			navigateToSession,
-			patchUiSettings,
 			refreshEntities,
 			requestCampaignReload,
 			requestDiceRoll,

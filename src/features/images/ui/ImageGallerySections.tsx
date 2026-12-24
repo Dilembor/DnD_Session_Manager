@@ -1,3 +1,4 @@
+import { useImageGalleryRuntime } from "../model/ImageGalleryRuntime.tsx";
 import {
 	Fragment,
 	useId,
@@ -251,10 +252,11 @@ function ImageGallerySearchInput({
 	searchQuery: string;
 	setSearchQuery: (value: string) => void;
 }) {
+	const { Input } = useImageGalleryRuntime();
 	return (
 		<>
 			<Icon name="search" size={14} />
-			<input
+			<Input
 				type="text"
 				aria-label={lang.t(presentation.placeholderKey)}
 				value={searchQuery}

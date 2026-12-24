@@ -1,3 +1,4 @@
+import { encounterPlayers } from "./encounterPlayers.ts";
 import type {
 	SessionId,
 	SessionRecord,
@@ -118,7 +119,10 @@ function createNextSession(
 	};
 }
 
-export function createSceneEncounterCommand(repository: SessionRepository) {
+export function createSceneEncounterCommand(
+	repository: SessionRepository,
+	listPlayers?: (slug: string) => Promise<Record<string, unknown>[]>,
+) {
 	return async function createSceneEncounter({
 		campaignSlug,
 		fileName,
@@ -134,6 +138,7 @@ export function createSceneEncounterCommand(repository: SessionRepository) {
 			return createExistingEncounterResult(session, fileName, existing);
 		}
 		const encounter = createEncounter(repository, name);
+		if (listPlayers) encounter.monsters = encounterPlayers(await listPlayers(campaignSlug));
 		const nextSession = createNextSession(
 			session,
 			scenes,

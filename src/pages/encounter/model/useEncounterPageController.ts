@@ -1,3 +1,4 @@
+import { initial, type Board } from "./board.ts";
 import {
 	useRef,
 	useState,
@@ -12,7 +13,6 @@ import {
 } from "./encounterPagePresentation.ts";
 import { useEncounterPageRuntime } from "./EncounterPageRuntime.tsx";
 import { useEncounterAiModelLoading } from "./useEncounterAiModelLoading.ts";
-import { useEncounterDisplaySettings } from "./useEncounterDisplaySettings.ts";
 import { useEncounterHeaderDismissal } from "./useEncounterHeaderDismissal.ts";
 import { useEncounterMonsterAiEditor } from "./useEncounterMonsterAiEditor.ts";
 import { useEncounterMonsterInteractions } from "./useEncounterMonsterInteractions.ts";
@@ -26,33 +26,23 @@ function getParticipantInstanceId(participant: EncounterViewParticipant): string
 	return String(participant.instanceId || participant.id || "");
 }
 
-function getEncounterDisplayMode(value: unknown): "single" | "grid" {
-	return value === "single" ? "single" : "grid";
-}
-
-function getEncounterGridColumns(value: unknown): number {
-	return Number(value) || 2;
-}
-
 export function useEncounterPageController() {
 	const {
 		activeCampaign: runtimeCampaign,
 		activeSessionFileName: sessionId,
 		currentLanguage,
-		encounterGridColumns,
-		encounterViewMode,
-		patchUiSettings,
 		refreshEntities,
 		showMessage,
 	} = useEncounterPageRuntime();
 	const campaign = runtimeCampaign as CampaignRecord | null;
-	const displayMode = getEncounterDisplayMode(encounterViewMode);
-	const gridColumns = getEncounterGridColumns(encounterGridColumns);
 	const aiDraftResponseRef = useRef<HTMLDivElement | null>(null);
 	const aiEditControllerRef = useRef<AbortController | null>(null);
 	const headerActionsRef = useRef<HTMLDivElement | null>(null);
 	const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);
 	const view = useEncounterView();
+	const board = view.encounter?.dmBoard as Partial<Board> | undefined;
+	const displayMode = board?.single ? "single" : "grid";
+	const gridColumns = board?.cols ?? initial.cols;
 	const displayProjection = useEncounterPageDisplayProjection({
 		displayMode,
 		gridColumns,
@@ -80,7 +70,6 @@ export function useEncounterPageController() {
 		fallbackError: lang.t("Failed to connect to AI."),
 		onError: aiEditor.setError,
 	});
-	const displaySettings = useEncounterDisplaySettings({ patchUiSettings });
 	const {
 		aiDraft,
 		aiDraftDiffResources,
@@ -113,7 +102,6 @@ export function useEncounterPageController() {
 		aiEditor,
 		aiGeneration,
 		...participantEditing,
-		displaySettings,
 		...displayProjection,
 		getParticipantInstanceId,
 		gridColumns,

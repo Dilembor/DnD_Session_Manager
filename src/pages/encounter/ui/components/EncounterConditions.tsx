@@ -11,6 +11,10 @@ function formatConditionLabel(condition: string): string {
 	return `${name} (${source})`;
 }
 
+function formatConditionShortLabel(condition: string): string {
+	return (condition.split("|")[0] || "").trim();
+}
+
 export default function EncounterConditions({ monster, instanceId, view, onAdd }: {
 	monster: EncounterViewParticipant;
 	instanceId: string;
@@ -24,10 +28,11 @@ export default function EncounterConditions({ monster, instanceId, view, onAdd }
 		<div className="EncounterMonsterRow__conditions" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
 			{conditions.map((condition, index) => {
 				const label = formatConditionLabel(condition);
+				const shortLabel = formatConditionShortLabel(condition) || label;
 				return (
 					<ConditionPreview type="condition" name={condition} previewOnly key={`${condition}-${index}`}>
-						<span className="EncounterMonsterRow__condition">
-							<span>{label}</span>
+						<span className="EncounterMonsterRow__condition" title={label}>
+							<span>{shortLabel}</span>
 							<button type="button" aria-label={lang.t("Remove condition: {condition}", { condition: label })} onClick={() => view.updateMonsterConditions(instanceId, conditions.filter((_, itemIndex) => itemIndex !== index))}>×</button>
 						</span>
 					</ConditionPreview>

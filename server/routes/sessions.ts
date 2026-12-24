@@ -18,7 +18,7 @@ const entityScopeCommands = createCampaignEntityScopeCommands(
 	createSqliteCampaignEntityScopeRepository(storage),
 );
 const sessionRepository = createSqliteSessionRepository(storage);
-const createSceneEncounter = createSceneEncounterCommand(sessionRepository);
+const createSceneEncounter = createSceneEncounterCommand(sessionRepository, (slug) => storage.listEntities(slug, "characters"));
 const updateEncounter = createUpdateEncounterCommand(sessionRepository);
 const addEncounterMonster = createAddEncounterMonsterCommand(sessionRepository);
 const sessionCommands = createSessionCommands(sessionRepository);

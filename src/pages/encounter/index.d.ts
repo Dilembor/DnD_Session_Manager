@@ -9,5 +9,4 @@ export {
 	type EncounterPagePrompt,
 	type EncounterPageRuntime,
 	type EncounterPageRuntimeProviderProps,
-	type EncounterPageUiSettingsPatch,
 } from "./model/EncounterPageRuntime.tsx";

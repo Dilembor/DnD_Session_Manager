@@ -15,7 +15,7 @@ const spellCardRichContent = createRichContentRenderers({
 	RulesLink: SpellCardRulesLink,
 });
 const parseSpellCardRollsAndSpells = spellCardRichContent.parseRollsAndSpells;
-const renderSpellCardContent = spellCardRichContent.renderRecursiveContent;
+export const renderSpellCardContent = spellCardRichContent.renderRecursiveContent;
 
 export interface SpellCardProps {
 	spell: SpellData;

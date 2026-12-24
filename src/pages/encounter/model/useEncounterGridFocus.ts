@@ -18,10 +18,6 @@ export function useEncounterGridFocus(
 	const focusMonsterInGrid = (instanceId: string) => {
 		const representativeId =
 			representativeByInstanceId.get(instanceId) || instanceId;
-		const node = gridItemRefs.current.get(representativeId);
-		if (node) {
-			node.scrollIntoView({ behavior: "auto", block: "center" });
-		}
 		setFocusedMonsterId(representativeId);
 		if (focusTimeoutRef.current) {
 			clearTimeout(focusTimeoutRef.current);

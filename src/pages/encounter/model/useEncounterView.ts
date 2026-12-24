@@ -1,3 +1,4 @@
+import { applyRecharge, rechargeTargets, type Board, type RechargeTarget } from "./board.ts";
 import {
 	type ChangeEvent,
 	useCallback,
@@ -127,11 +128,14 @@ export default function useEncounterView(): EncounterViewModel {
 	} = useEncounterPageRuntime();
 	const sessionId = activeSessionFileName || "";
 	const encounterId = activeEncounterId ?? "";
+	const scratch = campaign.slug === "" && encounterId === "dm-screen";
+	const draftKey = "dm.scratch";
+	const past = useRef<EncounterViewState[]>([]),
+		future = useRef<EncounterViewState[]>([]);
 	const handleBack = useCallback(
-		() => navigateToSession(campaign.slug, sessionId),
-		[campaign.slug, navigateToSession, sessionId],
+		() => (scratch ? location.assign("/") : navigateToSession(campaign.slug, sessionId)),
+		[campaign.slug, navigateToSession, sessionId, scratch],
 	);
-
 	const [storedEncounter, setEncounter] = useState<EncounterViewState | null>(null);
 	const [showBestiary, setShowBestiary] = useState(false);
 	const [bestiaryRevision, setBestiaryRevision] = useState(0);
@@ -195,7 +199,7 @@ export default function useEncounterView(): EncounterViewModel {
 		flush: flushEncounterSave,
 		hasPendingSave,
 		isSaving,
-		scheduleSave: saveEncounterState,
+		scheduleSave: saveSessionEncounter,
 	} = useEncounterPersistence({
 		campaignSlug: campaign.slug,
 		sessionId,
@@ -214,7 +218,7 @@ export default function useEncounterView(): EncounterViewModel {
 
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (document.querySelector(".Modal__overlay")) return;
+			if (document.querySelector(".Modal__overlay") || (e.key === "Escape" && document.querySelector(".EncounterBoard__focus"))) return;
 			executeEncounterNavigationAction(
 				getEncounterNavigationAction(getEncounterKeyboardInput(e, showBestiary)),
 				{
@@ -230,6 +234,17 @@ export default function useEncounterView(): EncounterViewModel {
 
 	const loadEncounter = useCallback(
 		async ({ retries = 3 } = {}) => {
+			if (scratch) {
+				const blank = { id: "dm-screen", name: "DM Screen", monsters: [] };
+				try {
+					const draft = JSON.parse(localStorage.getItem(draftKey) || "null");
+					setEncounter(Array.isArray(draft?.monsters) ? draft : blank);
+				} catch {
+					setEncounter(blank);
+					setSaveFailed(true);
+				}
+				return;
+			}
 			if (!sessionId || encounterId === "") return;
 
 			const requestId = ++encounterLoadRequestRef.current;
@@ -280,6 +295,7 @@ export default function useEncounterView(): EncounterViewModel {
 		[
 			campaign.slug,
 			encounterId,
+			scratch,
 			handleBack,
 			setActiveSession,
 			sessionId,
@@ -347,10 +363,10 @@ export default function useEncounterView(): EncounterViewModel {
 		}
 	}, [afterHistoryRestore, showMessage]);
 	const {
-		canUndo,
-		canRedo,
-		handleUndo,
-		handleRedo,
+		canUndo:sessionUndo,
+		canRedo:sessionRedo,
+		handleUndo:undoSession,
+		handleRedo:redoSession,
 		isRestoring: isHistoryRestoring,
 		undoLabel,
 		redoLabel,
@@ -363,6 +379,32 @@ export default function useEncounterView(): EncounterViewModel {
 		syncVersion: syncEvent?.version,
 	});
 
+	const restoreDraft = useCallback((undo: boolean) => {
+		const source = undo ? past.current : future.current;
+		const target = undo ? future.current : past.current;
+		const prev = source.at(-1);
+		if (!prev) return;
+		try {
+			localStorage.setItem(draftKey, JSON.stringify(prev));
+		} catch {
+			setSaveFailed(true);
+			return;
+		}
+		source.pop();
+		if (encounterRef.current) target.push(encounterRef.current);
+		setSaveFailed(false);
+		setEncounter(prev);
+	}, []);
+	const canUndo = scratch ? !!past.current.length : sessionUndo,
+		canRedo = scratch ? !!future.current.length : sessionRedo;
+	const handleUndo = useCallback(
+		() => (scratch ? restoreDraft(true) : undoSession()),
+		[scratch, restoreDraft, undoSession],
+	);
+	const handleRedo = useCallback(
+		() => (scratch ? restoreDraft(false) : redoSession()),
+		[scratch, restoreDraft, redoSession],
+	);
 	const syncSelectedInstance = useCallback(
 		(nextEncounter: EncounterViewState | null, preferredId: string | null = null) => {
 			setSelectedInstance((prev) => {
@@ -376,6 +418,28 @@ export default function useEncounterView(): EncounterViewModel {
 		[],
 	);
 
+	const saveEncounterState = useCallback<typeof saveSessionEncounter>(
+		(next, delay) => {
+			if (!scratch) return saveSessionEncounter(next, delay);
+			try {
+				const old = JSON.parse(localStorage.getItem(draftKey) || "null") ?? {
+					id: "dm-screen",
+					name: "DM Screen",
+					monsters: [],
+				};
+				localStorage.setItem(draftKey, JSON.stringify(next));
+				if (old) {
+					past.current.push(old);
+					if (past.current.length > 40) past.current.shift();
+				}
+				future.current = [];
+				setSaveFailed(false);
+			} catch {
+				setSaveFailed(true);
+			}
+		},
+		[scratch, saveSessionEncounter],
+	);
 	const applyEncounterUpdate = useCallback(
 		(
 			nextEncounter: EncounterEditorState | null,
@@ -401,6 +465,69 @@ export default function useEncounterView(): EncounterViewModel {
 		if (encounterRef.current) saveEncounterState(encounterRef.current);
 	}, [saveEncounterState]);
 
+	const pendingRecharge = useRef<{
+		key: string;
+		targets: RechargeTarget[];
+		encounterId: unknown;
+		sessionId: unknown;
+		campaignSlug: string;
+	} | null>(null);
+	const startTurn = useCallback(
+		(next: EncounterViewState, turn: string | null, preferredId?: string) => {
+			const board = next.dmBoard as Board | undefined;
+			const targets = board ? rechargeTargets(board, next.monsters, turn) : [];
+			applyEncounterUpdate(next, { preferredId });
+			pendingRecharge.current = null;
+			if (!targets.length) return;
+			const key = crypto.randomUUID();
+			pendingRecharge.current = { key, targets, encounterId, sessionId, campaignSlug: campaign.slug };
+			requestDiceRoll({
+				formula: targets.length + "d6",
+				context: {
+					kind: "encounter_recharge",
+					campaignSlug: campaign.slug,
+					sessionId: String(sessionId),
+					encounterId: String(encounterId),
+					instanceId: targets[0].id,
+					rollKey: key,
+					checks: targets.map(({ label, threshold }) => ({ label, threshold })),
+					...(targets.length === 1 ? { type: "recharge" as const, threshold: targets[0].threshold } : {}),
+				},
+			});
+		},
+		[applyEncounterUpdate, campaign.slug, sessionId, encounterId, requestDiceRoll],
+	);
+	useEffect(() => {
+		const pending = pendingRecharge.current;
+		if (!pending || diceRolledResult?.context?.rollKey !== pending.key) return;
+		pendingRecharge.current = null;
+		const current = encounterRef.current;
+		if (
+			!current?.dmBoard ||
+			pending.encounterId !== encounterId ||
+			pending.sessionId !== sessionId ||
+			pending.campaignSlug !== campaign.slug
+		) return;
+		const values = diceRolledResult.result?.breakdown?.map((item) => item.val) ?? [
+			Number(diceRolledResult.result?.total),
+		];
+		const dmBoard = applyRecharge(current.dmBoard as Board, pending.targets, values);
+		if (dmBoard !== current.dmBoard) applyEncounterUpdate({ ...current, dmBoard });
+	}, [diceRolledResult, applyEncounterUpdate, encounterId, sessionId, campaign.slug]);
+	const beginPhase = useCallback(
+		(board: Board) => {
+			const current = encounterRef.current;
+			if (!current) return;
+			const next = { ...current, dmBoard: board };
+			if (board.active === "dm") startTurn(next, null);
+			else {
+				pendingRecharge.current = null;
+				applyEncounterUpdate(next);
+			}
+		},
+		[startTurn, applyEncounterUpdate],
+	);
+
 	const advanceTurn = useCallback(() => {
 		const current = encounterRef.current;
 		if (!current) return;
@@ -410,18 +537,20 @@ export default function useEncounterView(): EncounterViewModel {
 			const nextTurnParticipant = next.monsters.find(
 				(item) => String(item.instanceId) === String(next.currentTurnId),
 			);
-			const shouldSelect =
-				nextTurnParticipant && !isEncounterCharacterParticipant(nextTurnParticipant);
-			applyEncounterUpdate(next, {
-				preferredId: shouldSelect ? String(nextTurnParticipant.instanceId) : undefined,
-			});
+			const shouldSelect = nextTurnParticipant && !isEncounterCharacterParticipant(nextTurnParticipant);
+			startTurn(
+				next,
+				String(next.currentTurnId),
+				shouldSelect ? String(nextTurnParticipant.instanceId) : undefined,
+			);
 			return shouldSelect ? String(nextTurnParticipant.instanceId) : undefined;
 		}
-	}, [applyEncounterUpdate]);
+	}, [startTurn]);
 
 	const resetTurns = useCallback(() => {
 		const current = encounterRef.current;
 		if (!current || current.currentTurnId == null) return;
+		pendingRecharge.current = null;
 		const next = resetEncounterTurns(current);
 		applyEncounterUpdate(next);
 	}, [applyEncounterUpdate]);
@@ -429,6 +558,7 @@ export default function useEncounterView(): EncounterViewModel {
 	const previousTurn = useCallback(() => {
 		const current = encounterRef.current;
 		if (!current) return;
+		pendingRecharge.current = null;
 		const next = previousEncounterTurn(current);
 		if (next !== current) {
 			pendingTurnRef.current = { before: current, after: next };
@@ -733,6 +863,9 @@ export default function useEncounterView(): EncounterViewModel {
 		if (!encounter) return;
 		const data = {
 			name: encounter.name,
+			dmBoard: encounter.dmBoard,
+			round: encounter.round,
+			currentTurnId: encounter.currentTurnId,
 			monsters: encounter.monsters.map(compactBestiaryParticipant),
 		};
 		const filename = `encounter-${encounter.name.toLowerCase().replace(/\s+/g, "-")}.json`;
@@ -976,6 +1109,11 @@ export default function useEncounterView(): EncounterViewModel {
 		redoLabel,
 		isSaving,
 		selectedInstance,
+		beginPhase,
+		updateBoard(board, delay = 0) {
+			const current = encounterRef.current;
+			if (current) applyEncounterUpdate({ ...current, dmBoard: board }, { saveDebounceMs: delay });
+		},
 		setSelectedInstance,
 		showBestiary,
 		setShowBestiary,

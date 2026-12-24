@@ -8,7 +8,6 @@ import {
 	type CharacterCardProps,
 } from "../../../../widgets/campaign-entity-card/index.js";
 import { MonsterStatBlock } from "../../../../widgets/monster-stat-block/index.js";
-import EncounterConditions from "./EncounterConditions.tsx";
 import type {
 	EncounterViewModel,
 	EncounterViewParticipant,
@@ -27,7 +26,6 @@ interface EncounterDetailProps {
 	onAiAction: (monster: EncounterViewParticipant) => void;
 	onFieldEdit: (monster: EncounterViewParticipant) => void;
 	onChooseBestiarySource: EncounterViewModel["chooseBestiarySource"];
-	onOpenConditionPicker: (instanceId: string) => void;
 	onTokenImageChange: (
 		monster: EncounterViewParticipant,
 		imageUrl: string | null,
@@ -36,7 +34,6 @@ interface EncounterDetailProps {
 		instanceId: string,
 	) => CharacterCardProps["onChange"];
 	getMonsterImageOverride: EncounterViewModel["getMonsterImageOverride"];
-	updateMonsterConditions: EncounterViewModel["updateMonsterConditions"];
 }
 
 export default function EncounterDetail(props: EncounterDetailProps) {
@@ -87,9 +84,6 @@ function EncounterMonsterStatBlock({ monster, props, layoutMode }: { monster: En
 	const sourceAvailable = !monster.bestiaryRef || (monster.hit_points !== undefined && !monster.bestiaryMissing);
 	return (
 		<div className="EncounterView__monsterCard">
-			<div className="EncounterView__monsterConditions">
-				<EncounterConditions monster={monster} instanceId={props.getParticipantInstanceId(monster)} view={{ updateMonsterConditions: props.updateMonsterConditions }} onAdd={props.onOpenConditionPicker} />
-			</div>
 		<MonsterStatBlock
 			monster={monster as BestiaryMonster}
 			nameAccessory={(!monster.bestiaryRef || monster.bestiaryMissing) && (

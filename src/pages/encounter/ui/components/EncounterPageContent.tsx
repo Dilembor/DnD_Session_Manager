@@ -1,3 +1,5 @@
+import { participantPhase, type Board } from "../../model/board.ts";
+import BoardView from "./BoardView.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BestiaryMonster } from "../../../../entities/bestiary/index.js";
 import {
@@ -53,13 +55,10 @@ export default function EncounterPageContent({ controller }: Props) {
 		aiGeneration,
 		availablePlayerCharacters,
 		characterModal,
-		displaySettings,
 		effectiveDisplayMode,
-		effectiveGridColumns,
 		focusMonsterInGrid,
 		focusedMonsterId,
 		getParticipantInstanceId,
-		gridColumns,
 		gridMonsters,
 		headerActionsRef,
 		hpEditing,
@@ -75,6 +74,7 @@ export default function EncounterPageContent({ controller }: Props) {
 		toggleHeaderActions,
 		view,
 	} = controller;
+	const groupInitiative = (view.encounter?.dmBoard as Board | undefined)?.custom;
 	const focusMonsterInGridRef = useRef(focusMonsterInGrid);
 	focusMonsterInGridRef.current = focusMonsterInGrid;
 	useLayoutEffect(() => {
@@ -94,73 +94,128 @@ export default function EncounterPageContent({ controller }: Props) {
 
 	if (!renderContext) return null;
 	const { campaign, encounter } = renderContext;
+	const turnLabel =
+		encounter.currentTurnId == null
+			? lang.t("Turn tracking has not started")
+			: lang.t("Round {round} · Turn: {name}", {
+					round: String(encounter.round || 1),
+					name:
+						encounter.monsters.find(
+							(item) => String(item.instanceId) === String(encounter.currentTurnId),
+						)?.name || lang.t("Participant unavailable"),
+				});
 
 	return (
 		<>
-			<EncounterHeader
-				view={view}
-				displayMode={effectiveDisplayMode}
-				displayedMonsterCount={gridMonsters.length}
-				gridColumns={gridColumns}
-				isActionsOpen={isHeaderActionsOpen}
-				actionsRef={headerActionsRef}
-				onToggleActions={toggleHeaderActions}
-				onDisplayMode={displaySettings.updateViewMode}
-				onGridColumns={displaySettings.updateGridColumns}
-			/>
-			{view.saveFailed && <div className="EncounterView__saveError" role="alert">
-				<span>{lang.t("Encounter changes could not be saved.")}</span>
-				<Button variant="ghost" disabled={view.isSaving} onClick={view.retryEncounterSave}>{lang.t("Retry saving")}</Button>
-			</div>}
-			<div className="EncounterView__turnBar">
-				<span>{encounter.currentTurnId == null ? lang.t("Turn tracking has not started") : lang.t("Round {round} · Turn: {name}", { round: String(encounter.round || 1), name: encounter.monsters.find((item) => String(item.instanceId) === String(encounter.currentTurnId))?.name || lang.t("Participant unavailable") })}</span>
-				<div className="EncounterView__turnBarActions">
-					{encounter.currentTurnId != null && (
-						<Button variant="ghost" disabled={view.isSaving} onClick={view.resetTurns}>
-							{lang.t("Exit turn mode")}
-						</Button>
-					)}
-					{encounter.currentTurnId != null && (
-						<Button variant="ghost" disabled={view.isSaving} onClick={() => changeTurn(view.previousTurn)}>
-							{lang.t("Previous turn")}
-						</Button>
-					)}
-					<Button variant="primary" disabled={view.isSaving || !encounter.monsters.some((item) => item.instanceId != null && String(item.instanceId) !== "")} onClick={() => changeTurn(view.advanceTurn)}>{encounter.currentTurnId == null ? lang.t("Start turns") : lang.t("Next turn")}</Button>
-				</div>
-			</div>
-			<div className="Panel__body EncounterView__body">
-				<div className="EncounterView__main">
+			<BoardView
+				key={String(encounter.id)}
+				controller={controller}
+				header={(gridColumns, displaySettings, effectiveDisplayMode) => (
+					<EncounterHeader
+						view={view}
+						displayMode={effectiveDisplayMode}
+						displayedMonsterCount={gridMonsters.length}
+						gridColumns={gridColumns}
+						isActionsOpen={isHeaderActionsOpen}
+						actionsRef={headerActionsRef}
+						onToggleActions={toggleHeaderActions}
+						onDisplayMode={displaySettings.updateViewMode}
+						onGridColumns={displaySettings.updateGridColumns}
+					/>
+				)}
+				error={
+					<>
+						{view.saveFailed && (
+							<div className="EncounterView__saveError" role="alert">
+								<span>{lang.t("Encounter changes could not be saved.")}</span>
+								<Button variant="ghost" disabled={view.isSaving} onClick={view.retryEncounterSave}>
+									{lang.t("Retry saving")}
+								</Button>
+							</div>
+						)}
+					</>
+				}
+				turns={
+					<div className="EncounterView__turnBar">
+						<span title={turnLabel}>{turnLabel}</span>
+						<div className="EncounterView__turnBarActions">
+							{encounter.currentTurnId != null && (
+								<Button variant="ghost" disabled={view.isSaving} onClick={view.resetTurns}>
+									{lang.t("Exit turn mode")}
+								</Button>
+							)}
+							{encounter.currentTurnId != null && (
+								<Button
+									variant="ghost"
+									disabled={view.isSaving}
+									onClick={() => changeTurn(view.previousTurn)}
+								>
+									{lang.t("Previous turn")}
+								</Button>
+							)}
+							<Button
+								variant="primary"
+								disabled={
+									view.isSaving ||
+									!encounter.monsters.some(
+										(item) => item.instanceId != null && String(item.instanceId) !== "",
+									)
+								}
+								onClick={() => changeTurn(view.advanceTurn)}
+							>
+								{encounter.currentTurnId == null ? lang.t("Start turns") : lang.t("Next turn")}
+							</Button>
+						</div>
+					</div>
+				}
+				participants={(board, patch, tracker) => (
 					<EncounterParticipantList
 						monsters={encounter.monsters}
 						onOpenBestiary={() => view.setShowBestiary(true)}
 						onOpenCharacterPicker={() => view.setShowCharacterPicker(true)}
-						onRollAllInitiatives={view.rollAllInitiatives}
-						onSortByInitiative={view.sortByInitiative}
+
+
+						onRollAllInitiatives={board.custom ? undefined : view.rollAllInitiatives}
+						onSortByInitiative={board.custom ? undefined : view.sortByInitiative}
 						onReorder={view.handleReorderMonsters}
 						onDrop={view.handleMonstersDrop}
 						renderRow={(monster, isDragging) => (
 							<EncounterMonsterRow
+								trackers={tracker(monster)}
+								ac={board.ac[getParticipantInstanceId(monster)]}
+								changeAc={(value) => {
+									const ac = { ...board.ac };
+									const id = getParticipantInstanceId(monster);
+									if (value < 0) delete ac[id];
+									else ac[id] = value;
+									patch({ ac }, 300);
+								}}
 								monster={monster}
 								isDragging={isDragging}
 								hpDrafts={hpEditing.drafts}
-								selectedInstanceId={selectedParticipantId}
+								selectedInstanceId={board.custom ? undefined : selectedParticipantId}
 								view={view}
 								onSelect={monsterInteractions.select}
 								onHpChange={hpEditing.onChange}
 								onHpBlur={hpEditing.onBlur}
 								onOpenConditionPicker={setConditionTarget}
 								getParticipantInstanceId={getParticipantInstanceId}
-								isCurrentTurn={encounter.currentTurnId != null && String(encounter.currentTurnId) === String(getParticipantInstanceId(monster))}
+								isCurrentTurn={
+									board.custom ? participantPhase(monster, board.dc) === board.active :
+									encounter.currentTurnId != null &&
+									String(encounter.currentTurnId) === String(getParticipantInstanceId(monster))
+								}
 							/>
 						)}
 					/>
-
+				)}
+				detail={(effectiveDisplayMode, gridMonsters, effectiveGridColumns) => (
 					<EncounterDetail
 						displayMode={effectiveDisplayMode}
 						gridMonsters={gridMonsters}
 						gridColumns={effectiveGridColumns}
 						selectedInstance={view.selectedInstance}
-						selectedGridInstanceId={selectedGridInstanceId}
+						selectedGridInstanceId={groupInitiative ? null : selectedGridInstanceId}
 						focusedMonsterId={focusedMonsterId}
 						campaignSlug={campaign.slug}
 						getParticipantInstanceId={getParticipantInstanceId}
@@ -168,32 +223,35 @@ export default function EncounterPageContent({ controller }: Props) {
 						onAiAction={monsterAiAction.openAction}
 						onFieldEdit={monsterFieldEditing.openAction}
 						onChooseBestiarySource={view.chooseBestiarySource}
-						onOpenConditionPicker={setConditionTarget}
 						onTokenImageChange={monsterInteractions.updateTokenImage}
 						onCharacterChange={characterModal.getOnChange}
 						getMonsterImageOverride={view.getMonsterImageOverride}
-						updateMonsterConditions={view.updateMonsterConditions}
 					/>
-				</div>
-			</div>
+				)}
+			/>
 			{conditionTarget !== null && (
 				<EncounterConditionPicker
 					onClose={() => setConditionTarget(null)}
 					onSelect={(selection) => {
-							if (selection.tabId !== "conditions") return;
-							const participant = encounter.monsters.find((monster) => getParticipantInstanceId(monster) === conditionTarget);
-							const name = selection.name.trim();
-							if (participant && name) {
-								const conditions = Array.isArray(participant.encounterConditions)
-									? participant.encounterConditions.filter((condition): condition is string => typeof condition === "string" && Boolean(condition.trim()))
-									: [];
-								const baseName = name.split("|")[0].trim().toLocaleLowerCase();
-								const withoutSameCondition = conditions.filter(
-									(condition) => condition.split("|")[0].trim().toLocaleLowerCase() !== baseName,
-								);
-								view.updateMonsterConditions(conditionTarget, [...withoutSameCondition, name]);
-							}
-							setConditionTarget(null);
+						if (selection.tabId !== "conditions") return;
+						const participant = encounter.monsters.find(
+							(monster) => getParticipantInstanceId(monster) === conditionTarget,
+						);
+						const name = selection.name.trim();
+						if (participant && name) {
+							const conditions = Array.isArray(participant.encounterConditions)
+								? participant.encounterConditions.filter(
+										(condition): condition is string =>
+											typeof condition === "string" && Boolean(condition.trim()),
+									)
+								: [];
+							const baseName = name.split("|")[0].trim().toLocaleLowerCase();
+							const withoutSameCondition = conditions.filter(
+								(condition) => condition.split("|")[0].trim().toLocaleLowerCase() !== baseName,
+							);
+							view.updateMonsterConditions(conditionTarget, [...withoutSameCondition, name]);
+						}
+						setConditionTarget(null);
 					}}
 				/>
 			)}
@@ -203,9 +261,7 @@ export default function EncounterPageContent({ controller }: Props) {
 				onClose={view.closeBestiary}
 				onAdd={view.handleAddMonster}
 				renderBestiary={(onAdd) => (
-					<EncounterBestiary
-						onAddMonster={(monster) => onAdd(monster as EncounterViewParticipant)}
-					/>
+					<EncounterBestiary onAddMonster={(monster) => onAdd(monster as EncounterViewParticipant)} />
 				)}
 			/>
 
@@ -257,9 +313,7 @@ export default function EncounterPageContent({ controller }: Props) {
 				isAiEditingMonster={aiEditor.isEditing}
 				isRestoringAiResponse={aiDraft.isRestoring}
 				onApplyDraft={(entry) => aiDraft.restore(entry, "apply")}
-				onApplyDraftResource={(entry, resourceIds) =>
-					aiDraft.restore(entry, "apply", { resourceIds })
-				}
+				onApplyDraftResource={(entry, resourceIds) => aiDraft.restore(entry, "apply", { resourceIds })}
 				onCancelDraft={aiDraft.close}
 				onCancelEdit={aiEditor.close}
 				onCancelEditRequest={aiGeneration.cancel}
@@ -268,23 +322,22 @@ export default function EncounterPageContent({ controller }: Props) {
 				onSaveDraftChanges={aiDraft.save}
 				onSaveEdit={aiGeneration.save}
 				onUndoDraft={(entry) => aiDraft.restore(entry, "undo")}
-				onUndoDraftResource={(entry, resourceIds) =>
-					aiDraft.restore(entry, "undo", { resourceIds })
-				}
+				onUndoDraftResource={(entry, resourceIds) => aiDraft.restore(entry, "undo", { resourceIds })}
 				selectedAiModel={aiEditor.selectedModel}
 			/>
 			<EncounterMonsterEditorModal
 				editingMonster={monsterFieldEditing.editingMonster}
-				saveNotice={monsterFieldEditing.willCopyStatBlock ? lang.t("Changing the stat block creates a local copy.") : undefined}
+				saveNotice={
+					monsterFieldEditing.willCopyStatBlock
+						? lang.t("Changing the stat block creates a local copy.")
+						: undefined
+				}
 				onCancel={monsterFieldEditing.closeEditor}
 				onSave={monsterFieldEditing.save}
 				title={lang.t("Edit encounter creature")}
 			/>
 
-			<EncounterNotification
-				message={view.notification}
-				onClose={() => view.setNotification(null)}
-			/>
+			<EncounterNotification message={view.notification} onClose={() => view.setNotification(null)} />
 		</>
 	);
 }

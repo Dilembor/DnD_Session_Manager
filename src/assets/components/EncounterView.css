@@ -227,14 +227,6 @@
 	cursor: pointer;
 }
 
-.EncounterView__monsterConditions {
-	padding-bottom: var(--space-3);
-}
-
-.EncounterView__monsterConditions .EncounterMonsterRow__conditions {
-	margin-top: 0;
-}
-
 .EncounterView__gridItem .CharacterCard {
 	border: 0;
 	background: transparent;
@@ -287,7 +279,7 @@
 		padding-right: calc((var(--size-8) * 2) + var(--space-4));
 	}
 
-	.EncounterView__header>.Tooltip__trigger:first-of-type {
+	.EncounterView__header>.Tooltip__trigger:has(.editable_title) {
 		min-width: 0;
 		flex: 1 1 auto;
 	}
@@ -387,12 +379,15 @@
 	overflow-wrap: anywhere;
 	font-weight: 600;
 	font-size: 0.95rem;
+	font-variant-numeric: tabular-nums;
 	color: var(--text-bright);
 }
 
 .EncounterView__turnBarActions {
 	display: flex;
 	align-items: center;
+	flex-shrink: 0;
+	margin-left: auto;
 	gap: var(--space-2);
 }
 

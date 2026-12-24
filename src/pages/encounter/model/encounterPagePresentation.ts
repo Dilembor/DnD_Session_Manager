@@ -1,3 +1,4 @@
+import { importBoard, species, type Board } from "./board.ts";
 import {
 	bestiaryRefKey,
 	createBestiaryRef,
@@ -214,7 +215,7 @@ export function getEncounterLayout(
 	monsterCount: number,
 ) {
 	return {
-		displayMode: monsterCount === 1 ? "single" as const : displayMode,
+		displayMode,
 		gridColumns: Math.max(1, Math.min(gridColumns, monsterCount || 1)),
 	};
 }
@@ -340,39 +341,8 @@ export function isCustomBestiarySource(source: unknown): boolean {
 	return String(source || "").toUpperCase() === "CUSTOM";
 }
 
-function escapeRegex(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function hasCustomLocalDisplayName(monster: EncounterViewParticipant): boolean {
-	if (!monster.bestiaryRef || !monster.nameOverride) return false;
-	const override = String(monster.nameOverride).trim();
-	const baseName = getBaseMonsterName(monster);
-	if (!override || !baseName) return false;
-	if (override.toLowerCase() === baseName.toLowerCase()) return false;
-	return !new RegExp(`^${escapeRegex(baseName)}\\s+#\\d+$`, "i").test(override);
-}
-
-export function getEncounterGridMonsterKey(
-	monster: EncounterViewParticipant,
-): string {
-	if (monster._localOverride || monster.bestiaryMissing) {
-		return getLocalMonsterKey(monster);
-	}
-	const baseKey = getOfficialMonsterGridKey(monster);
-	return hasCustomLocalDisplayName(monster)
-		? `${baseKey}|${normalizeKeyPart(monster.nameOverride)}`
-		: baseKey;
-}
-
-function getOfficialMonsterGridKey(monster: EncounterViewParticipant): string {
-	const baseName = normalizeKeyPart(getPreferredGridMonsterName(monster));
-	if (!baseName) return String(monster.instanceId || "");
-	return `${baseName}|${normalizeKeyPart(monster.source)}`;
-}
-
-function getPreferredGridMonsterName(monster: EncounterViewParticipant): unknown {
-	return monster.originalBestiaryName || monster.bestiaryRef?.name || monster.name;
+export function getEncounterGridMonsterKey(monster: EncounterViewParticipant): string {
+	return species(monster);
 }
 
 export function getEncounterGridProjection(
@@ -491,14 +461,6 @@ export function getEncounterRenamePlan(
 
 function isEncounterRenameValue(name: unknown, currentName: string): name is string {
 	return typeof name === "string" && Boolean(name) && name !== currentName;
-}
-
-function getLocalMonsterKey(monster: EncounterViewParticipant): string {
-	return `local:${monster.instanceId || monster.id || monster.name || ""}`;
-}
-
-function normalizeKeyPart(value: unknown): string {
-	return String(value || "").trim().toLowerCase();
 }
 
 export function createEmptyEncounterCharacterDraft(now = Date.now()): CharacterData {
@@ -773,21 +735,34 @@ export function parseEncounterImport(
 		invalidFileMessage,
 		missingMonstersMessage,
 	);
-	return {
+	const monsters = imported.monsters.map((monster, index) =>
+		ensureEncounterMonsterId({
+			...monster,
+			instanceId: `inst-${now()}-${index}-${Math.floor(random() * 1000)}`,
+		}),
+	);
+	const ids = new Map<string, string>();
+	imported.monsters.forEach((monster, index) => {
+		if (monster?.instanceId != null) ids.set(String(monster.instanceId), String(monsters[index].instanceId));
+	});
+	const next: EncounterViewState = {
 		...encounter,
 		name: getImportedEncounterName(imported.name, encounter.name),
-		monsters: imported.monsters.map((monster, index) =>
-			ensureEncounterMonsterId({
-				...monster,
-				instanceId: `inst-${now()}-${index}-${Math.floor(random() * 1000)}`,
-			}),
-		),
+		monsters,
+		currentTurnId: imported.currentTurnId == null ? null : ids.get(String(imported.currentTurnId)) ?? null,
+		round: Math.max(1, Math.trunc(Number(imported.round)) || 1),
 	};
+	delete next.dmBoard;
+	if (imported.dmBoard) next.dmBoard = importBoard(imported.dmBoard, ids, invalidFileMessage);
+	return next;
 }
 
 interface EncounterImportPayload {
 	name?: unknown;
 	monsters: EncounterViewParticipant[];
+	dmBoard?: Board;
+	currentTurnId?: unknown;
+	round?: unknown;
 }
 
 function parseEncounterImportPayload(

@@ -19,6 +19,13 @@ export interface ImageGalleryMessageBoxPayload extends Record<string, unknown> {
 }
 
 export interface ImageGalleryRuntime {
+	Input(props: {
+		type: "text";
+		"aria-label": string;
+		placeholder: string;
+		value: string;
+		onChange(event: { target: { value: string } }): void;
+	}): ReactNode;
 	activeCampaign: CampaignSourceSettings | null;
 	globalIgnoreSourcesList: string[];
 	requestConfirmation(

@@ -244,7 +244,7 @@ export default function DiceCalculator({
 				clearTimeout(autoCloseTimeoutRef.current);
 				autoCloseTimeoutRef.current = null;
 			}
-			if (isPlayerQuestionsRollContext(context)) {
+			if (isPlayerQuestionsRollContext(context) || (context as { kind?: string } | null)?.kind === "encounter_recharge") {
 				autoCloseTimeoutRef.current = setTimeout(() => {
 					setIsOpen(false);
 					autoCloseTimeoutRef.current = null;
@@ -302,6 +302,11 @@ export default function DiceCalculator({
 		setLastResult(null);
 	};
 
+	const recharge = lastResult?.context as {
+		kind?: string;
+		checks?: { label: string; threshold: number }[];
+	} | undefined;
+	const checks = recharge?.kind === "encounter_recharge" ? recharge.checks : undefined;
 	const renderBreakdown = useCallback((
 		breakdown: DiceBreakdownEntry[],
 		result: DiceResultEntry | null = null,
@@ -388,6 +393,19 @@ export default function DiceCalculator({
 						/>
 					</div>
 
+					{checks && lastResult && (
+						<div className="DiceCalculator__checks" role="status">
+							{checks.map((check, index) => {
+								const roll = lastResult.breakdown[index]?.val;
+								const success = roll >= check.threshold;
+								return (
+									<div key={index} className={success ? "DiceCalculator__rechargeSuccess" : "DiceCalculator__rechargeFailure"}>
+										{check.label} · {roll} / {check.threshold}+ {success ? "✓" : "×"}
+									</div>
+								);
+							})}
+						</div>
+					)}
 					<div
 						className={classNames("DiceCalculator__display", {
 							is_rolling: isRolling,

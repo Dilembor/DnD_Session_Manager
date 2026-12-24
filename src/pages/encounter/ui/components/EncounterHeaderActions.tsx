@@ -1,8 +1,11 @@
+import { useContext } from "react";
+import { GridSettings } from "./GridSettings.ts";
+import { MAX_BOARD_COLS, MAX_BOARD_ROWS } from "../../model/board.ts";
 import type { ReactNode, RefObject } from "react";
 
 import type { EncounterViewModel } from "../../model/contracts.ts";
 import { classNames, lang } from "../../../../shared/lib/index.js";
-import { Button, Tooltip } from "../../../../shared/ui/index.js";
+import { Button, Switch, Tooltip, Select } from "../../../../shared/ui/index.js";
 
 type EncounterDisplayMode = "grid" | "single";
 
@@ -47,6 +50,7 @@ export default function EncounterHeaderActions({
 	onDisplayMode,
 	onGridColumns,
 }: EncounterHeaderActionsProps) {
+	const layout = useContext(GridSettings);
 	return (
 		<div
 			ref={actionsRef as RefObject<HTMLDivElement>}
@@ -67,6 +71,18 @@ export default function EncounterHeaderActions({
 					{view.encounter?.monsters.length || 0}
 				</Button>
 			</Tooltip>
+			{layout && !layout.focus && (
+				<Button
+					variant="ghost"
+					size={Button.SIZES.SMALL}
+					className="EncounterBoard__focusToggle"
+					aria-label={lang.t("Focus")}
+					title={lang.t("Focus")}
+					onClick={layout.toggleFocus}
+				>
+					⛶
+				</Button>
+			)}
 			<Button
 				variant="ghost"
 				size={Button.SIZES.SMALL}
@@ -78,40 +94,63 @@ export default function EncounterHeaderActions({
 				title={lang.t("Encounter actions")}
 			/>
 			<div className="EncounterView__headerActionsMenu">
-				<EncounterViewModeControls
-					displayMode={displayMode}
-					displayedMonsterCount={displayedMonsterCount}
-					onDisplayMode={onDisplayMode}
-				/>
-				<EncounterGridColumnControls
-					displayMode={displayMode}
-					gridColumns={gridColumns}
-					onGridColumns={onGridColumns}
-				/>
-				<EncounterHistoryControls view={view} />
-				<input
-					type="file"
-					ref={view.fileInputRef as RefObject<HTMLInputElement>}
-					style={{ display: "none" }}
-					accept=".json"
-					onChange={view.handleFileChange}
-				/>
-				<Button
-					variant="ghost"
-					size={Button.SIZES.SMALL}
-					icon="import"
-					aria-label={lang.t("Import encounter")}
-					onClick={() => view.fileInputRef.current?.click()}
-					title={lang.t("Import encounter")}
-				/>
-				<Button
-					variant="ghost"
-					size={Button.SIZES.SMALL}
-					icon="export"
-					aria-label={lang.t("Export encounter")}
-					onClick={view.handleExport}
-					title={lang.t("Export encounter")}
-				/>
+				<div className="EncounterBoard__menuSection">
+					<EncounterViewModeControls
+						displayMode={displayMode}
+						displayedMonsterCount={displayedMonsterCount}
+						onDisplayMode={onDisplayMode}
+					/>
+					<EncounterGridColumnControls
+						displayMode={displayMode}
+						gridColumns={gridColumns}
+						onGridColumns={onGridColumns}
+					/>
+				</div>
+				{layout && (
+					<>
+						<div className="EncounterBoard__menuDivider" />
+						<div className="EncounterBoard__menuSection">
+							{layout.initiativeControl}
+							{displayMode === "grid" && (
+								<Switch
+									className="EncounterBoard__menuSwitch EncounterBoard__lock"
+									checked={layout.locked}
+									label={lang.t("Lock")}
+									onChange={layout.toggleLock}
+								/>
+							)}
+						</div>
+					</>
+				)}
+				<div className="EncounterBoard__menuDivider" />
+				<div className="EncounterBoard__menuRow">
+					<EncounterHistoryControls view={view} />
+					<input
+						type="file"
+						ref={view.fileInputRef as RefObject<HTMLInputElement>}
+						style={{ display: "none" }}
+						accept=".json"
+						onChange={view.handleFileChange}
+					/>
+					<div className="EncounterBoard__menuGroup">
+						<Button
+							variant="ghost"
+							size={Button.SIZES.SMALL}
+							icon="import"
+							aria-label={lang.t("Import encounter")}
+							onClick={() => view.fileInputRef.current?.click()}
+							title={lang.t("Import encounter")}
+						/>
+						<Button
+							variant="ghost"
+							size={Button.SIZES.SMALL}
+							icon="export"
+							aria-label={lang.t("Export encounter")}
+							onClick={view.handleExport}
+							title={lang.t("Export encounter")}
+						/>
+					</div>
+				</div>
 			</div>
 		</div>
 	);
@@ -134,21 +173,24 @@ function EncounterViewModeControls({
 				variant={displayMode === "single" ? "primary" : "ghost"}
 				size={Button.SIZES.SMALL}
 				icon="list"
-				aria-label={lang.t("Preview")}
+				aria-label={lang.t("List")}
 				aria-pressed={displayMode === "single"}
 				onClick={() => onDisplayMode("single")}
-				title={lang.t("Preview")}
-			/>
+				title={lang.t("List")}
+			>
+				{lang.t("List")}
+			</Button>
 			<Button
 				variant={displayMode === "grid" ? "primary" : "ghost"}
 				size={Button.SIZES.SMALL}
 				icon="layers"
-				aria-label={lang.t("All")}
 				aria-pressed={displayMode === "grid"}
 				onClick={() => onDisplayMode("grid")}
-				disabled={displayedMonsterCount === 1}
-				title={lang.t("All")}
-			/>
+				aria-label={`${lang.t("Grid")} (${displayedMonsterCount})`}
+				title={lang.t("Grid")}
+			>
+				{lang.t("Grid")}
+			</Button>
 		</div>
 	);
 }
@@ -164,23 +206,33 @@ function EncounterGridColumnControls({
 	gridColumns,
 	onGridColumns,
 }: EncounterGridColumnControlsProps) {
+	const layout = useContext(GridSettings);
 	if (displayMode !== "grid") return null;
+	if (!layout) return null;
 	return (
-		<div
-			className="EncounterView__gridColumnsSwitch"
-			aria-label={lang.t("Grid columns")}
-		>
-			{[1, 2, 3, 4].map((columns) => (
-				<Button
-					key={columns}
-					variant={gridColumns === columns ? "primary" : "ghost"}
-					size={Button.SIZES.SMALL}
-					onClick={() => onGridColumns(columns)}
-					title={lang.t("{count} columns", { count: columns })}
-				>
-					{columns}
-				</Button>
-			))}
+		<div className="EncounterBoard__layout">
+			<span className="EncounterBoard__menuLabel">{lang.t("Grid")}</span>
+			<div className="EncounterBoard__layoutInputs">
+				{["Columns", "Rows"].map((name, index) => (
+					<span key={name} className="EncounterBoard__layoutPair">
+						{index === 1 && <span className="EncounterBoard__layoutSep">×</span>}
+						<Select
+							disabled={layout.locked}
+							aria-label={lang.t(name)}
+							value={index ? layout.rows : gridColumns}
+							onChange={(event) =>
+								index
+									? layout.resize(gridColumns, Number(event.target.value))
+									: onGridColumns(Number(event.target.value))
+							}
+						>
+							{Array.from({ length: index ? MAX_BOARD_ROWS : MAX_BOARD_COLS }, (_, i) => i + 1).map((n) => (
+								<option key={n} value={n}>{n}</option>
+							))}
+						</Select>
+					</span>
+				))}
+			</div>
 		</div>
 	);
 }

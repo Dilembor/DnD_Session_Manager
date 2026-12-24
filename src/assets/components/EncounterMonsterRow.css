@@ -10,7 +10,7 @@
 	align-items: center;
 	gap: var(--space-3);
 	justify-content: space-between;
-	border-left: 3px solid transparent;
+	border-left: 2px solid transparent;
 }
 
 .EncounterMonsterRow:hover {
@@ -26,25 +26,34 @@
 }
 
 .EncounterMonsterRow.is_current_turn {
-	border-color: color-mix(in srgb, #f59e0b, transparent 40%);
-	border-left-color: #f59e0b;
-	border-left-width: 4px;
-	background: color-mix(in srgb, #f59e0b, transparent 92%);
-	box-shadow: 0 0 16px color-mix(in srgb, #f59e0b, transparent 80%);
+	border-color: color-mix(in srgb, var(--warning), transparent 40%);
+	border-left-color: var(--warning);
+	border-left-width: 2px;
+	background: color-mix(in srgb, var(--warning), transparent 92%);
+	box-shadow: 0 0 16px color-mix(in srgb, var(--warning), transparent 80%);
 }
 
 .EncounterMonsterRow.is_active.is_current_turn {
 	border-color: color-mix(in srgb, var(--accent), transparent 40%);
-	border-left-color: #f59e0b;
-	border-left-width: 4px;
+	border-left-color: var(--warning);
+	border-left-width: 2px;
 	background: color-mix(in srgb, var(--accent), transparent 90%);
-	box-shadow: 0 0 18px color-mix(in srgb, #f59e0b, transparent 75%) !important;
+	box-shadow: 0 0 18px color-mix(in srgb, var(--warning), transparent 75%) !important;
 }
 
 .EncounterMonsterRow.is_dragging {
 	opacity: 0.4;
 	border: 1px dashed var(--accent);
 	background: color-mix(in srgb, var(--accent), transparent 95%);
+}
+
+.EncounterMonsterRow.is_defeated {
+	opacity: 0.55;
+}
+
+.EncounterMonsterRow.is_defeated .EncounterMonsterRow__name {
+	text-decoration: line-through;
+	color: var(--muted);
 }
 
 .EncounterMonsterRow__character {
@@ -62,7 +71,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
-	margin-bottom: var(--space-1);
+	margin-bottom: var(--space-1-5);
 }
 
 .EncounterMonsterRow__token {
@@ -90,11 +99,11 @@
 }
 
 .EncounterMonsterRow__content .EncounterMonsterRow__name {
-	display: inline-block;
+	display: block;
+	flex: 1;
 	font-weight: 600;
-	font-size: 0.95rem;
+	font-size: 0.875rem;
 	min-width: 0;
-	max-width: 250px;
 	color: var(--text-bright);
 	white-space: nowrap;
 	overflow: hidden;
@@ -123,17 +132,29 @@
 .EncounterMonsterRow__stats {
 	display: flex;
 	align-items: center;
-	gap: var(--space-2);
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+}
+
+.EncounterMonsterRow__statIcon {
+	flex-shrink: 0;
+	color: var(--muted);
+}
+
+.EncounterMonsterRow__hpIcon {
+	color: var(--danger);
+	opacity: 0.85;
 }
 
 .EncounterMonsterRow__initiative {
 	display: inline-flex;
 	align-items: center;
 	gap: 2px;
-	background: color-mix(in srgb, var(--bg), transparent 40%);
-	border: 1px solid color-mix(in srgb, var(--border), transparent 30%);
-	border-radius: var(--radius-xxs);
-	padding: 1px 3px;
+	height: 26px;
+	background: color-mix(in srgb, var(--bg), transparent 35%);
+	border: 1px solid color-mix(in srgb, var(--border), transparent 25%);
+	border-radius: var(--radius-sm);
+	padding: 0 var(--space-1-25);
 	transition: border-color 0.2s, background 0.2s;
 }
 
@@ -192,22 +213,38 @@
 }
 
 .EncounterMonsterRow__hp {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
-	gap: var(--space-1);
+	gap: var(--space-0-5);
+	height: 26px;
+	padding: 0 var(--space-1-5);
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--bg), transparent 35%);
+	border: 1px solid color-mix(in srgb, var(--border), transparent 25%);
+	transition: border-color 0.2s, background 0.2s;
+}
+
+.EncounterMonsterRow__hp:hover {
+	border-color: color-mix(in srgb, var(--accent), transparent 50%);
+	background: color-mix(in srgb, var(--bg), transparent 20%);
+}
+
+.EncounterMonsterRow__hp:focus-within {
+	border-color: var(--accent);
+	background: var(--bg);
 }
 
 .EncounterMonsterRow__hpInput,
 .EncounterMonsterRow__maxHpInput {
-	width: 42px;
-	background: color-mix(in srgb, var(--bg), transparent 40%);
-	border: 1px solid color-mix(in srgb, var(--border), transparent 20%);
-	border-radius: var(--radius-xxs);
-	padding: var(--space-1) 0;
+	width: 34px;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	padding: 0;
 	text-align: center;
-	font-size: 0.8rem;
+	font-size: 0.78125rem;
 	font-weight: 700;
-	transition: border-color 0.2s;
+	font-variant-numeric: tabular-nums;
 	appearance: textfield;
 }
 
@@ -219,17 +256,9 @@
 	margin: 0;
 }
 
-.EncounterMonsterRow__hpInput:hover,
-.EncounterMonsterRow__maxHpInput:hover {
-	border-color: color-mix(in srgb, var(--accent), transparent 50%);
-	background: color-mix(in srgb, var(--bg), transparent 20%);
-}
-
 .EncounterMonsterRow__hpInput:focus,
 .EncounterMonsterRow__maxHpInput:focus {
-	border-color: var(--accent);
 	outline: none;
-	background: var(--bg);
 }
 
 .EncounterMonsterRow__hpInput {
@@ -241,14 +270,18 @@
 }
 
 .EncounterMonsterRow__ac {
-	font-size: 0.75rem;
-	font-weight: 700;
-	color: var(--text);
-	background: color-mix(in srgb, var(--border), transparent 60%);
-	padding: var(--space-1) var(--space-2);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	height: 26px;
+	padding: 0 var(--space-1-75);
 	border-radius: var(--radius-sm);
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
+	background: color-mix(in srgb, var(--bg), transparent 35%);
+	border: 1px solid color-mix(in srgb, var(--border), transparent 25%);
+	font-size: 0.78125rem;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-bright);
 	white-space: nowrap;
 }
 
@@ -269,6 +302,7 @@
 
 .EncounterMonsterRow__actions {
 	margin-left: auto;
+	flex-shrink: 0;
 	display: inline-flex;
 	align-items: center;
 	position: relative;
@@ -406,7 +440,7 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-1);
-	margin-top: var(--space-2);
+	margin-top: var(--space-1-5);
 	width: fit-content;
 	max-width: 100%;
 }
@@ -416,13 +450,13 @@
 	align-items: center;
 	gap: 2px;
 	max-width: 100%;
-	padding: 2px 4px 2px var(--space-2);
-	border-radius: var(--radius-pill);
+	padding: 1px 4px 1px var(--space-1-75);
+	border-radius: var(--radius-sm);
 	background: color-mix(in srgb, var(--warning), transparent 85%);
 	border: 1px solid color-mix(in srgb, var(--warning), transparent 65%);
 	color: var(--text-bright);
-	font-size: 0.75rem;
-	line-height: 1.2;
+	font-size: 0.6875rem;
+	line-height: 1.35;
 }
 
 .EncounterMonsterRow__condition span {
@@ -434,16 +468,16 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 18px;
-	height: 18px;
-	min-width: 18px;
-	min-height: 18px;
+	width: 16px;
+	height: 16px;
+	min-width: 16px;
+	min-height: 16px;
 	padding: 0;
 	border: 0;
 	border-radius: 50%;
 	background: transparent;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: 12px;
 	line-height: 1;
 	cursor: pointer;
 	transition: background-color 0.15s ease, color 0.15s ease;
@@ -457,20 +491,21 @@
 .EncounterMonsterRow__addCondition {
 	display: inline-flex;
 	align-items: center;
-	border: 1px dashed color-mix(in srgb, var(--accent), transparent 60%);
-	border-radius: var(--radius-pill);
+	border: 1px dashed color-mix(in srgb, var(--border), transparent 20%);
+	border-radius: var(--radius-sm);
 	background: transparent;
-	color: var(--accent);
+	color: var(--muted);
 	font: inherit;
-	font-size: 0.75rem;
-	line-height: 1.2;
-	padding: 2px var(--space-2);
+	font-size: 0.6875rem;
+	line-height: 1.35;
+	padding: 1px var(--space-1-75);
 	cursor: pointer;
-	transition: border-color 0.15s ease, background-color 0.15s ease;
+	transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .EncounterMonsterRow__addCondition:hover {
 	border-color: var(--accent);
+	color: var(--accent);
 	background: color-mix(in srgb, var(--accent), transparent 92%);
 }
 
