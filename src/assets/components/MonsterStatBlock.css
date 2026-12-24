@@ -28,6 +28,7 @@
 }
 
 .MonsterStatBlock__token_wrapper {
+	position: relative;
 	width: var(--monster-token-size);
 	min-height: var(--monster-token-size);
 	border-radius: 50%;
@@ -199,19 +200,46 @@
 }
 
 .MonsterStatBlock__replaceTokenButton {
-	min-height: 0;
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	z-index: 3;
+	width: 26px;
+	height: 26px;
+	min-width: 26px;
+	min-height: 26px;
 	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--accent);
-	font-size: 0.75rem;
-	line-height: 1.4;
-	text-align: left;
-	white-space: nowrap;
+	border-radius: 50%;
+	border: 1px solid var(--border);
+	background: var(--panel);
+	color: var(--text-bright);
+	box-shadow: var(--shadow-sm);
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity var(--anim-duration-fast) var(--anim-ease-standard),
+		border-color var(--anim-duration-fast) var(--anim-ease-standard),
+		color var(--anim-duration-fast) var(--anim-ease-standard),
+		background-color var(--anim-duration-fast) var(--anim-ease-standard);
+}
+
+.MonsterStatBlock__token_wrapper:hover .MonsterStatBlock__replaceTokenButton,
+.MonsterStatBlock__token_wrapper:focus-within .MonsterStatBlock__replaceTokenButton {
+	opacity: 1;
+	pointer-events: auto;
 }
 
 .MonsterStatBlock__replaceTokenButton:hover {
-	background: color-mix(in srgb, var(--accent), transparent 82%);
+	border-color: var(--accent);
+	color: var(--accent);
+	background: var(--panel-2);
+}
+
+@media (hover: none) {
+	.MonsterStatBlock__replaceTokenButton {
+		opacity: 1;
+		pointer-events: auto;
+	}
 }
 
 .MonsterStatBlock__stats__wrap {

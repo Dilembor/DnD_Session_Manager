@@ -185,11 +185,15 @@ function MonsterTokenImage({
 				<Button
 					variant="ghost"
 					size={Button.SIZES.SMALL}
+					icon="edit"
 					className="MonsterStatBlock__replaceTokenButton"
-					onClick={onReplace}
-				>
-					{lang.t("Change token")}
-				</Button>
+					aria-label={lang.t("Change token")}
+					title={lang.t("Change token")}
+					onClick={(event) => {
+						event.stopPropagation();
+						onReplace();
+					}}
+				/>
 			)}
 			{isPreviewOpen && hasValidSrc && (
 				<Modal

@@ -251,13 +251,6 @@
 	width: 160px;
 }
 
-.EncounterView__gridItem .MonsterStatBlock__replaceTokenButton {
-	width: auto;
-	height: auto;
-	min-width: 0;
-	white-space: nowrap;
-}
-
 @media (max-width: 1599px) {
 
 	.EncounterView__metrics {

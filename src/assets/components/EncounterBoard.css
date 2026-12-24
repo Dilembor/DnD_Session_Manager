@@ -786,14 +786,15 @@
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__header {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	align-items: start;
+	grid-template-columns: 60px minmax(0, 1fr);
+	align-items: center;
 	gap: var(--space-2-5);
 	margin: 0 0 var(--space-2-5);
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__header.is_token_dropzone {
 	grid-template-columns: minmax(0, 1fr);
+	align-items: start;
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__header__details {
@@ -801,19 +802,15 @@
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__token_wrapper {
-	width: auto !important;
-	height: auto !important;
-	min-width: 40px;
-	max-width: 56px;
+	width: 60px !important;
+	height: 60px !important;
+	min-width: 0;
 	min-height: 0;
-	align-items: center;
-	gap: var(--space-0-75);
 	margin-bottom: 0;
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__header.is_token_dropzone .MonsterStatBlock__token_wrapper {
 	width: 100% !important;
-	max-width: none;
 	height: auto !important;
 }
 
@@ -824,20 +821,25 @@
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__tokenDragProxy,
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__token {
-	width: 40px !important;
-	height: 40px !important;
+	width: 60px !important;
+	height: 60px !important;
 	min-height: 0;
 	min-width: 0;
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__replaceTokenButton {
-	font-size: 0.6875rem;
-	line-height: 1.15;
+	width: 22px;
+	height: 22px;
+	min-width: 22px;
+	min-height: 22px;
+	right: -2px;
+	bottom: -2px;
 	padding: 0;
-	min-height: 0;
-	height: auto;
-	white-space: normal;
-	text-align: center;
+}
+
+.EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__replaceTokenButton .Icon {
+	width: 12px;
+	height: 12px;
 }
 
 .EncounterBoard__tile .MonsterStatBlock .MonsterStatBlock__identity {
