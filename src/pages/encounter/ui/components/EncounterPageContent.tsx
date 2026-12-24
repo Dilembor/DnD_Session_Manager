@@ -241,23 +241,36 @@ export default function EncounterPageContent({ controller }: Props) {
 				<EncounterConditionPicker
 					onClose={() => setConditionTarget(null)}
 					onSelect={(selection) => {
-						if (selection.tabId !== "conditions") return;
+						if (selection.tabId !== "conditions" && selection.tabId !== "diseases") return;
 						const participant = encounter.monsters.find(
 							(monster) => getParticipantInstanceId(monster) === conditionTarget,
 						);
-						const name = selection.name.trim();
-						if (participant && name) {
+						const rawName = selection.name.trim();
+						if (participant && rawName) {
+							const itemSource =
+								typeof selection.item?.source === "string"
+									? selection.item.source.trim().toUpperCase()
+									: "";
+							const entryValue =
+								selection.tabId === "diseases"
+									? `disease:${rawName.includes("|") || !itemSource ? rawName : `${rawName}|${itemSource}`}`
+									: rawName;
+							const normalizeKey = (entry: string) => {
+								const isDisease = entry.startsWith("disease:");
+								const raw = isDisease ? entry.slice("disease:".length) : entry;
+								return `${isDisease ? "disease" : "condition"}:${raw.split("|")[0].trim().toLocaleLowerCase()}`;
+							};
 							const conditions = Array.isArray(participant.encounterConditions)
 								? participant.encounterConditions.filter(
 										(condition): condition is string =>
 											typeof condition === "string" && Boolean(condition.trim()),
 									)
 								: [];
-							const baseName = name.split("|")[0].trim().toLocaleLowerCase();
+							const nextKey = normalizeKey(entryValue);
 							const withoutSameCondition = conditions.filter(
-								(condition) => condition.split("|")[0].trim().toLocaleLowerCase() !== baseName,
+								(condition) => normalizeKey(condition) !== nextKey,
 							);
-							view.updateMonsterConditions(conditionTarget, [...withoutSameCondition, name]);
+							view.updateMonsterConditions(conditionTarget, [...withoutSameCondition, entryValue]);
 						}
 						setConditionTarget(null);
 					}}

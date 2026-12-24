@@ -16,6 +16,7 @@ export {
 	getAbilityModifier,
 	getDamageBonus,
 	preprocessTags,
+	unwrapNoteTags,
 	type DamageAction,
 	type TagTranslate,
 } from "./model/parserTags.ts";

@@ -88,12 +88,43 @@ export const getDamageBonus = (action: DamageAction | null | undefined): string 
 	return bonus > 0 ? `+${bonus}` : `${bonus}`;
 };
 
+export function unwrapNoteTags(text: string): string {
+	let result = "";
+	let cursor = 0;
+	const notePattern = /\{@note\s+/gi;
+	while (cursor < text.length) {
+		notePattern.lastIndex = cursor;
+		const match = notePattern.exec(text);
+		if (!match) {
+			result += text.slice(cursor);
+			break;
+		}
+		result += text.slice(cursor, match.index);
+		const contentStart = match.index + match[0].length;
+		let depth = 1;
+		let pos = contentStart;
+		while (pos < text.length && depth > 0) {
+			const char = text[pos];
+			if (char === "{") depth += 1;
+			else if (char === "}") depth -= 1;
+			pos += 1;
+		}
+		if (depth !== 0) {
+			result += text.slice(match.index);
+			break;
+		}
+		result += unwrapNoteTags(text.slice(contentStart, pos - 1));
+		cursor = pos;
+	}
+	return result;
+}
+
 export function preprocessTags<T>(
 	text: T,
 	translate: TagTranslate = defaultTranslate,
 ): T | string {
 	if (typeof text !== "string") return text;
-	return text
+	return unwrapNoteTags(text)
 		.replace(/{@h}/gi, () => `${translate("Hit:")} `)
 		.replace(/{@dc\s+(\d+)}/gi, (_match, dc: string) =>
 			translate("DC {dc}", { dc }),
@@ -184,7 +215,6 @@ export function preprocessTags<T>(
 			/{@chance\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^|}]*))?(?:\|([^|}]*))?(?:\|([^|}]*))?}/gi,
 			(_match, chance: string, label: string) => label || `${chance}%`,
 		)
-		.replace(/{@note\s+([^}]+)}/gi, "$1")
 		.replace(/{@hom}/gi, "")
 		.replace(/{@loader\s+[^}]+}/gi, "")
 		.replace(/{@quickref\s+([^}]+)}/gi, (_match, content: string) => {

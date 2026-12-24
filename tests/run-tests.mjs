@@ -214,6 +214,7 @@ import {
 	extractContentTokens,
 	getCampaignIgnoreSourcesList,
 	preprocessTags,
+	unwrapNoteTags,
 } from "../src/entities/reference/model.js";
 import {
 	addFallbackTaggedSource,
@@ -9100,14 +9101,14 @@ await run(
 			"MonsterStatBlock",
 			"SpellsBrowser",
 		]);
-		assert.match(viewTag, /\bcanInsertReference=\{Boolean\(onSelectReference\) && \(!selectableTab \|\| activeTab.id === selectableTab\)\}/);
+		assert.match(viewTag, /\bcanInsertReference=\{Boolean\(onSelectReference\) && \(!allowedSelectableTabs \|\| allowedSelectableTabs\.has\(activeTab\.id\)\)\}/);
 		assert.match(
 			viewTag,
-			/\bonSelectBestiary=\{getEnabledHandler\(onSelectReference && \(!selectableTab \|\| selectableTab === "bestiary"\), selectBestiaryReference\)\}/,
+			/\bonSelectBestiary=\{getEnabledHandler\(onSelectReference && \(!allowedSelectableTabs \|\| allowedSelectableTabs\.has\("bestiary"\)\), selectBestiaryReference\)\}/,
 		);
 		assert.match(
 			viewTag,
-			/\bonSelectSpell=\{getEnabledHandler\(onSelectReference && \(!selectableTab \|\| selectableTab === "spells"\), selectSpellReference\)\}/,
+			/\bonSelectSpell=\{getEnabledHandler\(onSelectReference && \(!allowedSelectableTabs \|\| allowedSelectableTabs\.has\("spells"\)\), selectSpellReference\)\}/,
 		);
 		assert.match(
 			rulesViewSource,
@@ -16974,7 +16975,7 @@ await run(
 		);
 		assert.match(
 			tabLoadingSource,
-			/\[activeTab, isGlobalSearch, itemsByTab, reportError\]/,
+			/\[activeTab, isGlobalSearch, itemsByTab, reportError, tabIds\]/,
 		);
 		assertSourceTokensInOrder(
 			hostSource,
@@ -52683,7 +52684,7 @@ await run(
 				"useEffect(() => {",
 				"const tabsToLoad = getReferenceTabsToLoad(",
 				"isGlobalSearch,",
-				"REFERENCE_TAB_POLICIES.map((tab) => tab.id),",
+				"tabIds ?? REFERENCE_TAB_POLICIES.map((tab) => tab.id),",
 				"activeTab.id,",
 				"itemsByTab,",
 				"requestedTabsRef.current,",
@@ -52691,7 +52692,7 @@ await run(
 				"if (!tabsToLoad.length) return undefined;",
 				"tabsToLoad.forEach((tab) => {",
 				"loadReferenceTab(tab, runtime);",
-				"}, [activeTab, isGlobalSearch, itemsByTab, reportError]);",
+				"}, [activeTab, isGlobalSearch, itemsByTab, reportError, tabIds]);",
 			],
 			"reference tab-load scheduling",
 		);
@@ -84635,6 +84636,90 @@ await run("AI patch service applies board, phase, tile, tracker, and combat stat
 		assert.equal(enc.dmBoard.tiles.some((t) => t.kind === "notes" && t.title === "Hazard"), true);
 		assert.equal(enc.dmBoard.resources["g-1"][0].name, "Smoke Bomb");
 	});
+});
+
+await run("Note tags unwrap nested inline tags and preserve unclosed notes", async () => {
+	const seizureNote =
+		"{@note This disease can be inflicted with the {@spell contagion|PHB} spell.}";
+	assert.equal(
+		unwrapNoteTags(seizureNote),
+		"This disease can be inflicted with the {@spell contagion|PHB} spell.",
+	);
+	assert.equal(
+		preprocessTags(seizureNote),
+		"This disease can be inflicted with the {@spell contagion|PHB} spell.",
+	);
+	assert.equal(unwrapNoteTags("{@note visible text}"), "visible text");
+	assert.equal(
+		unwrapNoteTags("{@note Outer {@note inner text} tail}"),
+		"Outer inner text tail",
+	);
+	assert.equal(unwrapNoteTags("{@note unclosed"), "{@note unclosed");
+	assert.equal(
+		preprocessTags(
+			"{@note Additional {@filter animal form choices|bestiary|Miscellaneous=Familiar} may be available.}",
+		),
+		"Additional animal form choices may be available.",
+	);
+	assert.equal(
+		preprocessTags(
+			"{@note This variant is {@link intended for NPCs.|https://example.com}}",
+		),
+		"This variant is intended for NPCs.",
+	);
+	assert.equal(
+		preprocessTags(
+			"{@note Using the {@deck Tarokka Deck|CoS}.}",
+		),
+		"Using the Tarokka Deck.",
+	);
+	assert.equal(
+		formatRulesTooltipText(seizureNote),
+		"This disease can be inflicted with the Contagion spell.",
+	);
+	const tooltipParts = buildTooltipTextParts(seizureNote);
+	assert.equal(
+		tooltipParts.some((part) => part.kind === "text" && /\{@note|\}/.test(part.value)),
+		false,
+	);
+	assert.deepEqual(
+		tooltipParts.find((part) => part.kind === "reference"),
+		{
+			kind: "reference",
+			referenceType: "spell",
+			name: "contagion",
+			label: "Contagion",
+		},
+	);
+	const rendererSource = await fs.readFile(
+		"src/features/rich-content/ui/RichContentRenderer.tsx",
+		"utf8",
+	);
+	assert.match(
+		rendererSource,
+		/const cleanText = unwrapNoteTags\(stripNotesReferenceText\(text\)\);/,
+	);
+});
+
+await run("Encounter condition picker restricts tabs to conditions and diseases", async () => {
+	const [pickerSource, conditionsSource, pageContentSource] = await Promise.all([
+		fs.readFile("src/pages/encounter/ui/components/EncounterConditionPicker.tsx", "utf8"),
+		fs.readFile("src/pages/encounter/ui/components/EncounterConditions.tsx", "utf8"),
+		fs.readFile("src/pages/encounter/ui/components/EncounterPageContent.tsx", "utf8"),
+	]);
+	assert.match(
+		pickerSource,
+		/const ENCOUNTER_CONDITION_PICKER_TABS: ReferenceTabId\[\] = \["conditions", "diseases"\];/,
+	);
+	assert.match(pickerSource, /visibleTabs=\{ENCOUNTER_CONDITION_PICKER_TABS\}/);
+	assert.match(pickerSource, /selectableTabs=\{ENCOUNTER_CONDITION_PICKER_TABS\}/);
+	assert.match(conditionsSource, /parseConditionEntry/);
+	assert.match(conditionsSource, /type=\{parsed\.type\}/);
+	assert.match(
+		pageContentSource,
+		/selection\.tabId !== "conditions" && selection\.tabId !== "diseases"/,
+	);
+	assert.match(pageContentSource, /`disease:\$/);
 });
 
 storage.close();

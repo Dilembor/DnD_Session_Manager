@@ -5,6 +5,15 @@ import type { EncounterViewModel, EncounterViewParticipant } from "../../model/c
 
 const ConditionPreview = createRulesLinkComponent({ RollDice });
 
+const DISEASE_ENTRY_PREFIX = "disease:";
+
+function parseConditionEntry(entry: string): { type: "condition" | "disease"; value: string } {
+	if (entry.startsWith(DISEASE_ENTRY_PREFIX)) {
+		return { type: "disease", value: entry.slice(DISEASE_ENTRY_PREFIX.length) };
+	}
+	return { type: "condition", value: entry };
+}
+
 function formatConditionLabel(condition: string): string {
 	const [name, source] = condition.split("|");
 	if (!source) return name || "";
@@ -27,10 +36,11 @@ export default function EncounterConditions({ monster, instanceId, view, onAdd }
 	return (
 		<div className="EncounterMonsterRow__conditions" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
 			{conditions.map((condition, index) => {
-				const label = formatConditionLabel(condition);
-				const shortLabel = formatConditionShortLabel(condition) || label;
+				const parsed = parseConditionEntry(condition);
+				const label = formatConditionLabel(parsed.value);
+				const shortLabel = formatConditionShortLabel(parsed.value) || label;
 				return (
-					<ConditionPreview type="condition" name={condition} previewOnly key={`${condition}-${index}`}>
+					<ConditionPreview type={parsed.type} name={parsed.value} previewOnly key={`${condition}-${index}`}>
 						<span className="EncounterMonsterRow__condition" title={label}>
 							<span>{shortLabel}</span>
 							<button type="button" aria-label={lang.t("Remove condition: {condition}", { condition: label })} onClick={() => view.updateMonsterConditions(instanceId, conditions.filter((_, itemIndex) => itemIndex !== index))}>×</button>

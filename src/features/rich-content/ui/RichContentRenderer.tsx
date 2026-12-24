@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import {
 	extractContentTokens,
 	preprocessTags,
+	unwrapNoteTags,
 	type TagTranslate,
 } from "../../../entities/reference/index.js";
 import { highlightText } from "../../../shared/ui/index.js";
@@ -321,7 +322,7 @@ function parseRollsAndSpells(
 	options: RichContentRenderOptions,
 ): ReactNode {
 	if (!text) return text as ReactNode;
-	const cleanText = stripNotesReferenceText(text);
+	const cleanText = unwrapNoteTags(stripNotesReferenceText(text));
 	const elements: ReactNode[] = [];
 	let lastIndex = 0;
 	const tokens = extractContentTokens(cleanText);

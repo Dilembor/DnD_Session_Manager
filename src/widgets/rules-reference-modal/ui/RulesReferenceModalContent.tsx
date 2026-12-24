@@ -191,7 +191,9 @@ export default function RulesReferenceModalContent({
 	initialName = "",
 	forceTab = false,
 	onSelectReference = null,
+	visibleTabs,
 	selectableTab,
+	selectableTabs,
 	selectionActionLabel,
 	BestiaryBrowser,
 	MonsterStatBlock,
@@ -205,13 +207,35 @@ export default function RulesReferenceModalContent({
 		setHistoryIndex,
 		setModalOpen,
 	} = useRulesReferenceModalRuntime();
+	const visibleTabList = useMemo(() => {
+		if (!visibleTabs?.length) return REFERENCE_TABS;
+		const allowed = new Set(visibleTabs);
+		const filtered = REFERENCE_TABS.filter((tab) => allowed.has(tab.id));
+		return filtered.length ? filtered : REFERENCE_TABS;
+	}, [visibleTabs]);
+	const visibleTabIds = useMemo(
+		() => visibleTabList.map((tab) => tab.id),
+		[visibleTabList],
+	);
+	const visibleTabSet = useMemo(
+		() => new Set<ReferenceTabId>(visibleTabIds),
+		[visibleTabIds],
+	);
+	const allowedSelectableTabs = useMemo<Set<ReferenceTabId> | null>(() => {
+		if (selectableTabs?.length) return new Set(selectableTabs);
+		if (selectableTab) return new Set([selectableTab]);
+		return null;
+	}, [selectableTab, selectableTabs]);
 	const listRef = useRef<ReactList | null>(null);
 	const referenceTabLoadRefs = useReferenceTabLoadRuntime();
 	const handledNavigationRequestIdRef = useRef<number | null>(null);
 	const hasInitializedNavigationRef = useRef(false);
 	const shouldScrollToActiveRef = useRef(false);
 	const pendingNavigationTabRef = useRef<ReferenceTabId | null>(null);
-	const [activeTabId, setActiveTabId] = useState(getInitialTabId(initialTab));
+	const [activeTabId, setActiveTabId] = useState<ReferenceTabId>(() => {
+		const initialTabId = getInitialTabId(initialTab);
+		return visibleTabSet.has(initialTabId) ? initialTabId : visibleTabList[0].id;
+	});
 	const [query, setQuery] = useState("");
 	const [isDetailedSearch, setIsDetailedSearch] = useState(false);
 	const [itemsByTab, setItemsByTab] = useState<Partial<Record<ReferenceTabId, UiReferenceItem[]>>>({});
@@ -232,7 +256,7 @@ export default function RulesReferenceModalContent({
 		activeSelectedName,
 		isLoading,
 		normalizedQuery,
-	} = deriveActiveState(activeTabId, itemsByTab, selectedByTab, loadingByTab, query);
+	} = deriveActiveState(activeTabId, visibleTabList, itemsByTab, selectedByTab, loadingByTab, query);
 	const isGlobalSearch = Boolean(normalizedQuery);
 	const { canNavigateBack, canNavigateForward } = getReferenceHistoryAvailability(
 		navigationHistory.index,
@@ -245,7 +269,7 @@ export default function RulesReferenceModalContent({
 	}, [recordHistoryEntry]);
 
 	const applyNavigationEntry = useCallback((entry: RulesReferenceModalHistoryEntry) => {
-		if (!isReferenceTabId(entry.tabId)) return;
+		if (!isReferenceTabId(entry.tabId) || !visibleTabSet.has(entry.tabId)) return;
 		shouldScrollToActiveRef.current = true;
 		pendingNavigationTabRef.current = null;
 		setActiveTabId(entry.tabId);
@@ -253,7 +277,7 @@ export default function RulesReferenceModalContent({
 			...current,
 			[entry.tabId]: entry.name,
 		}));
-	}, []);
+	}, [visibleTabSet]);
 
 	const navigateHistory = useCallback(
 		(direction: -1 | 1) => {
@@ -269,7 +293,7 @@ export default function RulesReferenceModalContent({
 
 	const navigateToReference = useCallback(
 		(tabId: unknown, name: string) => {
-			if (!isReferenceTabId(tabId) || !name) return;
+			if (!isReferenceTabId(tabId) || !visibleTabSet.has(tabId) || !name) return;
 
 			shouldScrollToActiveRef.current = true;
 			pendingNavigationTabRef.current = null;
@@ -280,17 +304,17 @@ export default function RulesReferenceModalContent({
 				[tabId]: name,
 			}));
 		},
-		[recordNavigation],
+		[recordNavigation, visibleTabSet],
 	);
 
 	const applyTabOnlyNavigation = useCallback((tabId: unknown) => {
-		if (!isReferenceTabId(tabId)) return;
+		if (!isReferenceTabId(tabId) || !visibleTabSet.has(tabId)) return;
 
 		shouldScrollToActiveRef.current = false;
 		pendingNavigationTabRef.current = null;
 		setActiveTabId(tabId);
 		setSelectedByTab((current) => applyReferenceTabOnlySelection(current, tabId));
-	}, []);
+	}, [visibleTabSet]);
 
 	useReferenceTabLoadLifecycle(referenceTabLoadRuntime, setModalOpen);
 
@@ -350,9 +374,10 @@ export default function RulesReferenceModalContent({
 		itemsByTab,
 		runtime: referenceTabLoadRuntime,
 		tabById: TAB_BY_ID,
+		tabIds: visibleTabIds,
 	});
 	const filteredItemsByTab = useMemo(() => {
-		return REFERENCE_TABS.reduce<Partial<Record<ReferenceTabId, UiReferenceItem[]>>>((result, tab) => {
+		return visibleTabList.reduce<Partial<Record<ReferenceTabId, UiReferenceItem[]>>>((result, tab) => {
 			const items = itemsByTab[tab.id] || EMPTY_ITEMS;
 			const searchMatches = filterReferenceItems(
 				tab,
@@ -368,17 +393,18 @@ export default function RulesReferenceModalContent({
 		itemsByTab,
 		normalizedQuery,
 		isDetailedSearch,
+		visibleTabList,
 	]);
 	const filteredItems = filteredItemsByTab[activeTab.id] || EMPTY_ITEMS;
 	const tabsWithSearchMatches = useMemo<Set<ReferenceTabId>>(() => {
 		if (!normalizedQuery) return new Set<ReferenceTabId>();
 
 		return new Set(
-			REFERENCE_TABS.filter(
+			visibleTabList.filter(
 				(tab) => (filteredItemsByTab[tab.id] || EMPTY_ITEMS).length > 0,
 			).map((tab) => tab.id),
 		);
-	}, [filteredItemsByTab, normalizedQuery]);
+	}, [filteredItemsByTab, normalizedQuery, visibleTabList]);
 
 	useEffect(() => {
 		const plan = getReferenceSelectionReconciliationPlan({
@@ -461,6 +487,7 @@ export default function RulesReferenceModalContent({
 	const selectedMeta = getReferenceMeta(activeTab, selectedItem);
 
 	const selectTab = (tabId: ReferenceTabId) => {
+		if (!visibleTabSet.has(tabId)) return;
 		const plan = getReferenceTabSelectionPlan(
 			tabId,
 			selectedByTab[tabId] || "",
@@ -507,7 +534,7 @@ export default function RulesReferenceModalContent({
 	);
 
 	const insertReference = (tabId: ReferenceTabId, item: UiReferenceItem) => {
-		if (selectableTab && tabId !== selectableTab) return;
+		if (allowedSelectableTabs && !allowedSelectableTabs.has(tabId)) return;
 		const selection = createReferenceSelection(tabId, item);
 		if (selection && onSelectReference) onSelectReference(selection);
 	};
@@ -525,7 +552,7 @@ export default function RulesReferenceModalContent({
 				meta={getReferenceListMeta(activeTab, item)}
 				active={selectedItem === item}
 				onSelect={() => selectItem(selectionName)}
-				onInsert={selectableTab ? undefined : () => insertReference(activeTab.id, item)}
+				onInsert={allowedSelectableTabs ? undefined : () => insertReference(activeTab.id, item)}
 			/>
 		);
 	};
@@ -533,7 +560,7 @@ export default function RulesReferenceModalContent({
 	return (
 		<RulesReferenceModalView
 			activeTab={activeTab}
-			tabs={REFERENCE_TABS}
+			tabs={visibleTabList}
 			query={query}
 			isDetailedSearch={isDetailedSearch}
 			activeSelectedName={activeSelectedName}
@@ -545,7 +572,7 @@ export default function RulesReferenceModalContent({
 			filteredItems={filteredItems}
 			selectedItem={selectedItem}
 			selectedMeta={selectedMeta}
-			canInsertReference={Boolean(onSelectReference) && (!selectableTab || activeTab.id === selectableTab)}
+			canInsertReference={Boolean(onSelectReference) && (!allowedSelectableTabs || allowedSelectableTabs.has(activeTab.id))}
 			selectionActionLabel={selectionActionLabel}
 			listRef={listRef}
 			renderReferenceItem={renderReferenceItem}
@@ -554,8 +581,8 @@ export default function RulesReferenceModalContent({
 			onToggleDetailedSearch={() => setIsDetailedSearch((value) => !value)}
 			onSelectTab={selectTab}
 			onEmbeddedSelection={recordEmbeddedReferenceSelection}
-			onSelectBestiary={getEnabledHandler(onSelectReference && (!selectableTab || selectableTab === "bestiary"), selectBestiaryReference)}
-			onSelectSpell={getEnabledHandler(onSelectReference && (!selectableTab || selectableTab === "spells"), selectSpellReference)}
+			onSelectBestiary={getEnabledHandler(onSelectReference && (!allowedSelectableTabs || allowedSelectableTabs.has("bestiary")), selectBestiaryReference)}
+			onSelectSpell={getEnabledHandler(onSelectReference && (!allowedSelectableTabs || allowedSelectableTabs.has("spells")), selectSpellReference)}
 			onInsertReference={insertReference}
 			BestiaryBrowser={BestiaryBrowser}
 			MonsterStatBlock={MonsterStatBlock}
@@ -587,12 +614,17 @@ export function createRulesReferenceModalContentComponent({
 
 function deriveActiveState(
 	activeTabId: ReferenceTabId,
+	visibleTabList: ReferenceTab[],
 	itemsByTab: Partial<Record<ReferenceTabId, UiReferenceItem[]>>,
 	selectedByTab: Partial<Record<ReferenceTabId, string>>,
 	loadingByTab: Partial<Record<ReferenceTabId, boolean>>,
 	query: string,
 ) {
-	const activeTab = TAB_BY_ID.get(activeTabId) ?? REFERENCE_TABS[0];
+	const candidate = TAB_BY_ID.get(activeTabId);
+	const activeTab =
+		candidate && visibleTabList.includes(candidate)
+			? candidate
+			: visibleTabList[0];
 	return {
 		activeTab,
 		hasLoadedActiveTab: Object.prototype.hasOwnProperty.call(itemsByTab, activeTab.id),

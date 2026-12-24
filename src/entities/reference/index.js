@@ -35,6 +35,7 @@ export {
 	getAbilityModifier,
 	getDamageBonus,
 	preprocessTags,
+	unwrapNoteTags,
 } from "./model/parserTags.ts";
 export {
 	getCampaignIgnoreSourcesList,

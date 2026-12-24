@@ -13,7 +13,9 @@ export interface RulesReferenceModalContentProps {
 	initialName?: string;
 	forceTab?: boolean;
 	onSelectReference?: ((selection: ReferenceSelection) => void) | null;
+	visibleTabs?: ReferenceTabId[];
 	selectableTab?: ReferenceTabId;
+	selectableTabs?: ReferenceTabId[];
 	selectionActionLabel?: string;
 }
 

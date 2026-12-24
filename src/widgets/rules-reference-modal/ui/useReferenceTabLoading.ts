@@ -48,6 +48,7 @@ export interface UseReferenceTabLoadingOptions<TItem extends ReferenceItem> {
 	itemsByTab: ItemsByTab<TItem>;
 	runtime: ReferenceTabLoadRuntime<TItem>;
 	tabById: { get(tabId: ReferenceTabId): ReferenceTabLoadTarget | undefined };
+	tabIds?: ReferenceTabId[];
 }
 
 interface ActiveReferenceTabLoad<TItem extends ReferenceItem> {
@@ -99,12 +100,13 @@ export function useReferenceTabLoading<TItem extends ReferenceItem>({
 	itemsByTab,
 	runtime,
 	tabById,
+	tabIds,
 }: UseReferenceTabLoadingOptions<TItem>): void {
 	const { reportError, requestedTabsRef } = runtime;
 	useEffect(() => {
 		const tabsToLoad = getReferenceTabsToLoad(
 			isGlobalSearch,
-			REFERENCE_TAB_POLICIES.map((tab) => tab.id),
+			tabIds ?? REFERENCE_TAB_POLICIES.map((tab) => tab.id),
 			activeTab.id,
 			itemsByTab,
 			requestedTabsRef.current,
@@ -115,7 +117,7 @@ export function useReferenceTabLoading<TItem extends ReferenceItem>({
 		tabsToLoad.forEach((tab) => {
 			loadReferenceTab(tab, runtime);
 		});
-	}, [activeTab, isGlobalSearch, itemsByTab, reportError]);
+	}, [activeTab, isGlobalSearch, itemsByTab, reportError, tabIds]);
 }
 
 function startReferenceTabLoad<TItem extends ReferenceItem>(
