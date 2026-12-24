@@ -185,11 +185,20 @@
 	min-height: 0;
 }
 
+.EncounterBoard .SpellCard__name {
+	font-size: 1.3rem;
+}
+
+.EncounterBoard .SpellCard__meta {
+	font-size: .7rem;
+    margin-bottom: var(--space-2);
+}
+
 .EncounterBoard .EncounterParticipantList {
 	width: 100%;
 	min-width: 0;
 	margin: 0;
-	padding: 0 var(--space-1) 0 0;
+	padding: 0 var(--space-1);
 	max-height: none;
 	gap: var(--space-1-25);
 }
@@ -299,7 +308,6 @@
 }
 
 .EncounterBoard__line,
-.EncounterBoard__phases,
 .EncounterBoard__resources,
 .EncounterBoard__form {
 	display: flex;
@@ -315,13 +323,14 @@
 	background: var(--panel);
 	border-bottom: 1px solid var(--border);
 	padding: var(--space-1-5) var(--space-3);
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 }
 
 .EncounterBoard__phases {
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
+	flex-wrap: nowrap;
 	flex: 1;
 	min-width: 0;
 	gap: var(--space-1-5);
@@ -335,7 +344,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 }
 
 .EncounterBoard__turnControls {
@@ -992,7 +1001,8 @@
 
 @media (max-width: 600px) {
 	.EncounterBoard .EncounterView__turnBar,
-	.EncounterBoard .EncounterView__turnBarActions {
+	.EncounterBoard .EncounterView__turnBarActions,
+	.EncounterBoard__phasesRow {
 		flex-wrap: wrap;
 	}
 }
