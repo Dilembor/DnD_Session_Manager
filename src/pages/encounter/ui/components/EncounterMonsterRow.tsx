@@ -54,27 +54,31 @@ type EncounterMonsterCombatStatsProps = Pick<
 function EncounterInitiativeInput({
 	monster,
 	instanceId,
+	isCharacter,
 	view,
 }: {
 	monster: EncounterViewParticipant;
 	instanceId: string;
+	isCharacter: boolean;
 	view: Pick<EncounterViewModel, "updateMonsterInitiative" | "rollMonsterInitiative">;
 }) {
 	return (
 		<div className="EncounterMonsterRow__initiative">
-			<Tooltip content={lang.t("Roll initiative (d20 + DEX)")}>
-				<button
-					type="button"
-					className="EncounterMonsterRow__initRollBtn"
-					onClick={(event) => {
-						event.stopPropagation();
-						view.rollMonsterInitiative(instanceId);
-					}}
-					aria-label={lang.t("Roll initiative")}
-				>
-					<Icon name="dice" size={13} />
-				</button>
-			</Tooltip>
+			{!isCharacter && (
+				<Tooltip content={lang.t("Roll initiative (d20 + DEX)")}>
+					<button
+						type="button"
+						className="EncounterMonsterRow__initRollBtn"
+						onClick={(event) => {
+							event.stopPropagation();
+							view.rollMonsterInitiative(instanceId);
+						}}
+						aria-label={lang.t("Roll initiative")}
+					>
+						<Icon name="dice" size={13} />
+					</button>
+				</Tooltip>
+			)}
 			<input
 				type="number"
 				aria-label={lang.t("Initiative")}
@@ -413,7 +417,12 @@ export default function EncounterMonsterRow({
 							onHpBlur={onHpBlur}
 						/>
 					)}
-					<EncounterInitiativeInput monster={monster} instanceId={instanceId} view={view} />
+					<EncounterInitiativeInput
+						monster={monster}
+						instanceId={instanceId}
+						isCharacter={isCharacter}
+						view={view}
+					/>
 				</div>
 				<EncounterConditions
 					monster={monster}

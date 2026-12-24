@@ -594,7 +594,7 @@ export default function useEncounterView(): EncounterViewModel {
 		(instanceId: string) => {
 			if (!encounter) return;
 			const target = encounter.monsters.find((m) => m.instanceId === instanceId);
-			if (!target || isLinkedMonsterLoading(target)) return;
+			if (!target || isEncounterCharacterParticipant(target) || isLinkedMonsterLoading(target)) return;
 			const roll = rollParticipantInitiative(target);
 			const updatedMonsters = encounter.monsters.map((m) =>
 				m.instanceId === instanceId ? { ...m, initiative: roll } : m,
@@ -606,12 +606,13 @@ export default function useEncounterView(): EncounterViewModel {
 
 	const rollAllInitiatives = useCallback(() => {
 		if (!encounter || !encounter.monsters.length) return;
-		const ready = encounter.monsters.some((m) => !isLinkedMonsterLoading(m));
-		if (!ready) return;
+		const canRoll = (m: EncounterViewParticipant) =>
+			!isEncounterCharacterParticipant(m) && !isLinkedMonsterLoading(m);
+		if (!encounter.monsters.some(canRoll)) return;
 		const updatedMonsters = encounter.monsters.map((m) => (
-			isLinkedMonsterLoading(m)
-				? m
-				: { ...m, initiative: rollParticipantInitiative(m) }
+			canRoll(m)
+				? { ...m, initiative: rollParticipantInitiative(m) }
+				: m
 		));
 		updatedMonsters.sort((a, b) => {
 			const initA = a.initiative != null ? Number(a.initiative) : getExpectedInitiative(a);
