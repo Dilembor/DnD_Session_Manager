@@ -18,15 +18,30 @@ export function normalizeImportStrategy(strategy: unknown): ImportStrategy {
 		: "append";
 }
 
+const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
+
+function checkArchiveSize(bytes: Buffer) {
+	if (bytes.length > MAX_ARCHIVE_BYTES)
+		throw Object.assign(new Error("Archive exceeds 512 MiB."), { status: 413 });
+}
+
 export function parseArchivePayload(buffer: Buffer | null | undefined): Record<string, unknown> {
 	if (!buffer) {
 		const error: HttpError = new Error("Archive file was not provided.");
 		error.status = 400;
 		throw error;
 	}
+	checkArchiveSize(buffer);
 	const isGzip = buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b;
-	const raw = isGzip ? zlib.gunzipSync(buffer) : buffer;
-	return JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+	try {
+		const raw = isGzip ? zlib.gunzipSync(buffer, { maxOutputLength: MAX_ARCHIVE_BYTES }) : buffer;
+		return JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+	} catch (cause) {
+		const tooLarge = (cause as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE";
+		throw Object.assign(new Error(tooLarge ? "Archive exceeds 512 MiB." : "Invalid archive file.", { cause }), {
+			status: tooLarge ? 413 : 400,
+		});
+	}
 }
 
 function buildArchivePayload(
@@ -45,8 +60,10 @@ function buildArchivePayload(
 }
 
 export function createDownload(payload: unknown, filename: string) {
+	const raw = Buffer.from(JSON.stringify(payload), "utf8");
+	checkArchiveSize(raw);
 	return {
-		buffer: zlib.gzipSync(Buffer.from(JSON.stringify(payload), "utf8")),
+		buffer: zlib.gzipSync(raw),
 		contentType: "application/gzip",
 		filename,
 	};
@@ -199,6 +216,17 @@ export function createBackupCommands(
 		}
 	}
 
+	async function allPayload() {
+		const [campaigns, applicationData] = await snapshot(async () => {
+			const slugs = await repository.listCampaignSlugs();
+			return Promise.all([
+				Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
+				repository.exportApplicationDataArchiveBundle(slugs),
+			]);
+		});
+		return buildArchivePayload("all", campaigns, now(), applicationData);
+	}
+
 	return {
 		exportAll() {
 			return snapshot(async () => {
@@ -206,18 +234,9 @@ export function createBackupCommands(
 				return Promise.all(slugs.map(repository.exportCampaignBundle));
 			});
 		},
+		exportSyncPayload: allPayload,
 		async exportAllArchive() {
-			const [campaigns, applicationData] = await snapshot(async () => {
-				const slugs = await repository.listCampaignSlugs();
-				return Promise.all([
-					Promise.all(slugs.map(repository.exportCampaignArchiveBundle)),
-					repository.exportApplicationDataArchiveBundle(slugs),
-				]);
-			});
-			return createDownload(
-				buildArchivePayload("all", campaigns, now(), applicationData),
-				`prm-full-backup-${date()}.prma.gz`,
-			);
+			return createDownload(await allPayload(), `prm-full-backup-${date()}.prma.gz`);
 		},
 		async exportCampaignArchive({ slug }: { slug: string }) {
 			const campaign = await snapshot(() => repository.exportCampaignArchiveBundle(slug));

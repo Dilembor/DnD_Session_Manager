@@ -113,6 +113,8 @@ export interface SettingsDatabaseUpdateViewProps {
 
 export interface SettingsModalViewProps {
 	initialAi?: boolean;
+	initialDrive?: boolean;
+	driveControls?: (section: "drive" | "backups", navigate: (section: "drive" | "backups") => void) => ReactElement;
 	archiveControls?: ReactElement;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
@@ -127,7 +129,7 @@ export interface SettingsModalViewProps {
 }
 
 type SettingsAiGroupProps = Omit<SettingsAiViewProps, "autoApplyAiChanges" | "onAutoApplyAiChangesChange"> & SettingsModalCompositionSlots;
-type SettingsSection = "general" | "campaign" | "ai" | "storage";
+type SettingsSection = "general" | "campaign" | "ai" | "storage" | "drive" | "backups";
 
 function LanguageFlag({ code }: { code: string }) {
 	if (code !== "uk" && code !== "en") return null;
@@ -1229,23 +1231,19 @@ export function SettingsDatabaseUpdateGroup({
 
 function SettingsScopedGroup({
 	activeSection,
-	archiveControls,
 	scope,
 	notes,
 	sources,
 	ai,
 	storage,
-	databaseUpdate,
 	EditableField,
 }: {
 	activeSection: SettingsSection;
-	archiveControls?: ReactElement;
 	scope: SettingsScopeViewProps;
 	notes: SettingsNotesViewProps;
 	sources: SettingsSourcesViewProps;
 	ai: SettingsAiViewProps;
 	storage: SettingsStorageViewProps;
-	databaseUpdate: SettingsDatabaseUpdateViewProps;
 } & SettingsModalCompositionSlots) {
 	const scopePicker = (
 		<label className="SettingsModal__field SettingsModal__scope">
@@ -1291,9 +1289,8 @@ function SettingsScopedGroup({
 	return (
 		<div className="SettingsModal__group SettingsModal__section">
 			<div className="SettingsModal__sectionHeader">
-				<h3>{lang.t(activeSection === "storage" ? "Data & history" : "Campaign settings")}</h3>
+				<h3>{lang.t(activeSection === "storage" ? "Storage & history" : "Campaign settings")}</h3>
 			</div>
-			{activeSection === "storage" && archiveControls}
 			{scopePicker}
 
 			<div hidden={activeSection !== "campaign"}>
@@ -1305,7 +1302,6 @@ function SettingsScopedGroup({
 			</div>
 			<div hidden={activeSection !== "storage"}>
 			<SettingsStorageGroup {...storage} />
-			<SettingsDatabaseUpdateGroup {...databaseUpdate} />
 			</div>
 		</div>
 	);
@@ -1313,6 +1309,8 @@ function SettingsScopedGroup({
 
 export default function SettingsModalView({
 	initialAi,
+	initialDrive,
+	driveControls,
 	archiveControls,
 	notification,
 	general,
@@ -1325,7 +1323,9 @@ export default function SettingsModalView({
 	onNotificationClose,
 	EditableField,
 }: SettingsModalViewProps & SettingsModalCompositionSlots) {
-	const [activeSection, setActiveSection] = useState<SettingsSection>(initialAi ? "ai" : "general");
+	const [activeSection, setActiveSection] = useState<SettingsSection>(
+		initialDrive && driveControls ? "drive" : initialAi ? "ai" : "general",
+	);
 	const helpId = useId();
 	const [helpOpen, setHelpOpen] = useState(false);
 	const [header, setHeader] = useState<Element | null>(null);
@@ -1337,7 +1337,9 @@ export default function SettingsModalView({
 		{ id: "general", label: "General" },
 		{ id: "campaign", label: "Campaign" },
 		{ id: "ai", label: "AI assistant" },
-		{ id: "storage", label: "Data & history" },
+		{ id: "storage", label: "Storage & history" },
+		...(archiveControls ? [{ id: "backups" as const, label: "Backups" }] : []),
+		...(driveControls ? [{ id: "drive" as const, label: "Google Drive" }] : []),
 	];
 	return (
 		<div className="SettingsModal" ref={findHeader}>
@@ -1377,17 +1379,26 @@ export default function SettingsModalView({
 					))}
 				</nav>
 				<div className="SettingsModal__content">
-			<div hidden={activeSection !== "general"}><SettingsGeneralGroup {...general} /></div>
-			<div hidden={activeSection === "general"}>
+			<div hidden={activeSection !== "general"}>
+				<SettingsGeneralGroup {...general} />
+				<SettingsDatabaseUpdateGroup {...databaseUpdate} />
+			</div>
+			{activeSection === "drive" && driveControls?.("drive", setActiveSection)}
+			{activeSection === "backups" && (
+				<div className="SettingsModal__group SettingsModal__section">
+					<h3>{lang.t("Backups")}</h3>
+					{archiveControls}
+					{driveControls?.("backups", setActiveSection)}
+				</div>
+			)}
+			<div hidden={activeSection === "general" || activeSection === "drive" || activeSection === "backups"}>
 			<SettingsScopedGroup
 				activeSection={activeSection}
-				archiveControls={archiveControls}
 				scope={scope}
 				notes={notes}
 				sources={sources}
 				ai={ai}
 				storage={storage}
-				databaseUpdate={databaseUpdate}
 				EditableField={EditableField}
 			/>
 			</div>

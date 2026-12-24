@@ -41,6 +41,8 @@ export interface SettingsModalRuntime {
 
 export interface SettingsModalContentProps {
 	initialAi?: boolean;
+	initialDrive?: boolean;
+	driveControls?: (section: "drive" | "backups", navigate: (section: "drive" | "backups") => void) => ReactElement;
 	archiveControls?: ReactElement;
 	onCancel: () => void;
 	runtime: SettingsModalRuntime;

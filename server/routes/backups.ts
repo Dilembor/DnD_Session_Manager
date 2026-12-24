@@ -1,14 +1,14 @@
+import { libraryGate } from "../modules/backups/libraryGate.ts";
+import { backupCommands, backupLibrary, reviewBackup } from "../modules/backups/runtime.ts";
 import express, { type Request, type Response, type Router } from "express";
 import multer from "multer";
 import storage from "../storage.ts";
 import { historyService } from "../modules/history/runtime.ts";
 import {
-	createBackupCommands,
 	normalizeImportStrategy,
 	parseArchivePayload,
 	parseList,
 } from "../modules/backups/application/backupCommands.ts";
-import { createSqliteBackupRepository } from "../modules/backups/infrastructure/sqliteBackupRepository.ts";
 import {
 	validateCampaignArchiveEnvelope,
 	validateCampaignBundleCollection,
@@ -21,9 +21,6 @@ import {
 	validationIssue,
 } from "../http/requestValidation.ts";
 
-const backupCommands = createBackupCommands(
-	createSqliteBackupRepository(storage),
-);
 const archiveUpload = multer({
 	storage: multer.memoryStorage(),
 	limits: { fileSize: 200 * 1024 * 1024 },
@@ -52,12 +49,9 @@ function createBackupsRouter({
 	}
 
 	function attachmentDisposition(filename: string): string {
-		const encoded = encodeURIComponent(
-			String(filename || "download"),
-		).replace(
+		const encoded = encodeURIComponent(String(filename || "download")).replace(
 			/['()*]/g,
-			(character) =>
-				`%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+			(character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
 		);
 		return `attachment; filename="${asciiFallbackFilename(filename)}"; filename*=UTF-8''${encoded}`;
 	}
@@ -67,32 +61,20 @@ function createBackupsRouter({
 		download: { contentType: string; filename: string; buffer: Buffer },
 	): void {
 		res.setHeader("Content-Type", download.contentType);
-		res.setHeader(
-			"Content-Disposition",
-			attachmentDisposition(download.filename),
-		);
+		res.setHeader("Content-Disposition", attachmentDisposition(download.filename));
 		res.send(download.buffer);
 	}
 
 	function readUploadedArchivePayload(req: Request): Record<string, unknown> {
 		if (!req.file?.buffer) {
 			throw createRequestValidationError(
-				[
-					validationIssue(
-						"archive",
-						"Archive file was not provided.",
-						"required",
-					),
-				],
+				[validationIssue("archive", "Archive file was not provided.", "required")],
 				"Invalid archive file.",
 			);
 		}
 
 		try {
-			return parseArchivePayload(req.file.buffer) as Record<
-				string,
-				unknown
-			>;
+			return parseArchivePayload(req.file.buffer) as Record<string, unknown>;
 		} catch {
 			throw createRequestValidationError(
 				[
@@ -107,9 +89,7 @@ function createBackupsRouter({
 		}
 	}
 
-	function campaignBundlesFromImportPayload(
-		payload: unknown,
-	): Record<string, unknown>[] {
+	function campaignBundlesFromImportPayload(payload: unknown): Record<string, unknown>[] {
 		if (Array.isArray(payload)) {
 			return payload as Record<string, unknown>[];
 		}
@@ -118,15 +98,10 @@ function createBackupsRouter({
 			return record.campaigns as Record<string, unknown>[];
 		}
 		const bundle = record?.bundle as Record<string, unknown> | undefined;
-		return record?.meta || bundle?.meta
-			? [record as Record<string, unknown>]
-			: [];
+		return record?.meta || bundle?.meta ? [record as Record<string, unknown>] : [];
 	}
 
-	async function findReplacedCampaignSlugs(
-		payload: unknown,
-		strategy: string,
-	): Promise<string[]> {
+	async function findReplacedCampaignSlugs(payload: unknown, strategy: string): Promise<string[]> {
 		if (strategy === "wipe_and_replace") {
 			return storage.listExportableCampaignSlugs();
 		}
@@ -138,9 +113,7 @@ function createBackupsRouter({
 			const meta = bundle?.meta as Record<string, unknown> | undefined;
 			const campaignId = meta?.id;
 			if (campaignId == null) continue;
-			const slug = await storage.findCampaignSlugById(
-				campaignId as string | number,
-			);
+			const slug = await storage.findCampaignSlugById(campaignId as string | number);
 			if (slug) slugs.push(slug);
 		}
 		return [...new Set(slugs)];
@@ -153,6 +126,69 @@ function createBackupsRouter({
 		}
 	}
 
+	router.use("/backup-library", (req, res, next) => {
+		res.set("Cache-Control", "no-store");
+		if (
+			!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress || "") ||
+			req.get("X-PRM-Backup") !== "1" ||
+			!["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)
+		)
+			return res.sendStatus(403);
+		next();
+	});
+	router.post("/backup-library/:action", archiveUpload.single("archive"), async (req, res, next) => {
+		try {
+			const { action } = req.params;
+			res.locals.readOnly = action !== "restore";
+			const { id, remote, token } = req.body ?? {};
+			const cloud = remote === true;
+			if (action === "cloud") {
+				res.json(await backupLibrary.cloud());
+				return;
+			}
+			if (action === "configure") {
+				await backupLibrary.configure(req.body);
+				await backupLibrary.tick();
+			} else if (action === "create") {
+				await backupLibrary.create();
+			} else if (action === "remove") {
+				await backupLibrary.remove(id, cloud);
+			} else if (action === "download") {
+				const file = await backupLibrary.read(id, cloud);
+				sendDownload(res, { buffer: file.bytes, filename: file.name, contentType: "application/gzip" });
+				return;
+			} else if (action === "preview" || action === "restore") {
+				const bytes = req.file?.buffer ?? (await backupLibrary.read(id, cloud)).bytes;
+				const payload = assertValidRequest<Record<string, unknown>>(
+					parseArchivePayload(bytes),
+					validateCampaignArchiveEnvelope,
+					"archive",
+				);
+				const review = async () => {
+					const result = await reviewBackup(
+						bytes,
+						payload,
+						action === "preview" ? undefined : (token ?? null),
+					);
+					if ("affected" in result) await clearHistoryForSlugs(result.affected);
+					return result;
+				};
+				const result = action === "restore" ? await libraryGate.exclusive(review) : await review();
+				if (!("affected" in result)) {
+					res.json(result);
+					return;
+				}
+				res.json({ ok: true });
+				return;
+			} else if (action !== "status") {
+				res.sendStatus(404);
+				return;
+			}
+			res.json(await backupLibrary.status());
+		} catch (error) {
+			next(error);
+		}
+	});
 	router.get("/export-all", async (_req, res, next) => {
 		try {
 			res.json(await backupCommands.exportAll());
@@ -182,22 +218,19 @@ function createBackupsRouter({
 		}
 	});
 
-	router.get(
-		"/campaigns/:slug/export/partial-archive",
-		async (req, res, next) => {
-			try {
-				sendDownload(
-					res,
-					await backupCommands.exportPartialArchive({
-						slug: req.params.slug,
-						sections: req.query.sections,
-					}),
-				);
-			} catch (error) {
-				next(error);
-			}
-		},
-	);
+	router.get("/campaigns/:slug/export/partial-archive", async (req, res, next) => {
+		try {
+			sendDownload(
+				res,
+				await backupCommands.exportPartialArchive({
+					slug: req.params.slug,
+					sections: req.query.sections,
+				}),
+			);
+		} catch (error) {
+			next(error);
+		}
+	});
 
 	router.post(
 		"/campaigns/:slug/import/partial-archive",
@@ -231,59 +264,50 @@ function createBackupsRouter({
 		},
 	);
 
-	router.post(
-		"/import-all",
-		validateBody(validateCampaignBundleCollection),
-		async (req, res, next) => {
-			try {
-				const strategy = normalizeImportStrategy(req.query.strategy);
-				const affectedCampaigns = await findReplacedCampaignSlugs(
-					req.validatedBody,
-					strategy,
-				);
+	router.post("/import-all", validateBody(validateCampaignBundleCollection), async (req, res, next) => {
+		try {
+			const strategy = normalizeImportStrategy(req.query.strategy);
+			const result = await libraryGate.exclusive(async () => {
+				const affectedCampaigns = await findReplacedCampaignSlugs(req.validatedBody, strategy);
+				if (strategy === "wipe_and_replace") await backupLibrary.safety();
 				const result = await backupCommands.importAll({
 					payload: req.validatedBody,
 					strategy,
 				});
 				await clearHistoryForSlugs(affectedCampaigns);
-				res.status(201).json(result);
-			} catch (error) {
-				next(error);
-			}
-		},
-	);
+				return result;
+			});
+			res.status(201).json(result);
+		} catch (error) {
+			next(error);
+		}
+	});
 
-	router.post(
-		"/import-archive",
-		archiveUpload.single("archive"),
-		async (req, res, next) => {
-			try {
-				const payload = assertValidRequest<Record<string, unknown>>(
-					readUploadedArchivePayload(req),
-					validateCampaignArchiveEnvelope,
-					"archive",
-				);
-				const mode = req.query.mode === "campaign" ? "campaign" : "all";
-				const strategy =
-					mode === "all"
-						? normalizeImportStrategy(req.query.strategy)
-						: "append";
-				const affectedCampaigns = await findReplacedCampaignSlugs(
-					payload,
-					strategy,
-				);
+	router.post("/import-archive", archiveUpload.single("archive"), async (req, res, next) => {
+		try {
+			const payload = assertValidRequest<Record<string, unknown>>(
+				readUploadedArchivePayload(req),
+				validateCampaignArchiveEnvelope,
+				"archive",
+			);
+			const mode = req.query.mode === "campaign" ? "campaign" : "all";
+			const strategy = mode === "all" ? normalizeImportStrategy(req.query.strategy) : "append";
+			const result = await libraryGate.exclusive(async () => {
+				const affectedCampaigns = await findReplacedCampaignSlugs(payload, strategy);
+				if (strategy === "wipe_and_replace") await backupLibrary.safety();
 				const result = await backupCommands.importArchive({
 					payload,
 					mode,
 					strategy,
 				});
 				await clearHistoryForSlugs(affectedCampaigns);
-				res.status(201).json(result);
-			} catch (error) {
-				next(error);
-			}
-		},
-	);
+				return result;
+			});
+			res.status(201).json(result);
+		} catch (error) {
+			next(error);
+		}
+	});
 
 	return router;
 }

@@ -57,6 +57,7 @@ export function usePersistentCampaignHistory({
 	const [status, setStatus] = useState<HistoryStatus>(EMPTY_STATUS);
 	const [isRestoring, setIsRestoring] = useState(false);
 	const refreshHistory = useCallback(async () => {
+		if (!campaignSlug) return EMPTY_STATUS;
 		const next = await historyApi.getCampaign(campaignSlug);
 		const normalized = next || EMPTY_STATUS;
 		setStatus(normalized);

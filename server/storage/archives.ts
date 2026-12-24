@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SqliteDatabase } from "../db/sqliteClient.ts";
@@ -29,6 +30,8 @@ import { normalizeSettings } from "./settings.ts";
 import type { SessionSummary } from "./sessions.ts";
 
 type AnyRecord = Record<string, unknown>;
+
+export const syncImageReader = new AsyncLocalStorage<(file: string) => Promise<string>>();
 
 const CAMPAIGN_SLUG_FIELDS = new Set(["slug", "campaign"]);
 const IMPORTED_ENTITY_DOT_SEGMENTS = new Set([".", ".."]);
@@ -637,10 +640,10 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				}
 				if (!entry.isFile()) continue;
 				const relPath = path.relative(root, fullPath).split(path.sep).join("/");
-				const buf = await fs.readFile(fullPath);
+				const reader = syncImageReader.getStore();
 				files.push({
 					relativePath: relPath,
-					base64: buf.toString("base64"),
+					base64: reader ? await reader(fullPath) : (await fs.readFile(fullPath)).toString("base64"),
 				});
 			}
 		}
@@ -1928,9 +1931,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		db.run(`DELETE FROM ai_chats WHERE scope LIKE 'campaign:%'`);
 		db.run(`DELETE FROM ai_chats_meta WHERE scope LIKE 'campaign:%'`);
 		db.run(`DELETE FROM ai_plan_journals WHERE campaign != ?`, "bestiary");
-		db.run(`DELETE FROM history_journals WHERE scope LIKE 'campaign:%'`);
+		db.run(`DELETE FROM history_journals WHERE scope = 'application' OR scope LIKE 'campaign:%'`);
 		db.run(
-			`DELETE FROM history_pending WHERE scope LIKE 'campaign:%' OR scope LIKE 'campaign-%'`,
+			`DELETE FROM history_pending WHERE scope = 'application' OR scope LIKE 'campaign:%' OR scope LIKE 'campaign-%'`,
 		);
 		db.run(`DELETE FROM search_fts`);
 		db.run(`DELETE FROM search_fts_docs`);

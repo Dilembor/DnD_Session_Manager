@@ -1,3 +1,4 @@
+import DriveSync from "./DriveSync.tsx";
 import { createElement, useMemo } from "react";
 import { EditableField } from "../../../features/editor/ui/index.js";
 import {
@@ -83,15 +84,16 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 }
 
 export function SidebarSettingsModalContent({
-	initialAi,
+	initialAi, initialDrive,
 	archiveControls,
 	onCancel,
 }: Omit<SettingsModalContentProps, "runtime">) {
 	const runtime = useSidebarSettingsModalRuntime();
 	return createElement(SidebarConfiguredSettingsModalContent, {
-		initialAi,
+		initialAi, initialDrive,
 		archiveControls,
 		onCancel,
+		driveControls: (section, navigate) => createElement(DriveSync, { section, navigate }),
 		runtime,
 	});
 }

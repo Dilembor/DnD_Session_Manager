@@ -65,7 +65,21 @@ function handleClientFrame(
 	}
 }
 
-export function setupRealtime(server: http.Server): void {
+let markDirty = () => {};
+
+export function setupRealtime(server: http.Server, drive?: { start(mode: "exit"): Promise<void>; markDirty(): void }): void {
+	markDirty = drive?.markDirty ?? (() => {});
+	const tabs = new Set();
+	const managed = !!drive;
+	async function stopWhenIdle() {
+		if (tabs.size > 0) return;
+		try {
+			await drive?.start("exit");
+		} catch (error) {
+			console.error("Exit synchronization failed", error);
+		}
+	}
+	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	server.on("upgrade", (req: http.IncomingMessage, socket: net.Socket) => {
 		const parsedUrl = new URL(req.url || "/", "http://localhost");
 		if (parsedUrl.pathname !== "/api/sync") {
@@ -97,6 +111,15 @@ export function setupRealtime(server: http.Server): void {
 			].join("\r\n"),
 		);
 
+		if (managed) {
+			if (idleTimer) clearTimeout(idleTimer);
+			tabs.add(socket);
+			socket.once("end", () => socket.destroy());
+			socket.once("close", () => {
+				tabs.delete(socket);
+				if (tabs.size === 0) idleTimer = setTimeout(stopWhenIdle, 8000);
+			});
+		}
 		clients.set(clientId, socket);
 		socket.on("data", (chunk: Buffer) =>
 			handleClientFrame(socket, clientId, chunk),
@@ -252,6 +275,7 @@ const CHANGE_DESCRIBERS = new Map<string, ChangeDescriber>([
 	["history", describeHistoryChange],
 	["import-all", describeImportChange],
 	["import-archive", describeImportChange],
+	["backup-library", describeImportChange],
 	["campaigns", describeCampaignChange],
 ]);
 
@@ -277,6 +301,11 @@ function describeChange(req: {
 	return event;
 }
 
+export function notifyLibraryReplacement() {
+	const event = describeChange({ method: "POST", originalUrl: "/api/import-archive" });
+	for (const socket of clients.values()) send(socket, event);
+}
+
 function notifyChange(req: Request): void {
 	const sourceClientId = req.headers["x-sync-client-id"];
 	const payload = describeChange(req);
@@ -300,7 +329,10 @@ export function realtimeMiddleware(
 	next: NextFunction,
 ): void {
 	res.on("finish", () => {
-		if (shouldNotifyRealtimeChange(req, res)) notifyChange(req);
+		if (shouldNotifyRealtimeChange(req, res)) {
+			markDirty();
+			notifyChange(req);
+		}
 	});
 	next();
 }

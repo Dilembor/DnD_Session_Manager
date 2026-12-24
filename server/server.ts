@@ -1,4 +1,6 @@
 import "./loadEnv.ts";
+import { guardLibraryWrites } from "./modules/backups/libraryGate.ts";
+import { backupLibrary, drive } from "./modules/backups/runtime.ts";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -33,6 +35,9 @@ const DIST_DIR = path.join(currentDir, "..", "dist");
 
 app.use(express.json({ limit: "64mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use("/api/drive", drive.router);
+app.use("/api", drive.waitForSync);
+app.use("/api", guardLibraryWrites);
 app.use(realtimeMiddleware);
 // Acquire before history tracking so the before/after snapshots see the same image tree.
 function guardArchiveMutation(_req: Request, res: Response, next: NextFunction): void {
@@ -136,9 +141,11 @@ storage
 	.then(() => {
 		modelLibrary();
 		const server = http.createServer(app);
-		setupRealtime(server);
+		setupRealtime(server, PORT === 5000 ? drive : undefined);
 		const host = process.env.PRM_HOST || "127.0.0.1";
 		server.listen(PORT, host, () => {
+			backupLibrary.start();
+			if (PORT === 5000) void drive.start("startup");
 			console.log(`Server running on http://${host}:${PORT}`);
 		});
 	})

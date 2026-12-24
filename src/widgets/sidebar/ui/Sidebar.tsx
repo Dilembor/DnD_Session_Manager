@@ -43,6 +43,7 @@ import {
 	type SidebarRulesReferenceNavigationOptions,
 	useSidebarRuntime,
 } from "./SidebarRuntime.tsx";
+import { restoreFile } from "./BackupLibrary.tsx";
 import { SidebarSettingsModalContent } from "./sidebarSettingsComposition.ts";
 import "../../../assets/components/Sidebar.css";
 
@@ -163,7 +164,9 @@ export default function Sidebar({
 		if (!file || !dbImportStrategy) return;
 
 		try {
-			await backupApi.importArchive(file, "all", dbImportStrategy);
+			if (dbImportStrategy === "wipe_and_replace") {
+				if (!(await restoreFile(file))) return;
+			} else await backupApi.importArchive(file, "all", dbImportStrategy);
 			window.location.reload();
 		} catch (error) {
 			reportError({
@@ -275,7 +278,7 @@ export default function Sidebar({
 		});
 	};
 
-	const handleOpenSettingsModal = (initialAi = false) => {
+	const handleOpenSettingsModal = (initialAi = false, initialDrive = false) => {
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		void openModal({
@@ -286,7 +289,7 @@ export default function Sidebar({
 			children: (
 				<SidebarSettingsModalContent
 					onCancel={() => closeModal()}
-					initialAi={initialAi}
+					initialAi={initialAi} initialDrive={initialDrive}
 					archiveControls={
 						<SidebarArchiveControls
 							onExport={handleExport}
@@ -298,6 +301,16 @@ export default function Sidebar({
 		});
 	};
 
+	useEffect(() => {
+		if (
+			!sessionStorage.getItem("showDriveStatus") &&
+			new URLSearchParams(location.search).get("drive") !== "connected"
+		)
+			return;
+		sessionStorage.removeItem("showDriveStatus");
+		history.replaceState(history.state, "", location.pathname + location.hash);
+		handleOpenSettingsModal(false, true);
+	}, [handleOpenSettingsModal]);
 	const handleOpenSettings = () => handleOpenSettingsModal();
 	useEffect(() => {
 		const open = () => handleOpenSettingsModal(true);
