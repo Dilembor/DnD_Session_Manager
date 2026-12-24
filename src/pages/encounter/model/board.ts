@@ -10,6 +10,7 @@ export {
 	importBoard,
 	initial,
 	normalizeBoardState,
+	orderGroupInitiativeParticipants,
 	participantPhase,
 	place,
 	planTileChange,

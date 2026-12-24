@@ -4,6 +4,7 @@ import {
 	initial,
 	importBoard,
 	normalizeBoardState,
+	orderGroupInitiativeParticipants,
 	mutateTile,
 	BoardValidationError,
 	activate,
@@ -56,6 +57,22 @@ const round = activate(
 	2,
 );
 assert.equal(round.resources.a[0].left, 3);
+const orderedGroup = orderGroupInitiativeParticipants(
+	[
+		{ name: "Unassigned", participantType: "character", initiative: null },
+		{ name: "LowHero1", participantType: "character", initiative: 8 },
+		{ name: "Goblin1" },
+		{ name: "HighHero1", participantType: "character", initiative: 15 },
+		{ name: "Goblin2" },
+		{ name: "LowHero2", participantType: "character", initiative: 10 },
+		{ name: "HighHero2", participantType: "character", initiative: 12 },
+	],
+	12,
+);
+assert.deepEqual(
+	orderedGroup.map((m) => m.name),
+	["HighHero1", "HighHero2", "Goblin1", "Goblin2", "LowHero1", "LowHero2", "Unassigned"],
+);
 assert.throws(() => parseArchivePayload(Buffer.from([31, 139, 0])), { status: 400 });
 await assert.rejects(
 	delta.resolve({ format: 4, block: 123 }, {}, () => assert.fail()),

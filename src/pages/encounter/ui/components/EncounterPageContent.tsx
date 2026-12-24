@@ -1,4 +1,8 @@
-import { participantPhase, type Board } from "../../model/board.ts";
+import {
+	orderGroupInitiativeParticipants,
+	participantPhase,
+	type Board,
+} from "../../model/board.ts";
 import BoardView from "./BoardView.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BestiaryMonster } from "../../../../entities/bestiary/index.js";
@@ -170,7 +174,11 @@ export default function EncounterPageContent({ controller }: Props) {
 				}
 				participants={(board, patch, tracker) => (
 					<EncounterParticipantList
-						monsters={encounter.monsters}
+						monsters={
+							board.custom
+								? orderGroupInitiativeParticipants(encounter.monsters, board.dc)
+								: encounter.monsters
+						}
 						onOpenBestiary={() => view.setShowBestiary(true)}
 						onOpenCharacterPicker={() => view.setShowCharacterPicker(true)}
 

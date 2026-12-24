@@ -874,6 +874,25 @@ export function participantPhase(m: BoardMonsterLike, dc: number) {
 	return Number(m.initiative) >= dc ? "p1" : "p2";
 }
 
+const GROUP_INITIATIVE_ORDER: Record<string, number> = {
+	p1: 0,
+	dm: 1,
+	p2: 2,
+};
+
+export function orderGroupInitiativeParticipants<T extends BoardMonsterLike>(
+	monsters: readonly T[],
+	dc: number,
+): T[] {
+	return [...monsters].sort((a, b) => {
+		const phaseA = participantPhase(a, dc);
+		const phaseB = participantPhase(b, dc);
+		const rankA = phaseA ? (GROUP_INITIATIVE_ORDER[phaseA] ?? 3) : 3;
+		const rankB = phaseB ? (GROUP_INITIATIVE_ORDER[phaseB] ?? 3) : 3;
+		return rankA - rankB;
+	});
+}
+
 export function tileAtPointer(
 	board: Board,
 	tile: Tile,
