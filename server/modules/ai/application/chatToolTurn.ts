@@ -110,9 +110,17 @@ function targetsExistingSession(operation: AnyRecord): boolean {
 		return false;
 	}
 	if (
-		["session", "scene", "encounter", "encounter-creature"].includes(
-			String(operation.entity || ""),
-		)
+		[
+			"session",
+			"scene",
+			"encounter",
+			"encounter-creature",
+			"encounter-board",
+			"encounter-phase",
+			"encounter-tile",
+			"encounter-tracker",
+			"encounter-combat-state",
+		].includes(String(operation.entity || ""))
 	) {
 		return true;
 	}
@@ -158,6 +166,44 @@ function validateReferences(
 		throw new Error(
 			`Invalid encounter reference to ${String(encounterClientId)}.`,
 		);
+	}
+	const opEncounterClientId = operation.encounterClientId;
+	if (
+		opEncounterClientId &&
+		lookup.get(String(opEncounterClientId))?.entity !== "encounter"
+	) {
+		throw new Error(
+			`Invalid encounter reference to ${String(opEncounterClientId)}.`,
+		);
+	}
+	const validateTileEntityRef = (rawTile: AnyRecord) => {
+		const entityClientId = rawTile.entityClientId;
+		if (!entityClientId) return;
+		const ref = lookup.get(String(entityClientId));
+		const expected =
+			rawTile.kind === "npc"
+				? "npc"
+				: rawTile.kind === "characters"
+					? "character"
+					: rawTile.kind === "locations"
+						? "location"
+						: "";
+		if (!ref || (expected && ref.entity !== expected)) {
+			throw new Error(`Invalid tile entity reference to ${String(entityClientId)}.`);
+		}
+	};
+	if (operation.entity === "encounter-tile") {
+		validateTileEntityRef(opPatch);
+	}
+	if (
+		operation.entity === "encounter" &&
+		opData.board &&
+		typeof opData.board === "object" &&
+		Array.isArray((opData.board as AnyRecord).tiles)
+	) {
+		for (const rawTile of (opData.board as AnyRecord).tiles as AnyRecord[]) {
+			if (rawTile && typeof rawTile === "object") validateTileEntityRef(rawTile);
+		}
 	}
 	const { sceneId, sceneClientId } = opData;
 	if (sceneId || sceneClientId) {
@@ -210,7 +256,6 @@ function validateReferences(
 		}
 		created.set(id, { entity, scope });
 	}
-	void opPatch;
 }
 
 function normalizeResolutionResult(raw: unknown): {
@@ -268,14 +313,40 @@ async function validateBatchBestiaryMonsters(
 			if (name) batchMonsters.set(name.toLowerCase(), name);
 			continue;
 		}
+		const monsters = ((operation.data || operation.patch) as
+			| AnyRecord
+			| undefined)?.monsters;
+		const bestiaryTileRefs: AnyRecord[] = [];
+		if (
+			operation.entity === "encounter-tile" &&
+			(operation.patch as AnyRecord | undefined)?.kind === "bestiary" &&
+			(operation.patch as AnyRecord | undefined)?.action === "add"
+		) {
+			bestiaryTileRefs.push(operation.patch as AnyRecord);
+		}
 		if (
 			operation.entity === "encounter" &&
-			(operation.op === "create" || operation.op === "update")
+			operation.op === "create" &&
+			(operation.data as AnyRecord | undefined)?.board &&
+			typeof (operation.data as AnyRecord).board === "object"
 		) {
-			const monsters = ((operation.data || operation.patch) as
-				| AnyRecord
-				| undefined)?.monsters;
-			for (const p of Array.isArray(monsters) ? (monsters as AnyRecord[]) : []) {
+			const tiles = ((operation.data as AnyRecord).board as AnyRecord).tiles;
+			if (Array.isArray(tiles)) {
+				for (const tile of tiles as AnyRecord[]) {
+					if (tile && tile.kind === "bestiary") bestiaryTileRefs.push(tile);
+				}
+			}
+		}
+		if (
+			bestiaryTileRefs.length > 0 ||
+			(operation.entity === "encounter" &&
+				(operation.op === "create" || operation.op === "update"))
+		) {
+			const refsToCheck = [
+				...(Array.isArray(monsters) ? (monsters as AnyRecord[]) : []),
+				...bestiaryTileRefs,
+			];
+			for (const p of refsToCheck) {
 				if (p.instanceId !== undefined) continue;
 				const lookupName = String(p.monsterName || p.name || "").trim();
 				const bestiaryId = String(p.bestiaryId ?? "").trim();

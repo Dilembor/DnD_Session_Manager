@@ -17,6 +17,11 @@ const SESSION_REQUIRED_ENTITIES = new Set([
 	"encounter",
 	"encounters",
 	"encounter-creature",
+	"encounter-board",
+	"encounter-phase",
+	"encounter-tile",
+	"encounter-tracker",
+	"encounter-combat-state",
 ]);
 
 function isObject(value: unknown): value is AnyRecord {
@@ -67,12 +72,26 @@ function collectReferencedClientIds(operations: unknown[] = []): string[] {
 		const dataSessionClientId = asText(opData?.sessionClientId);
 		const dataEncounterClientId = asText(opData?.encounterClientId);
 		const patchEncounterClientId = asText(opPatch?.encounterClientId);
+		const opEncounterClientId = asText(op.encounterClientId);
+		const entityClientId = asText(op.entityClientId);
+		const patchEntityClientId = asText(opPatch?.entityClientId);
 		if (targetClientId) refs.push(targetClientId);
 		if (ownerClientId) refs.push(ownerClientId);
 		if (sessionClientId) refs.push(sessionClientId);
 		if (dataSessionClientId) refs.push(dataSessionClientId);
 		if (dataEncounterClientId) refs.push(dataEncounterClientId);
 		if (patchEncounterClientId) refs.push(patchEncounterClientId);
+		if (opEncounterClientId) refs.push(opEncounterClientId);
+		if (entityClientId) refs.push(entityClientId);
+		if (patchEntityClientId) refs.push(patchEntityClientId);
+		if (opData && isObject(opData.board) && Array.isArray(opData.board.tiles)) {
+			for (const tile of opData.board.tiles) {
+				if (isObject(tile)) {
+					const ref = asText(tile.entityClientId);
+					if (ref) refs.push(ref);
+				}
+			}
+		}
 	}
 	return refs;
 }
@@ -1326,8 +1345,12 @@ function groupNewSessions(operations: AnyRecord[]): AnyRecord[][] {
 		const monsters = Array.isArray(data.monsters)
 			? (data.monsters as AnyRecord[])
 			: [];
+		const tiles = isObject(data.board) && Array.isArray(data.board.tiles) ? data.board.tiles : [];
 		const refs = [
 			op.targetClientId,
+			op.encounterClientId,
+			data.entityClientId,
+			...tiles.filter(isObject).map(tile => tile.entityClientId),
 			data.sceneClientId,
 			data.encounterClientId,
 			...monsters.map((item) => item.npcClientId),

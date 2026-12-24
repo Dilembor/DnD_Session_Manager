@@ -39,6 +39,7 @@ import { useAiResponseDraftController } from "../model/useAiResponseDraftControl
 import { useAiResponseBestiaryHydration } from "../model/useAiResponseBestiaryHydration.ts";
 import AiResponseCardDiff from "./AiResponseCardDiff.tsx";
 import AiResponseEncounterParticipantList from "./AiResponseEncounterParticipantList.tsx";
+import AiResponseEncounterBoardDiff from "./AiResponseEncounterBoardDiff.tsx";
 import AiResponseEncounterMonsterChange from "./AiResponseEncounterMonsterChange.tsx";
 import AiResponseResourceActions from "./AiResponseResourceActions.tsx";
 import AiResponseGenericDiff from "./AiResponseGenericDiff.tsx";
@@ -551,6 +552,7 @@ function AiResponseModal({
 						before === null ? lang.t("New") : lang.t("After"),
 					)}
 				</div>
+				<AiResponseEncounterBoardDiff before={before} after={after} />
 				{renderEncounterMonsterChanges(resource)}
 			</div>
 		);

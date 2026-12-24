@@ -141,7 +141,7 @@ const structuredJsonResponseContract = `PARSED JSON RESPONSE CONTRACT:
 2. Return raw JSON only: no Markdown fence, no prose, no comments, no keys outside "version" and "operations".
 3. The response is a domain patch, not final state. Never return full arrays of unchanged characters, NPCs, locations, scenes, notes, encounters, or monsters.
 4. Operation names are case-sensitive. Use exactly: "create", "update", "delete", "appendNote", "updateNote", "deleteNote", "moveScope".
-5. Entity names are case-sensitive. Prefer exactly: "campaign", "session", "character", "npc", "location", "scene", "encounter", "encounter-creature", "monster".
+5. Entity names are case-sensitive. Prefer exactly: "campaign", "session", "character", "npc", "location", "scene", "encounter", "encounter-creature", "encounter-board", "encounter-phase", "encounter-tile", "encounter-tracker", "encounter-combat-state", "monster".
 6. Every operation must describe one precise change requested by USER INSTRUCTIONS. Omit all unchanged data.
 7. Supported operation shapes:
 - Create: { "op": "create", "entity": "npc|location|character|scene|encounter|monster", "scope": "campaign|session", "clientId": "optional-temp-id", "data": { ...new object fields... } }
@@ -222,6 +222,7 @@ const sceneCombatMechanicsContract = `SCENE COMBAT MECHANICS RULE:
 When a generated or updated scene includes combat, an encounter, monsters, or an "encounterIndex", include a scene note with interesting combat mechanics or tactical ideas. The note should describe concrete gameplay hooks such as terrain features, hazards, objectives beyond killing enemies, lair actions, reinforcements, countdowns, interactive objects, monster behavior, or ways players can exploit the environment. Write this note in the mandatory response language.`;
 
 const encounterSceneLinkContract = `ENCOUNTER-SCENE LINK RULE:
+New encounters automatically include all campaign player characters. Do not add them to monsters[] or duplicate them. Preserve existing player participants when editing encounters.
 Every created encounter must be linked to exactly one scene in the same JSON response.
 When you create an encounter, always set a unique "clientId" on the encounter create operation.
 In the paired scene create/update operation, set "encounterClientId" to that same clientId inside "data" or "patch".

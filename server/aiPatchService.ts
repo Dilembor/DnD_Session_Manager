@@ -1,9 +1,29 @@
+import { encounterPlayers } from "./modules/session/application/encounterPlayers.ts";
 import { MissingBestiaryCreature } from "./modules/ai/domain/missingBestiaryCreature.ts";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import storage from "./storage.ts";
 import { createSessionCommands } from "./modules/session/application/sessionCommands.ts";
 import { createSqliteSessionRepository } from "./modules/session/infrastructure/sqliteSessionRepository.ts";
+import { createReferenceCommands } from "./modules/reference/application/referenceCommands.ts";
+import { createReferenceRepository } from "./modules/reference/infrastructure/referenceRepository.ts";
+import {
+	activate as activateBoardPhase,
+	BoardValidationError,
+	configureBoard,
+	mutateTile,
+	mutateTracker,
+	normalizeBoardState,
+	species as getBoardMonsterSpecies,
+	upsertPhase,
+	type Board,
+	type BoardSettingsPatch,
+	type PhaseMutationInput,
+	type ResourceReset,
+	type TileKind,
+	type TileMutationInput,
+	type TrackerMutationInput,
+} from "../shared/encounterBoard.ts";
 import { normalizeCustomMonster } from "./aiCustomMonsterService.ts";
 import {
 	coerceAiText as asText,
@@ -28,7 +48,7 @@ const {
 	createBestiaryRef: (monster: AnyRecord) => AnyRecord;
 	hydrateBestiaryParticipant: (
 		participant: AnyRecord,
-		index: Map<string, AnyRecord>,
+		source: AnyRecord,
 	) => AnyRecord;
 	localizeBestiaryParticipant: (participant: AnyRecord) => AnyRecord;
 	mergeEncounterStatPatch: (
@@ -3234,7 +3254,7 @@ function resolveTypedEncounterParticipants(
 	});
 }
 
-function applyEncounterCreate(context: AnyRecord): AnyRecord | null {
+async function applyEncounterCreate(context: AnyRecord): Promise<AnyRecord | null> {
 	const request = getEncounterCreateRequest(context);
 	if (!request) return null;
 	const state = context.state as AnyRecord;
@@ -3251,11 +3271,19 @@ function applyEncounterCreate(context: AnyRecord): AnyRecord | null {
 		context.bestiaryIndex as Map<string, AnyRecord>,
 		request.fallbackName,
 	);
-	const saved = {
+	const saved: AnyRecord = {
 		id: makeId(),
 		name: normalized.name,
-		monsters: normalized.monsters,
+		monsters: [...normalized.monsters, ...encounterPlayers(await storage.listEntities(String(state.campaignSlug), "characters"))],
 	};
+	if (request.data.board && typeof request.data.board === "object" && !Array.isArray(request.data.board)) {
+		saved.dmBoard = await buildInitialEncounterBoard(
+			state,
+			saved,
+			request.data.board as AnyRecord,
+			context.bestiaryIndex as Map<string, AnyRecord>,
+		);
+	}
 	(context.encounters as AnyRecord[]).push(saved);
 	registerCreatedEncounter(state, request.clientId, saved);
 	return { type: "encounter", saved };
@@ -3460,7 +3488,7 @@ function applyEncounterUpdate(context: AnyRecord): AnyRecord | null {
 
 const ENCOUNTER_OPERATION_HANDLERS = new Map<
 	string,
-	(context: AnyRecord) => AnyRecord | null
+	(context: AnyRecord) => AnyRecord | null | Promise<AnyRecord | null>
 >([
 	["create", applyEncounterCreate],
 	["update", applyEncounterUpdate],
@@ -3641,7 +3669,7 @@ function buildEditedEncounterCreature(
 		}
 		monster = hydrateBestiaryParticipant(
 			monster,
-			source as unknown as Map<string, AnyRecord>,
+			source,
 		);
 		const normalizedSource = normalizeCustomMonster(monster);
 		const normalizedPreview = normalizeCustomMonster({
@@ -4600,6 +4628,614 @@ type OperationDispatcher = (
 	options: AnyRecord,
 ) => Promise<OperationOutcome> | OperationOutcome;
 
+const encounterReferenceCommands = createReferenceCommands(
+	createReferenceRepository(storage),
+);
+
+function getParticipantKey(participant: AnyRecord): string {
+	return asText(participant.instanceId ?? participant.id);
+}
+
+function findEncounterParticipant(
+	encounter: AnyRecord,
+	participantId?: unknown,
+	participantName?: unknown,
+): { participant: AnyRecord; id: string } | null {
+	const monsters = Array.isArray(encounter.monsters)
+		? (encounter.monsters as AnyRecord[])
+		: [];
+	const reqId = asText(participantId);
+	if (reqId) {
+		const match = monsters.find(
+			(m) => asText(m?.instanceId) === reqId || asText(m?.id) === reqId,
+		);
+		if (match) return { participant: match, id: getParticipantKey(match) };
+	}
+	const reqName = asText(participantName).toLowerCase();
+	if (reqName) {
+		const matches = monsters.filter(
+			(m) => asText(m?.name).toLowerCase() === reqName,
+		);
+		if (matches.length === 1) {
+			return { participant: matches[0], id: getParticipantKey(matches[0]) };
+		}
+	}
+	return null;
+}
+
+function resolveEncounterForBoardOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): AnyRecord | null {
+	if ((state.permissions as AnyRecord).allowEncounters === false)
+		throw invalidAiPlan("Encounter changes are disabled.");
+	if (asText(operation.op).toLowerCase() !== "update")
+		throw invalidAiPlan("Encounter board operations require update.");
+	if (!state.sessionData) return null;
+	const encounters = getSessionEncounters(state.sessionData as AnyRecord);
+	const encClientId = asText(operation.encounterClientId);
+	if (encClientId) {
+		const mapped = (state.clientIdMap as Map<string, AnyRecord>).get(encClientId);
+		if (mapped?.entity === "encounter" && mapped.id !== undefined) {
+			const found = findEncounterById(encounters, mapped.id);
+			if (found) return found;
+		}
+		throw invalidAiPlan("Unknown encounterClientId: " + encClientId);
+	}
+	const explicitId = firstIdentityText(
+		operation.encounterId,
+		operation.id,
+		state.encounterId,
+	);
+	if (explicitId) {
+		return findEncounterById(encounters, explicitId);
+	}
+	return encounters.length === 1 ? encounters[0] : null;
+}
+
+async function resolveEntityForTile(
+	state: AnyRecord,
+	kind: "npc" | "characters" | "locations",
+	raw: AnyRecord,
+): Promise<{ name: string; data: AnyRecord }> {
+	const storageType = kind;
+	const clientId = asText(raw.entityClientId);
+	if (clientId) {
+		const mapped = (state.clientIdMap as Map<string, AnyRecord>).get(clientId);
+		if (mapped?.id !== undefined) {
+			const sessionList =
+				storageType === "characters"
+					? []
+					: ((state.sessionData as AnyRecord)?.data?.[
+							storageType === "npc" ? "npcs" : "locations"
+						] as AnyRecord[] | undefined);
+			const fromSession = Array.isArray(sessionList)
+				? sessionList.find((item) => asText(item?.id) === asText(mapped.id))
+				: null;
+			if (fromSession) {
+				const name = getEntityDisplayName(storageType, fromSession) || asText(mapped.name) || kind;
+				return { name, data: JSON.parse(JSON.stringify(fromSession)) as AnyRecord };
+			}
+			const campaignEntities = await storage
+				.listEntities(String(state.campaignSlug), storageType)
+				.catch(() => []);
+			const fromCampaign = campaignEntities.find(
+				(item) => asText(item?.id) === asText(mapped.id) || asText(item?.slug) === asText(mapped.id),
+			);
+			if (fromCampaign) {
+				const name = getEntityDisplayName(storageType, fromCampaign) || asText(mapped.name) || kind;
+				return { name, data: JSON.parse(JSON.stringify(fromCampaign)) as AnyRecord };
+			}
+		}
+		throw invalidAiPlan(`Tile entity reference "${clientId}" was not found in this plan.`);
+	}
+
+	const reqId = asText(raw.entityId);
+	const reqName = asText(raw.entityName).toLowerCase();
+	const scope = asText(raw.entityScope).toLowerCase();
+
+	const matchesEntity = (item: AnyRecord): boolean => {
+		if (reqId && (asText(item?.id) === reqId || asText(item?.slug) === reqId)) return true;
+		if (reqName) {
+			const display = getEntityDisplayName(storageType, item).toLowerCase();
+			const rawName = asText(item?.name).toLowerCase();
+			return display === reqName || rawName === reqName;
+		}
+		return false;
+	};
+
+	const trySession = storageType !== "characters" && scope !== "campaign";
+	const tryCampaign = scope !== "session";
+	if (trySession) {
+		const sessionList = (state.sessionData as AnyRecord)?.data?.[
+			storageType === "npc" ? "npcs" : "locations"
+		] as AnyRecord[] | undefined;
+		const match = Array.isArray(sessionList) ? sessionList.find(matchesEntity) : undefined;
+		if (match) {
+			return {
+				name: getEntityDisplayName(storageType, match) || kind,
+				data: JSON.parse(JSON.stringify(match)) as AnyRecord,
+			};
+		}
+	}
+	if (tryCampaign) {
+		const campaignEntities = await storage
+			.listEntities(String(state.campaignSlug), storageType)
+			.catch(() => []);
+		const match = campaignEntities.find(matchesEntity);
+		if (match) {
+			return {
+				name: getEntityDisplayName(storageType, match) || kind,
+				data: JSON.parse(JSON.stringify(match)) as AnyRecord,
+			};
+		}
+	}
+	throw invalidAiPlan(
+		`Could not find ${kind} entity "${reqId || asText(raw.entityName)}" for board tile.`,
+	);
+}
+
+async function resolveReferenceForTile(
+	kind: string,
+	referenceName: string,
+	source?: string,
+): Promise<{ name: string; data: AnyRecord }> {
+	const needle = referenceName.trim().toLowerCase();
+	if (kind === "spells") {
+		const results = (await encounterReferenceCommands.searchSpells({
+			name: referenceName,
+		})) as AnyRecord[];
+		const exact = results.filter(
+			(item) => asText(item?.name).toLowerCase() === needle,
+		);
+		const sourceUpper = asText(source).toUpperCase();
+		const bySource = sourceUpper
+			? exact.find((item) => asText(item?.source).toUpperCase() === sourceUpper)
+			: exact.find((item) => asText(item?.source).toUpperCase() === "XPHB") || exact[0];
+		const match = bySource || results[0];
+		if (!match) {
+			throw invalidAiPlan(`Spell "${referenceName}" was not found for board tile.`);
+		}
+		return {
+			name: asText(match.name) || referenceName,
+			data: JSON.parse(JSON.stringify(match)) as AnyRecord,
+		};
+	}
+
+	const listLoaders: Record<string, () => Promise<AnyRecord[]>> = {
+		conditions: () => encounterReferenceCommands.listConditions() as Promise<AnyRecord[]>,
+		diseases: () => encounterReferenceCommands.listDiseases() as Promise<AnyRecord[]>,
+		skills: () => encounterReferenceCommands.listSkills() as Promise<AnyRecord[]>,
+		senses: () => encounterReferenceCommands.listSenses() as Promise<AnyRecord[]>,
+		variantrules: () => encounterReferenceCommands.listVariantRules() as Promise<AnyRecord[]>,
+	};
+	const loader = listLoaders[kind];
+	if (!loader) {
+		throw invalidAiPlan(`Unsupported reference tile kind "${kind}".`);
+	}
+	const list = await loader();
+	const exact = list.find((item) => asText(item?.name).toLowerCase() === needle);
+	const fallback = exact || list.find((item) => asText(item?.name).toLowerCase().includes(needle));
+	if (!fallback) {
+		throw invalidAiPlan(`${kind} reference "${referenceName}" was not found for board tile.`);
+	}
+	return {
+		name: asText(fallback.name) || referenceName,
+		data: JSON.parse(JSON.stringify(fallback)) as AnyRecord,
+	};
+}
+
+async function hydrateEncounterTileInput(
+	state: AnyRecord,
+	encounter: AnyRecord,
+	raw: AnyRecord,
+	bestiaryIndex: Map<string, AnyRecord>,
+): Promise<TileMutationInput> {
+	const action = asText(raw.action || "add") as "add" | "update" | "remove";
+	const base: TileMutationInput = {
+		action,
+		...(raw.tileId !== undefined ? { tileId: asText(raw.tileId) } : {}),
+		...(raw.x !== undefined ? { x: Number(raw.x) } : {}),
+		...(raw.y !== undefined ? { y: Number(raw.y) } : {}),
+		...(raw.w !== undefined ? { w: Number(raw.w) } : {}),
+		...(raw.h !== undefined ? { h: Number(raw.h) } : {}),
+	};
+	if (action === "remove") return base;
+
+	const kind = raw.kind !== undefined ? (asText(raw.kind) as TileKind) : undefined;
+	if (kind) base.kind = kind;
+
+	if (kind === "tracker") {
+		base.name = "Participants";
+	} else if (kind === "notes") {
+		if (raw.title !== undefined) base.title = String(raw.title);
+		if (raw.text !== undefined) base.text = String(raw.text);
+		base.name = asText(raw.title) || asText(raw.name) || "Notes";
+	} else if (kind === "live") {
+		const found = findEncounterParticipant(encounter, raw.participantId, raw.monsterName);
+		if (!found) {
+			throw invalidAiPlan(
+				`Participant "${asText(raw.participantId || raw.monsterName)}" not found for live tile.`,
+			);
+		}
+		if (found.participant.participantType === "character")
+			throw invalidAiPlan("Use a character panel for a player character.");
+		base.name = getBoardMonsterSpecies(found.participant);
+	} else if (kind === "bestiary") {
+		const name = asText(raw.monsterName);
+		const source = asText(raw.source).toUpperCase();
+		let entry: AnyRecord | null = null;
+		if (raw.bestiaryId !== undefined) {
+			entry = findBestiaryMonsterById(bestiaryIndex, raw.bestiaryId);
+			if (!entry) throw new MissingBestiaryCreature(name, "CUSTOM", asText(raw.bestiaryId));
+		} else if (source) {
+			entry = bestiaryIndex.get(`${name.toLowerCase()}|${source}`) || null;
+			if (!entry) throw new MissingBestiaryCreature(name, source);
+		} else {
+			const matches = findBestiaryMonstersByName(bestiaryIndex, name);
+			if (matches.length === 0) throw new MissingBestiaryCreature(name, "");
+			if (matches.length > 1) {
+				throw invalidAiPlan(
+					`Ambiguous Bestiary monster "${name}": specify source (${matches.map((m) => m.source).join(", ")}).`,
+				);
+			}
+			entry = matches[0];
+		}
+		base.name = asText(entry.name) || name;
+		base.data = JSON.parse(JSON.stringify(entry)) as AnyRecord;
+	} else if (
+		kind === "spells" ||
+		kind === "conditions" ||
+		kind === "diseases" ||
+		kind === "skills" ||
+		kind === "senses" ||
+		kind === "variantrules"
+	) {
+		const resolved = await resolveReferenceForTile(kind, asText(raw.referenceName), asText(raw.source));
+		base.name = resolved.name;
+		base.data = resolved.data;
+	} else if (kind === "npc" || kind === "characters" || kind === "locations") {
+		const resolved = await resolveEntityForTile(state, kind, raw);
+		base.name = resolved.name;
+		base.data = resolved.data;
+	} else if (kind === "image") {
+		const url = asText(raw.imageUrl);
+		if (!url) throw invalidAiPlan("imageUrl is required for an 'image' tile.");
+		base.name = asText(raw.title) || "Image";
+		base.data = { url };
+	} else if (action === "update") {
+		if (raw.title !== undefined) base.title = String(raw.title);
+		if (raw.text !== undefined) base.text = String(raw.text);
+	}
+	return base;
+}
+
+async function buildInitialEncounterBoard(
+	state: AnyRecord,
+	encounter: AnyRecord,
+	rawBoard: AnyRecord,
+	bestiaryIndex: Map<string, AnyRecord>,
+): Promise<Board> {
+	let board = normalizeBoardState(
+		undefined,
+		Array.isArray(encounter.monsters) ? (encounter.monsters as AnyRecord[]) : [],
+	);
+	const settings: BoardSettingsPatch = {};
+	if (rawBoard.cols !== undefined) settings.cols = Number(rawBoard.cols);
+	if (rawBoard.rows !== undefined) settings.rows = Number(rawBoard.rows);
+	if (rawBoard.groupInitiative !== undefined) settings.groupInitiative = Boolean(rawBoard.groupInitiative);
+	if (rawBoard.dc !== undefined) settings.dc = Number(rawBoard.dc);
+	if (Object.keys(settings).length > 0) {
+		board = configureBoard(board, settings);
+	}
+	if (Array.isArray(rawBoard.phases)) {
+		for (const rawPhase of rawBoard.phases as AnyRecord[]) {
+			if (!rawPhase || typeof rawPhase !== "object") continue;
+			board = upsertPhase(board, {
+				action: "add",
+				...(rawPhase.phaseId !== undefined ? { phaseId: asText(rawPhase.phaseId) } : {}),
+				name: asText(rawPhase.name),
+				...(rawPhase.description !== undefined ? { description: String(rawPhase.description) } : {}),
+				...(rawPhase.start !== undefined ? { start: Number(rawPhase.start) } : {}),
+				...(rawPhase.every !== undefined ? { every: Number(rawPhase.every) } : {}),
+				...(rawPhase.position !== undefined ? { position: Number(rawPhase.position) } : {}),
+				...(rawPhase.disabled !== undefined ? { disabled: Boolean(rawPhase.disabled) } : {}),
+			});
+		}
+	}
+	if (Array.isArray(rawBoard.tiles)) {
+		for (const rawTile of rawBoard.tiles as AnyRecord[]) {
+			if (!rawTile || typeof rawTile !== "object") continue;
+			const input = await hydrateEncounterTileInput(
+				state,
+				encounter,
+				{ ...rawTile, action: "add" },
+				bestiaryIndex,
+			);
+			board = mutateTile(board, input);
+		}
+	}
+	if (Array.isArray(rawBoard.trackers)) {
+		for (const rawTracker of rawBoard.trackers as AnyRecord[]) {
+			if (!rawTracker || typeof rawTracker !== "object") continue;
+			const found = findEncounterParticipant(
+				encounter,
+				rawTracker.participantId,
+				rawTracker.participantName,
+			);
+			if (!found) {
+				throw invalidAiPlan(
+					`Participant "${asText(rawTracker.participantId || rawTracker.participantName)}" not found for tracker "${asText(rawTracker.trackerName)}".`,
+				);
+			}
+			board = mutateTracker(board, boardParticipant(found.participant, bestiaryIndex), found.id, {
+				action: "add",
+				trackerName: asText(rawTracker.trackerName),
+				max: Number(rawTracker.max),
+				...(rawTracker.left !== undefined ? { left: Number(rawTracker.left) } : {}),
+				...(rawTracker.reset !== undefined ? { reset: asText(rawTracker.reset) as ResourceReset } : {}),
+				...(rawTracker.phaseId !== undefined ? { phaseId: asText(rawTracker.phaseId) } : {}),
+				...(rawTracker.threshold !== undefined ? { threshold: Number(rawTracker.threshold) } : {}),
+			});
+		}
+	}
+	return board;
+}
+
+function getOrInitBoard(encounter: AnyRecord): Board {
+	return normalizeBoardState(
+		encounter.dmBoard as Partial<Board> | undefined,
+		Array.isArray(encounter.monsters) ? (encounter.monsters as AnyRecord[]) : [],
+	);
+}
+
+async function applyEncounterBoardOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<AnyRecord | null> {
+	const encounter = resolveEncounterForBoardOperation(state, operation);
+	if (!encounter) {
+		(state.warnings as string[]).push("Skipped encounter-board update; no encounter target.");
+		return null;
+	}
+	const patch = operationPatch(operation);
+	const nextBoard = configureBoard(getOrInitBoard(encounter), patch as BoardSettingsPatch);
+	encounter.dmBoard = nextBoard;
+	if (patch.round !== undefined) encounter.round = nextBoard.round;
+	return { type: "encounter", saved: encounter };
+}
+
+async function applyEncounterPhaseOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<AnyRecord | null> {
+	const encounter = resolveEncounterForBoardOperation(state, operation);
+	if (!encounter) {
+		(state.warnings as string[]).push("Skipped encounter-phase update; no encounter target.");
+		return null;
+	}
+	const patch = operationPatch(operation);
+	encounter.dmBoard = upsertPhase(
+		getOrInitBoard(encounter),
+		patch as unknown as PhaseMutationInput,
+	);
+	return { type: "encounter", saved: encounter };
+}
+
+async function applyEncounterTileOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<AnyRecord | null> {
+	const encounter = resolveEncounterForBoardOperation(state, operation);
+	if (!encounter) {
+		(state.warnings as string[]).push("Skipped encounter-tile update; no encounter target.");
+		return null;
+	}
+	const patch = operationPatch(operation);
+	const bestiaryIndex =
+		asText(patch.kind) === "bestiary"
+			? await storage.getBestiaryIndex()
+			: new Map<string, AnyRecord>();
+	const input = await hydrateEncounterTileInput(state, encounter, patch, bestiaryIndex);
+	encounter.dmBoard = mutateTile(getOrInitBoard(encounter), input);
+	return { type: "encounter", saved: encounter };
+}
+
+function boardParticipant(participant: AnyRecord, index: Map<string, AnyRecord>): AnyRecord {
+	const linked = participant.bestiaryRef as AnyRecord | undefined;
+	if (!linked || participant._localOverride) return participant;
+	const [source] = resolveBestiaryRefs([linked], index);
+	if (!source) throw new MissingBestiaryCreature(asText(linked.name), asText(linked.source));
+	return hydrateBestiaryParticipant(participant, source);
+}
+
+async function applyEncounterTrackerOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<AnyRecord | null> {
+	const encounter = resolveEncounterForBoardOperation(state, operation);
+	if (!encounter) {
+		(state.warnings as string[]).push("Skipped encounter-tracker update; no encounter target.");
+		return null;
+	}
+	const patch = operationPatch(operation);
+	const found = findEncounterParticipant(encounter, patch.participantId, patch.participantName);
+	if (!found) {
+		throw invalidAiPlan(
+			`Participant "${asText(patch.participantId || patch.participantName)}" not found in encounter "${asText(encounter.name)}".`,
+		);
+	}
+	encounter.dmBoard = mutateTracker(
+		getOrInitBoard(encounter),
+		found.participant.bestiaryRef ? boardParticipant(found.participant, await storage.getBestiaryIndex()) : found.participant,
+		found.id,
+		patch as unknown as TrackerMutationInput,
+	);
+	return { type: "encounter", saved: encounter };
+}
+
+async function applyEncounterCombatStateOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<AnyRecord | null> {
+	const encounter = resolveEncounterForBoardOperation(state, operation);
+	if (!encounter) {
+		(state.warnings as string[]).push("Skipped encounter-combat-state update; no encounter target.");
+		return null;
+	}
+	const patch = operationPatch(operation);
+	let board = getOrInitBoard(encounter);
+	const previousRound = board.round;
+	let boardDirty = Boolean(encounter.dmBoard);
+
+	if (patch.round !== undefined) {
+		const round = Number(patch.round);
+		if (!Number.isInteger(round) || round < 1) {
+			throw invalidAiPlan("Combat round must be an integer >= 1.");
+		}
+		encounter.round = round;
+		board = { ...board, round };
+		boardDirty = true;
+	}
+	if (patch.currentTurnId !== undefined) {
+		const found = findEncounterParticipant(encounter, patch.currentTurnId);
+		if (!found) {
+			throw invalidAiPlan(
+				`Turn participant "${asText(patch.currentTurnId)}" not found in encounter "${asText(encounter.name)}".`,
+			);
+		}
+		encounter.currentTurnId = found.id;
+	}
+	if (patch.activePhaseId !== undefined) {
+		const phaseId = asText(patch.activePhaseId);
+		if (!board.phases.some((p) => p.id === phaseId)) {
+			throw invalidAiPlan(`Phase "${phaseId}" does not exist on this board.`);
+		}
+		board = patch.advancePhase
+			? activateBoardPhase({ ...board, round: previousRound }, phaseId, board.round, true)
+			: { ...board, active: phaseId };
+		boardDirty = true;
+	}
+	if (Array.isArray(patch.participants) && patch.participants.length > 0) {
+		const monsters = Array.isArray(encounter.monsters)
+			? (encounter.monsters as AnyRecord[])
+			: [];
+		const nextMonsters = monsters.map((m) => ({ ...m }));
+		let index: Map<string, AnyRecord> | undefined;
+		for (const item of patch.participants as AnyRecord[]) {
+			if (!item || typeof item !== "object") continue;
+			const reqId = asText(item.participantId);
+			const idx = nextMonsters.findIndex(
+				(m) => asText(m.instanceId) === reqId || asText(m.id) === reqId,
+			);
+			if (idx < 0) {
+				throw invalidAiPlan(
+					`Participant "${reqId}" not found in encounter "${asText(encounter.name)}".`,
+				);
+			}
+			const target = nextMonsters[idx];
+			const stats = target.bestiaryRef && (item.currentHp !== undefined || item.hpDelta !== undefined)
+				? boardParticipant(target, index ??= await storage.getBestiaryIndex())
+				: target;
+			const maxHp = getEncounterCreatureMaxHp(stats, stats.hit_points);
+			if (item.currentHp !== undefined) {
+				const rawHp = Number(item.currentHp);
+				target.currentHp = maxHp > 0 ? Math.max(0, Math.min(maxHp, rawHp)) : Math.max(0, rawHp);
+			} else if (item.hpDelta !== undefined) {
+				const current = getEncounterCreatureCurrentHp(target, maxHp);
+				const nextHp = current + Number(item.hpDelta);
+				target.currentHp = maxHp > 0 ? Math.max(0, Math.min(maxHp, nextHp)) : Math.max(0, nextHp);
+			}
+			if (item.clearInitiative) {
+				target.initiative = null;
+			} else if (item.initiative !== undefined) {
+				target.initiative = Number(item.initiative);
+			}
+			const currentConditions = Array.isArray(target.encounterConditions)
+				? (target.encounterConditions as string[]).map((c) => String(c))
+				: [];
+			if (Array.isArray(item.conditions)) {
+				target.encounterConditions = Array.from(
+					new Set((item.conditions as unknown[]).map((c) => asText(c)).filter(Boolean)),
+				);
+			} else {
+				let nextConditions = [...currentConditions];
+				if (Array.isArray(item.addConditions)) {
+					for (const cond of item.addConditions as unknown[]) {
+						const label = asText(cond);
+						if (label && !nextConditions.some((c) => c.toLowerCase() === label.toLowerCase())) {
+							nextConditions.push(label);
+						}
+					}
+				}
+				if (Array.isArray(item.removeConditions)) {
+					const removeSet = new Set(
+						(item.removeConditions as unknown[]).map((c) => asText(c).toLowerCase()).filter(Boolean),
+					);
+					nextConditions = nextConditions.filter((c) => !removeSet.has(c.toLowerCase()));
+				}
+				if (Array.isArray(item.addConditions) || Array.isArray(item.removeConditions)) {
+					target.encounterConditions = nextConditions;
+				}
+			}
+			const key = getParticipantKey(target);
+			if (item.clearAcOverride) {
+				const nextAc = { ...board.ac };
+				delete nextAc[key];
+				board = { ...board, ac: nextAc };
+				boardDirty = true;
+			} else if (item.acOverride !== undefined) {
+				board = { ...board, ac: { ...board.ac, [key]: Math.max(0, Number(item.acOverride)) } };
+				boardDirty = true;
+			}
+		}
+		encounter.monsters = nextMonsters;
+	}
+	if (boardDirty) {
+		encounter.dmBoard = board;
+	}
+	return { type: "encounter", saved: encounter };
+}
+
+async function dispatchEncounterBoardOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<OperationOutcome> {
+	return operationOutcome(await applyEncounterBoardOperation(state, operation), false, true);
+}
+
+async function dispatchEncounterPhaseOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<OperationOutcome> {
+	return operationOutcome(await applyEncounterPhaseOperation(state, operation), false, true);
+}
+
+async function dispatchEncounterTileOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<OperationOutcome> {
+	return operationOutcome(await applyEncounterTileOperation(state, operation), false, true);
+}
+
+async function dispatchEncounterTrackerOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<OperationOutcome> {
+	return operationOutcome(await applyEncounterTrackerOperation(state, operation), false, true);
+}
+
+async function dispatchEncounterCombatStateOperation(
+	state: AnyRecord,
+	operation: AnyRecord,
+): Promise<OperationOutcome> {
+	return operationOutcome(
+		await applyEncounterCombatStateOperation(state, operation),
+		false,
+		true,
+	);
+}
+
 const ENTITY_OPERATION_DISPATCHERS = new Map<string, OperationDispatcher>([
 	["campaign", dispatchCampaignOperation],
 	["session", dispatchSessionOperation],
@@ -4609,6 +5245,11 @@ const ENTITY_OPERATION_DISPATCHERS = new Map<string, OperationDispatcher>([
 	["encounter", dispatchEncounterOperation],
 	["encounters", dispatchEncounterOperation],
 	["encounter-creature", dispatchEncounterCreatureOperation],
+	["encounter-board", dispatchEncounterBoardOperation],
+	["encounter-phase", dispatchEncounterPhaseOperation],
+	["encounter-tile", dispatchEncounterTileOperation],
+	["encounter-tracker", dispatchEncounterTrackerOperation],
+	["encounter-combat-state", dispatchEncounterCombatStateOperation],
 ]);
 
 function isDispatchableAiOperation(operation: AnyRecord): boolean {
@@ -4640,9 +5281,12 @@ async function dispatchAiOperation(
 	options: AnyRecord,
 ): Promise<OperationOutcome> {
 	const dispatcher = getAiOperationDispatcher(operation);
-	return dispatcher
-		? dispatcher(state, operation, options)
-		: operationOutcome(false);
+	try {
+		return dispatcher ? await dispatcher(state, operation, options) : operationOutcome(false);
+	} catch (error) {
+		if (error instanceof BoardValidationError) throw invalidAiPlan(error.message);
+		throw error;
+	}
 }
 
 interface AiOperationChanges {

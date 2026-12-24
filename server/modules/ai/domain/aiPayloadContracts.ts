@@ -23,6 +23,11 @@ export type AiOperationEntity =
 	| "encounter"
 	| "encounters"
 	| "encounter-creature"
+	| "encounter-board"
+	| "encounter-phase"
+	| "encounter-tile"
+	| "encounter-tracker"
+	| "encounter-combat-state"
 	| "monster"
 	| "custom-monster"
 	| "customMonster";

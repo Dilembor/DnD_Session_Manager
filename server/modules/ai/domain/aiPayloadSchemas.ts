@@ -31,6 +31,11 @@ const ALLOWED_ENTITIES = new Set([
 	"encounter",
 	"encounters",
 	"encounter-creature",
+	"encounter-board",
+	"encounter-phase",
+	"encounter-tile",
+	"encounter-tracker",
+	"encounter-combat-state",
 	"monster",
 	"custom-monster",
 	"customMonster",
@@ -85,12 +90,28 @@ function requiresExplicitEntityScope(
 	return ["npc", "location"].includes(normalizedEntityName(operation.entity));
 }
 
+const ENCOUNTER_SUB_ENTITIES = new Set([
+	"encounter-board",
+	"encounter-phase",
+	"encounter-tile",
+	"encounter-tracker",
+	"encounter-combat-state",
+]);
+
 function hasTargetIdentity(operation: Record<string, unknown>): boolean {
-	return TARGET_IDENTITY_KEYS.some((key) => hasText(operation[key]));
+	if (TARGET_IDENTITY_KEYS.some((key) => hasText(operation[key]))) return true;
+	if (
+		typeof operation.entity === "string" &&
+		ENCOUNTER_SUB_ENTITIES.has(operation.entity) &&
+		(hasText(operation.encounterId) || hasText(operation.encounterClientId))
+	) {
+		return true;
+	}
+	return false;
 }
 
 function isImplicitCampaignUpdate(operation: Record<string, unknown>, entity: string): boolean {
-	return operation.op === "update" && entity === "campaign";
+	return operation.op === "update" && (entity === "campaign" || ENCOUNTER_SUB_ENTITIES.has(entity));
 }
 
 function createOperationValidationContext(

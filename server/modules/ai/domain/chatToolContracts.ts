@@ -8,6 +8,12 @@ import {
 	validateCreatureText,
 	validateNonCreatureText,
 } from "./creatureTextTags.ts";
+import {
+	MAX_BOARD_COLS,
+	MAX_BOARD_ROWS,
+	RESOURCE_RESETS,
+	TILE_KINDS,
+} from "../../../../shared/encounterBoard.ts";
 
 export type ChatWorkspaceSection =
 	| "campaign" | "session" | "currentScene" | "currentEncounter"
@@ -21,6 +27,7 @@ export type ChatToolSchema =
 		readonly type: "OBJECT";
 		readonly properties: Readonly<Record<string, ChatToolSchema>>;
 		readonly required?: readonly string[];
+		readonly description?: string;
 	};
 
 export interface ChatToolDeclaration {
@@ -308,12 +315,87 @@ defineResource("session", sessionFields, null, {
 defineResource("scene", sceneFields, sessionScopeSchema, {
 	createFields: { name: stringSchema, ...sceneFields },
 });
+const encounterBoardSettingsSchema = object({
+	cols: { type: "NUMBER", description: `Grid columns (integer 1-${MAX_BOARD_COLS}).` },
+	rows: { type: "NUMBER", description: `Grid rows (integer 1-${MAX_BOARD_ROWS}).` },
+	groupInitiative: { type: "BOOLEAN", description: "Enable/disable group initiative phases." },
+	dc: { type: "NUMBER", description: "Manual initiative DC (integer >= 1)." },
+	useAverageDc: { type: "BOOLEAN", description: "Reset initiative DC back to automatic party average." },
+	round: { type: "NUMBER", description: "Current combat round (integer >= 1)." },
+	activePhaseId: { type: "STRING", description: "Active phase ID (e.g. 'p1', 'dm', 'p2', or custom phase ID)." },
+	locked: { type: "BOOLEAN", description: "Lock/unlock tile dragging and resizing." },
+	viewMode: choice("grid", "single"),
+	sidebar: { type: "BOOLEAN", description: "Show/hide participants sidebar in single view mode." },
+});
+
+const encounterPhaseFieldsSchema: Record<string, ChatToolSchema> = {
+	phaseId: { type: "STRING", description: "Phase ID. Required for update/delete; optional custom ID when adding (never use p1, dm, or p2 for add/delete/update)." },
+	name: { type: "STRING", description: "Phase display name (required for add)." },
+	description: { type: "STRING", description: "Optional phase description / effect text (no monster-only 5eTools tags)." },
+	start: { type: "NUMBER", description: "First round the phase triggers (integer >= 1, default 1)." },
+	every: { type: "NUMBER", description: "Repeat interval in rounds (0 = once, 1 = every round)." },
+	position: { type: "NUMBER", description: "1-based order position in phase list." },
+	disabled: { type: "BOOLEAN", description: "Temporarily disable the phase without deleting it." },
+};
+
+const encounterTileFieldsSchema: Record<string, ChatToolSchema> = {
+	tileId: { type: "STRING", description: "Tile ID. Required for update/remove; optional custom ID when adding." },
+	kind: {
+		...choice(...TILE_KINDS),
+		description: "Tile kind. Prefer keeping/placing 'tracker' (participants) in the first column (x: 0, y: 0, w: 1, h: rows).",
+	},
+	x: { type: "NUMBER", description: `0-based grid column (integer 0-${MAX_BOARD_COLS - 1}). Omit for auto-placement.` },
+	y: { type: "NUMBER", description: `0-based grid row (integer 0-${MAX_BOARD_ROWS - 1}). Omit for auto-placement.` },
+	w: { type: "NUMBER", description: `Tile width in columns (integer 1-${MAX_BOARD_COLS}, default 1).` },
+	h: { type: "NUMBER", description: `Tile height in rows (integer 1-${MAX_BOARD_ROWS}, default rows for 'tracker', else 1).` },
+	title: { type: "STRING", description: "Optional title for a 'notes' tile." },
+	text: { type: "STRING", description: "Markdown text for a 'notes' tile (required when adding a note tile)." },
+	monsterName: { type: "STRING", description: "Exact Bestiary monster name for 'bestiary' or 'live' tile." },
+	source: { type: "STRING", description: "Optional Bestiary or spell source code (e.g. XMM, MM, CUSTOM, XPHB, PHB)." },
+	bestiaryId: { type: "STRING", description: "Optional CUSTOM Bestiary ID for a 'bestiary' tile (use with source CUSTOM)." },
+	referenceName: { type: "STRING", description: "Exact name for 'spells', 'conditions', 'diseases', 'skills', 'senses', or 'variantrules' tile." },
+	entityId: { type: "STRING", description: "Existing entity ID for 'npc', 'characters', or 'locations' tile." },
+	entityClientId: { type: "STRING", description: "clientId of an entity created earlier in the same plan for 'npc', 'characters', or 'locations' tile." },
+	entityName: { type: "STRING", description: "Exact entity name for 'npc', 'characters', or 'locations' tile." },
+	entityScope: scopeSchema,
+	participantId: { type: "STRING", description: "Participant instanceId for restoring a closed 'live' tile." },
+	imageUrl: { type: "STRING", description: "Image URL (e.g. /api/...) for an 'image' tile." },
+};
+
+const encounterTrackerFieldsSchema: Record<string, ChatToolSchema> = {
+	participantId: { type: "STRING", description: "Exact participant instanceId (preferred)." },
+	participantName: { type: "STRING", description: "Participant display name when instanceId is unavailable." },
+	trackerName: { type: "STRING", description: "Resource tracker name (e.g. 'Legendary Actions', 'Phase Shield')." },
+	newName: { type: "STRING", description: "Optional new name when updating a tracker." },
+	max: { type: "NUMBER", description: "Maximum charges (integer >= 1; required for add)." },
+	left: { type: "NUMBER", description: "Remaining charges (integer >= 0, clamped to max)." },
+	delta: { type: "NUMBER", description: "Signed integer delta for adjust action (e.g. -1 or +2)." },
+	reset: choice(...RESOURCE_RESETS),
+	phaseId: { type: "STRING", description: "Phase ID when reset is 'Phase'." },
+	threshold: { type: "NUMBER", description: "d6 recharge threshold (integer 1-6) when reset is 'Recharge'." },
+};
+
+const encounterBoardInitSchema = object({
+	cols: { type: "NUMBER", description: `Grid columns (integer 1-${MAX_BOARD_COLS}).` },
+	rows: { type: "NUMBER", description: `Grid rows (integer 1-${MAX_BOARD_ROWS}).` },
+	groupInitiative: booleanSchema,
+	dc: numberSchema,
+	phases: array(object(encounterPhaseFieldsSchema, ["name"])),
+	tiles: array(object(encounterTileFieldsSchema, ["kind"])),
+	trackers: array(object(encounterTrackerFieldsSchema, ["trackerName", "max"])),
+});
+
 const encounterFields: Record<string, ChatToolSchema> = {
 	name: stringSchema,
 	monsters: array(participantSchema),
 };
 defineResource("encounter", encounterFields, sessionScopeSchema, {
-	createFields: { ...encounterFields, sceneId: stringSchema, sceneClientId: stringSchema },
+	createFields: {
+		...encounterFields,
+		sceneId: stringSchema,
+		sceneClientId: stringSchema,
+		board: encounterBoardInitSchema,
+	},
 });
 defineResource("npc", personFields, scopeSchema);
 defineResource("character", personFields, choice("campaign"));
@@ -423,6 +505,148 @@ mutation(
 	}),
 );
 
+const encounterTargetRefSchema = {
+	encounterId: { type: "STRING", description: "Exact existing encounter ID. Omit only when targeting currentEncounter." },
+	encounterClientId: { type: "STRING", description: "clientId of an encounter created earlier in the same plan." },
+	sessionClientId: stringSchema,
+} as const;
+
+function buildEncounterSubTarget(args: Record<string, unknown>): Record<string, unknown> {
+	if (args.encounterId !== undefined && args.encounterClientId !== undefined) {
+		throw new Error("Supply only one of encounterId and encounterClientId.");
+	}
+	return {
+		...(args.encounterId !== undefined ? { encounterId: args.encounterId, id: args.encounterId } : {}),
+		...(args.encounterClientId !== undefined ? { encounterClientId: args.encounterClientId } : {}),
+		...(args.sessionClientId !== undefined ? { sessionClientId: args.sessionClientId } : {}),
+	};
+}
+
+add(
+	"configure_encounter_board",
+	`Configure encounter DM board settings: grid cols (1-${MAX_BOARD_COLS}), rows (1-${MAX_BOARD_ROWS}), group initiative, DC, round, active phase, lock state, view mode, or sidebar.`,
+	object(
+		{
+			...encounterTargetRefSchema,
+			settings: encounterBoardSettingsSchema,
+		},
+		["settings"],
+	),
+	({ settings, ...args }) => ({
+		op: "update",
+		entity: "encounter-board",
+		...buildEncounterSubTarget(args),
+		patch: nonempty(settings as Record<string, unknown>, "settings"),
+	}),
+);
+
+add(
+	"manage_encounter_phase",
+	"Add, update, or delete a custom combat phase on the encounter DM board. System phases ('p1', 'dm', 'p2') cannot be modified or deleted.",
+	object(
+		{
+			...encounterTargetRefSchema,
+			action: choice("add", "update", "delete"),
+			...encounterPhaseFieldsSchema,
+		},
+		["action"],
+	),
+	({ action, phaseId, name, description, start, every, position, disabled, ...args }) => ({
+		op: "update",
+		entity: "encounter-phase",
+		...buildEncounterSubTarget(args),
+		patch: {
+			action,
+			...(phaseId !== undefined ? { phaseId } : {}),
+			...(name !== undefined ? { name } : {}),
+			...(description !== undefined ? { description } : {}),
+			...(start !== undefined ? { start } : {}),
+			...(every !== undefined ? { every } : {}),
+			...(position !== undefined ? { position } : {}),
+			...(disabled !== undefined ? { disabled } : {}),
+		},
+	}),
+);
+
+add(
+	"manage_encounter_tile",
+	"Add, update/move/resize, or remove a tile on the encounter DM board. Prefer keeping or placing the 'tracker' (participants) tile in the first column (x: 0, y: 0, w: 1, h: rows) unless the user asks otherwise. Reference tiles (bestiary, spells, conditions, diseases, skills, senses, variantrules, npc, characters, locations) are hydrated server-side from exact references.",
+	object(
+		{
+			...encounterTargetRefSchema,
+			action: choice("add", "update", "remove"),
+			...encounterTileFieldsSchema,
+		},
+		["action"],
+	),
+	({ action, ...rest }) => {
+		const { encounterId, encounterClientId, sessionClientId, ...patch } = rest;
+		return {
+			op: "update",
+			entity: "encounter-tile",
+			...buildEncounterSubTarget({ encounterId, encounterClientId, sessionClientId }),
+			patch: { action, ...patch },
+		};
+	},
+);
+
+add(
+	"manage_encounter_tracker",
+	"Add, update, adjust (delta or left), or remove a resource tracker on an encounter participant.",
+	object(
+		{
+			...encounterTargetRefSchema,
+			action: choice("add", "update", "adjust", "remove"),
+			...encounterTrackerFieldsSchema,
+		},
+		["action", "trackerName"],
+	),
+	({ action, ...rest }) => {
+		const { encounterId, encounterClientId, sessionClientId, ...patch } = rest;
+		return {
+			op: "update",
+			entity: "encounter-tracker",
+			...buildEncounterSubTarget({ encounterId, encounterClientId, sessionClientId }),
+			patch: { action, ...patch },
+		};
+	},
+);
+
+add(
+	"update_encounter_combat_state",
+	"Update live combat state: round, active turn/phase, and participant HP (currentHp or hpDelta), initiative, conditions, or AC override. Works for both monsters and player characters without altering stat blocks.",
+	object({
+		...encounterTargetRefSchema,
+		round: { type: "NUMBER", description: "Combat round (integer >= 1)." },
+		currentTurnId: { type: "STRING", description: "Exact instanceId of the participant whose turn it is." },
+		activePhaseId: { type: "STRING", description: "Phase ID to activate on the DM board." },
+		advancePhase: { type: "BOOLEAN", description: "When true with activePhaseId, reset resources tied to that phase/round." },
+		participants: array(
+			object(
+				{
+					participantId: { type: "STRING", description: "Exact instanceId of the participant." },
+					currentHp: { type: "NUMBER", description: "Absolute current HP (integer >= 0)." },
+					hpDelta: { type: "NUMBER", description: "Relative HP change (negative for damage, positive for healing)." },
+					initiative: { type: "NUMBER", description: "Set initiative value." },
+					clearInitiative: booleanSchema,
+					conditions: array(stringSchema),
+					addConditions: array(stringSchema),
+					removeConditions: array(stringSchema),
+					acOverride: { type: "NUMBER", description: "Temporary AC override on the board (integer >= 0)." },
+					clearAcOverride: booleanSchema,
+				},
+				["participantId"],
+			),
+		),
+	}),
+	({ encounterId, encounterClientId, sessionClientId, ...patch }) => ({
+		op: "update",
+		entity: "encounter-combat-state",
+		...buildEncounterSubTarget({ encounterId, encounterClientId, sessionClientId }),
+		patch: nonempty(patch, "combat state"),
+	}),
+);
+
 function isObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -446,10 +670,15 @@ const OPTIONAL_EMPTY_ID_KEYS = new Set([
 	"npcId",
 	"bestiaryId",
 	"instanceId",
+	"tileId",
+	"phaseId",
+	"entityId",
+	"entityClientId",
+	"participantId",
 ]);
 
 const NUMERIC_ID_PATH_PATTERN =
-	/\.(?:id|noteId|sceneId|encounterId|instanceId|npcId|bestiaryId|clientId|targetClientId|sessionClientId|sceneClientId|encounterClientId|npcClientId)$/;
+	/\.(?:id|noteId|sceneId|encounterId|instanceId|npcId|bestiaryId|clientId|targetClientId|sessionClientId|sceneClientId|encounterClientId|npcClientId|tileId|phaseId|participantId|entityId|entityClientId|activePhaseId|currentTurnId)$/;
 
 const SCENE_TEXT_FIELD_KEYS = ["summary", "goal", "stakes", "location"] as const;
 
@@ -631,6 +860,170 @@ function validate(schema: ChatToolSchema, value: unknown, path: string): void {
 	}
 }
 
+function assertIntRange(value: unknown, path: string, min: number, max = Infinity): void {
+	if (value === undefined) return;
+	if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+		throw new Error(
+			max === Infinity
+				? `${path} must be an integer >= ${min}.`
+				: `${path} must be an integer from ${min} to ${max}.`,
+		);
+	}
+}
+
+const REFERENCE_TILE_KINDS = new Set([
+	"spells",
+	"conditions",
+	"diseases",
+	"skills",
+	"senses",
+	"variantrules",
+]);
+const ENTITY_TILE_KINDS = new Set(["npc", "characters", "locations"]);
+
+function validatePhaseObject(obj: Record<string, unknown>, path: string, action: string): void {
+	assertIntRange(obj.start, `${path}.start`, 1);
+	assertIntRange(obj.every, `${path}.every`, 0);
+	assertIntRange(obj.position, `${path}.position`, 1);
+	if (action === "add" && (typeof obj.name !== "string" || !obj.name.trim())) {
+		throw new Error(`${path}.name is required when adding a phase.`);
+	}
+	if ((action === "update" || action === "delete") && (typeof obj.phaseId !== "string" || !obj.phaseId.trim())) {
+		throw new Error(`${path}.phaseId is required to ${action} a phase.`);
+	}
+	if (obj.name !== undefined) validateNonCreatureText(obj.name, `${path}.name`);
+	if (obj.description !== undefined) validateNonCreatureText(obj.description, `${path}.description`);
+}
+
+function validateTileObject(obj: Record<string, unknown>, path: string, action: string): void {
+	assertIntRange(obj.x, `${path}.x`, 0, MAX_BOARD_COLS - 1);
+	assertIntRange(obj.y, `${path}.y`, 0, MAX_BOARD_ROWS - 1);
+	assertIntRange(obj.w, `${path}.w`, 1, MAX_BOARD_COLS);
+	assertIntRange(obj.h, `${path}.h`, 1, MAX_BOARD_ROWS);
+	if ((action === "update" || action === "remove") && (typeof obj.tileId !== "string" || !obj.tileId.trim())) {
+		throw new Error(`${path}.tileId is required to ${action} a tile.`);
+	}
+	if (action === "add") {
+		const kind = typeof obj.kind === "string" ? obj.kind : "";
+		if (!kind) throw new Error(`${path}.kind is required when adding a tile.`);
+		if (kind === "notes" && (typeof obj.text !== "string" || !obj.text.trim())) {
+			throw new Error(`${path}.text is required when adding a 'notes' tile.`);
+		}
+		if (kind === "bestiary") {
+			const hasMonster = typeof obj.monsterName === "string" && obj.monsterName.trim();
+			const hasBestiaryId = typeof obj.bestiaryId === "string" && obj.bestiaryId.trim();
+			if (!hasMonster && !hasBestiaryId) {
+				throw new Error(`${path}.monsterName or bestiaryId is required for a 'bestiary' tile.`);
+			}
+			if (hasBestiaryId && typeof obj.source === "string" && obj.source.trim().toUpperCase() !== "CUSTOM") {
+				throw new Error(`${path}.bestiaryId can only be used with source CUSTOM.`);
+			}
+		}
+		if (REFERENCE_TILE_KINDS.has(kind) && (typeof obj.referenceName !== "string" || !obj.referenceName.trim())) {
+			throw new Error(`${path}.referenceName is required for a '${kind}' tile.`);
+		}
+		if (ENTITY_TILE_KINDS.has(kind)) {
+			const hasRef =
+				(typeof obj.entityId === "string" && obj.entityId.trim()) ||
+				(typeof obj.entityClientId === "string" && obj.entityClientId.trim()) ||
+				(typeof obj.entityName === "string" && obj.entityName.trim());
+			if (!hasRef) {
+				throw new Error(`${path} requires entityId, entityClientId, or entityName for a '${kind}' tile.`);
+			}
+		}
+		if (kind === "image" && (typeof obj.imageUrl !== "string" || !obj.imageUrl.trim())) {
+			throw new Error(`${path}.imageUrl is required for an 'image' tile.`);
+		}
+	}
+	if (obj.title !== undefined) validateNonCreatureText(obj.title, `${path}.title`);
+	if (obj.text !== undefined) validateNonCreatureText(obj.text, `${path}.text`);
+}
+
+function validateTrackerObject(obj: Record<string, unknown>, path: string, action: string): void {
+	if (typeof obj.trackerName !== "string" || !obj.trackerName.trim()) {
+		throw new Error(`${path}.trackerName is required.`);
+	}
+	if (obj.trackerName !== undefined) validateNonCreatureText(obj.trackerName, `${path}.trackerName`);
+	if (obj.newName !== undefined) validateNonCreatureText(obj.newName, `${path}.newName`);
+	assertIntRange(obj.max, `${path}.max`, 1);
+	assertIntRange(obj.left, `${path}.left`, 0);
+	assertIntRange(obj.threshold, `${path}.threshold`, 1, 6);
+	if (obj.delta !== undefined && (typeof obj.delta !== "number" || !Number.isInteger(obj.delta))) {
+		throw new Error(`${path}.delta must be an integer.`);
+	}
+	if (action === "add") {
+		if (obj.max === undefined) throw new Error(`${path}.max is required when adding a tracker.`);
+		if (obj.reset === "Phase" && (typeof obj.phaseId !== "string" || !obj.phaseId.trim())) {
+			throw new Error(`${path}.phaseId is required when reset is 'Phase'.`);
+		}
+	}
+	if (action === "adjust" && obj.left === undefined && obj.delta === undefined) {
+		throw new Error(`${path} requires left or delta for adjust action.`);
+	}
+}
+
+function validateEncounterControlToolArgs(name: string, args: Record<string, unknown>): void {
+	if (name === "configure_encounter_board" && isObject(args.settings)) {
+		const s = args.settings;
+		assertIntRange(s.cols, `${name}.settings.cols`, 1, MAX_BOARD_COLS);
+		assertIntRange(s.rows, `${name}.settings.rows`, 1, MAX_BOARD_ROWS);
+		assertIntRange(s.dc, `${name}.settings.dc`, 1);
+		assertIntRange(s.round, `${name}.settings.round`, 1);
+		return;
+	}
+	if (name === "manage_encounter_phase") {
+		validatePhaseObject(args, name, String(args.action || ""));
+		return;
+	}
+	if (name === "manage_encounter_tile") {
+		validateTileObject(args, name, String(args.action || ""));
+		return;
+	}
+	if (name === "manage_encounter_tracker") {
+		validateTrackerObject(args, name, String(args.action || ""));
+		return;
+	}
+	if (name === "update_encounter_combat_state") {
+		assertIntRange(args.round, `${name}.round`, 1);
+		if (Array.isArray(args.participants)) {
+			args.participants.forEach((raw, idx) => {
+				if (!isObject(raw)) return;
+				const p = `${name}.participants[${idx}]`;
+				assertIntRange(raw.currentHp, `${p}.currentHp`, 0);
+				if (raw.hpDelta !== undefined && (typeof raw.hpDelta !== "number" || !Number.isInteger(raw.hpDelta))) {
+					throw new Error(`${p}.hpDelta must be an integer.`);
+				}
+				assertIntRange(raw.acOverride, `${p}.acOverride`, 0);
+				if (Array.isArray(raw.conditions)) validateNonCreatureText(raw.conditions, `${p}.conditions`);
+				if (Array.isArray(raw.addConditions)) validateNonCreatureText(raw.addConditions, `${p}.addConditions`);
+				if (Array.isArray(raw.removeConditions)) validateNonCreatureText(raw.removeConditions, `${p}.removeConditions`);
+			});
+		}
+		return;
+	}
+	if (name === "create_encounter" && isObject(args.data) && isObject(args.data.board)) {
+		const board = args.data.board;
+		assertIntRange(board.cols, `${name}.data.board.cols`, 1, MAX_BOARD_COLS);
+		assertIntRange(board.rows, `${name}.data.board.rows`, 1, MAX_BOARD_ROWS);
+		assertIntRange(board.dc, `${name}.data.board.dc`, 1);
+		if (Array.isArray(board.phases)) {
+			board.phases.forEach((phase, idx) => {
+				if (isObject(phase)) validatePhaseObject(phase, `${name}.data.board.phases[${idx}]`, "add");
+			});
+		}
+		if (Array.isArray(board.tiles)) {
+			board.tiles.forEach((tile, idx) => {
+				if (isObject(tile)) validateTileObject(tile, `${name}.data.board.tiles[${idx}]`, "add");
+			});
+		}
+		if (Array.isArray(board.trackers)) {
+			board.trackers.forEach((tracker, idx) => {
+				if (isObject(tracker)) validateTrackerObject(tracker, `${name}.data.board.trackers[${idx}]`, "add");
+			});
+		}
+	}
+}
+
 export function getChatToolDeclarations(bestiaryOnly = false): ChatToolDeclaration[] {
 	return Array.from(contracts.values())
 		.filter(({ name }) => !bestiaryOnly || name === "read_workspace" || name.endsWith("_monster"))
@@ -707,6 +1100,7 @@ export function resolveChatToolCall(
 		if (typedArgs.patch !== undefined) validateNonCreatureText(typedArgs.patch, name + ".patch");
 		if (typedArgs.note !== undefined) validateNonCreatureText(typedArgs.note, name + ".note");
 	}
+	validateEncounterControlToolArgs(name, typedArgs);
 	if (name === "search_notes") {
 		const query = String(typedArgs.query || "");
 		if (!query.trim()) throw new Error("The note query is empty.");

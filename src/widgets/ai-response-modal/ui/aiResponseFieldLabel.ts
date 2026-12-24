@@ -16,6 +16,9 @@ const FIELD_LABELS: Record<string, string> = {
 	legendary: "Legendary Actions",
 	lairActions: "Lair Actions",
 	regionalEffects: "Regional Effects",
+	dmBoard: "DM board",
+	currentTurnId: "Current turn",
+	encounterConditions: "Conditions",
 };
 
 export function getAiResponseFieldLabel(field: string): string {

@@ -6,6 +6,7 @@ import {
 	nonCreatureTextInstruction,
 } from "../domain/creatureTextTags.ts";
 import { hydrateEncounterContext } from "./encounterBestiaryContext.ts";
+import { normalizeBoardState, type Board } from "../../../../shared/encounterBoard.ts";
 
 export const MAX_RECENT_CHAT_MESSAGES = 12;
 export const SUMMARY_TRIGGER_UNSUMMARIZED = 14;
@@ -40,7 +41,7 @@ const COMMAND_INSTRUCTIONS: Record<string, string> = Object.freeze({
 		"@scene: Focus on sensory details, secrets/clues, skill checks (DCs), NPC presence, and actionable scene updates or notes.",
 	npc: "@npc: Focus on memorable personality traits, motivation, secrets, appearance, and D&D role/race/class/level.",
 	encounter:
-		'@encounter: Balance encounter difficulty against the party levels/count in WORKSPACE CONTEXT. Use exact official English 5e bestiary names or exact customBestiary names in monsters[] (one array element per creature instance). Every newly created encounter MUST set "clientId" and MUST be paired in the SAME action\'s "operations" array with a "scene" create or update operation referencing it via "encounterClientId".',
+		'@encounter: Balance encounter difficulty against the party levels/count in WORKSPACE CONTEXT. Use exact official English 5e bestiary names or exact customBestiary names in monsters[] (one array element per creature instance). Every newly created encounter MUST set "clientId" and MUST be paired in the SAME action\'s "operations" array with a "scene" create or update operation referencing it via "encounterClientId". You may also configure dmBoard (phases, tiles, trackers, grid size) for complex/boss/tactical encounters; always prefer keeping/placing the "tracker" (participants) tile in the first column (x: 0, y: 0, w: 1, h: rows).',
 	bestiary:
 		'@bestiary: Create/update custom 5.5e (2024) monsters using full 5eTools JSON structure (`name`, `source: "CUSTOM"`, `size: ["M"]`, `type`, `alignment: ["N"]`, `ac: [{ "ac": 13, "from": ["natural armor"] }]`, `hp: { "average": 45, "formula": "6d8 + 18" }`, `speed: { "walk": 30 }`, `str`, `dex`, `con`, `int`, `wis`, `cha`, `save`, `skill`, `senses`, `languages`, `cr`, `spellcasting`, `trait`, `action`, `bonus`, `reaction`, `legendary` with `{@atk mw}`, `{@hit N}`, `{@damage ...}`, `{@dc N}`, `{@actSave ...}`, `{@spell ...}` tags). Keep targetType: "monster" and omit "scope".',
 	location:
@@ -58,7 +59,7 @@ const TOOL_COMMAND_INSTRUCTIONS: Record<string, string> = Object.freeze({
 	session:
 		"@session: Propose a new session and use its result reference for related NPCs, locations, scenes, fights and notes.",
 	encounter:
-		"@encounter: Balance the fight against the party levels and use exact Bestiary names with one entry per participant. Link a new encounter to a scene in the same plan.",
+		"@encounter: Balance the fight against the party levels and use exact Bestiary names with one entry per participant. Link a new encounter to a scene in the same plan. For complex/boss/tactical encounters you may also set data.board (or use the encounter board/phase/tile/tracker tools) to add environmental/boss phases, a tactical notes tile, and custom trackers — always prefer keeping the 'tracker' (participants) tile in the first column (x: 0, y: 0, w: 1, h: rows).",
 	bestiary:
 		"@bestiary: Use the structured monster tools. Follow the creature text tag rules.",
 	rules:
@@ -258,6 +259,48 @@ function findBestiaryIndexMonster(
 		}
 	}
 	return null;
+}
+
+function compactEncounterForContext(encounter: AnyRecord): AnyRecord {
+	const monsters = Array.isArray(encounter.monsters) ? (encounter.monsters as AnyRecord[]) : [];
+	const board = normalizeBoardState(encounter.dmBoard as Partial<Board> | undefined, monsters);
+	return {
+		...encounter,
+		dmBoard: {
+			cols: board.cols,
+			rows: board.rows,
+			custom: board.custom,
+			dc: board.dc,
+			manualDC: Boolean(board.manualDC),
+			round: board.round,
+			active: board.active,
+			locked: board.locked,
+			single: board.single,
+			sidebar: board.sidebar,
+			phases: board.phases,
+			tiles: board.tiles.map((t) => ({
+				id: t.id,
+				kind: t.kind,
+				name: t.name,
+				x: t.x,
+				y: t.y,
+				w: t.w,
+				h: t.h,
+				...(t.kind === "notes"
+					? {
+							...(t.title !== undefined ? { title: t.title } : {}),
+							...(t.text !== undefined ? { text: t.text } : {}),
+						}
+					: {}),
+			})),
+			hidden: board.hidden,
+			ac: board.ac,
+			resources: board.resources,
+			...(board.hiddenResources && Object.keys(board.hiddenResources).length > 0
+				? { hiddenResources: board.hiddenResources }
+				: {}),
+		},
+	};
 }
 
 export async function buildChatWorkspaceContext(
@@ -474,16 +517,24 @@ export async function buildChatWorkspaceContext(
 		filteredSessionData &&
 		contextSettings.includeCurrentScene !== false
 	) {
-		const sessionDataForPrompt = Array.isArray(contextSettings.selectedSceneIds)
-			? {
-					...filteredSessionData,
-					scenes: filterByOptionalIds(
-						scenes,
-						contextSettings.selectedSceneIds,
-						getSceneSelectionKey,
-					),
-				}
-			: filteredSessionData;
+		const compactedEncounters = encounters.map((enc) =>
+			enc && typeof enc === "object" && enc.dmBoard
+				? compactEncounterForContext(enc)
+				: enc,
+		);
+		const sessionDataForPrompt = {
+			...filteredSessionData,
+			...(encounters.length > 0 ? { encounters: compactedEncounters } : {}),
+			...(Array.isArray(contextSettings.selectedSceneIds)
+				? {
+						scenes: filterByOptionalIds(
+							scenes,
+							contextSettings.selectedSceneIds,
+							getSceneSelectionKey,
+						),
+					}
+				: {}),
+		};
 		contextPayload.currentSession = {
 			id: session.id,
 			fileName: sessionFileName,
@@ -501,7 +552,7 @@ export async function buildChatWorkspaceContext(
 		contextPayload.currentScene = currentScene;
 	}
 	if (currentEncounter) {
-		contextPayload.currentEncounter = currentEncounter;
+		contextPayload.currentEncounter = compactEncounterForContext(currentEncounter);
 	}
 
 	if (contextSettings.includeRecentSessionHistory) {
@@ -745,7 +796,8 @@ export function buildChatSystemInstruction({
 					'For multiple new sessions give each a unique clientId, and specify sessionClientId on every session-specific creation, session note, update_session or scope move. Create custom monsters before using their exact name and source CUSTOM in fights. For a new session, create it with a clientId and use that as sessionClientId on its scenes, NPCs and encounters. For a linked fight, create the scene first with a clientId, then create the encounter with its own clientId and set data.sceneClientId to the scene reference. For an existing scene use data.sceneId. For an NPC combatant provide npcClientId or npcId, monsterName for the exact Bestiary stat block, and source if applicable.',
 					`Primary ruleset source preference: use source "${normalizedEdition === "5e" ? "MM" : "XMM"}" for core monsters when available (fallback "${normalizedEdition === "5e" ? "XMM" : "MM"}" if only in that book), and "CUSTOM" for custom monsters. Identical creatures added to an encounter are automatically numbered (#1, #2, ...); repeat the participant entry (or set count) with the exact Bestiary monsterName and never invent numbered suffixes in monsterName.`,
 					'Use exact IDs as strings (and omit unknown optional fields instead of passing null or empty strings). Notes on campaigns, sessions, scenes, characters, NPCs, and locations use appendNote_*, updateNote_*, and deleteNote_* (update_campaign edits description only). Call read_workspace or search_notes if needed IDs or note IDs are not visible in the current context.',
-					'For NPCs and locations, set campaign or session scope explicitly. When adding, replacing, or refreshing a creature in create_encounter or update_encounter, include exact source (e.g. XMM, MM, CUSTOM) whenever a name exists in multiple sources; for CUSTOM monsters you may also pass bestiaryId from customBestiary.monsterRefs with source "CUSTOM". Existing encounter creatures use their instance IDs in update_encounter_creature. In update_encounter_creature, send ONLY stats: { name } for a rename-only request (to keep the Bestiary link), never return unchanged fields, and do NOT propose stat changes when bestiaryMissing is true. In update_encounter, keep instanceId ONLY for unchanged participants you want to retain as-is; OMIT instanceId when adding a participant, replacing a participant with another creature, or refreshing a participant\'s stat block from the Bestiary (keeping instanceId preserves the participant\'s combat state and local edits).',
+					'New encounters automatically include all campaign player characters. Do not add them to monsters[] or duplicate them. Preserve existing player participants when editing encounters. For NPCs and locations, set campaign or session scope explicitly. When adding, replacing, or refreshing a creature in create_encounter or update_encounter, include exact source (e.g. XMM, MM, CUSTOM) whenever a name exists in multiple sources; for CUSTOM monsters you may also pass bestiaryId from customBestiary.monsterRefs with source "CUSTOM". Existing encounter creatures use their instance IDs in update_encounter_creature. In update_encounter_creature, send ONLY stats: { name } for a rename-only request (to keep the Bestiary link), never return unchanged fields, and do NOT propose stat changes when bestiaryMissing is true. In update_encounter, keep instanceId ONLY for unchanged participants you want to retain as-is; OMIT instanceId when adding a participant, replacing a participant with another creature, or refreshing a participant\'s stat block from the Bestiary (keeping instanceId preserves the participant\'s combat state and local edits).',
+					"ENCOUNTER DM BOARD & LIVE COMBAT CONTROL:\n- Use configure_encounter_board (grid cols 1-12, rows 1-6, groupInitiative, dc, useAverageDc, round, activePhaseId, locked, viewMode, sidebar), manage_encounter_phase (add/update/delete custom phases; NEVER modify/delete system phase IDs 'p1', 'dm', 'p2'), manage_encounter_tile (add/update/remove tiles of kind tracker|live|notes|bestiary|spells|conditions|diseases|skills|senses|variantrules|npc|characters|locations|image; reference tiles are hydrated server-side from exact names/IDs/entityClientIds — never pass raw JSON data), manage_encounter_tracker (add/update/adjust/remove participant resource trackers with Manual|Phase|Round|Recharge|DM resets), and update_encounter_combat_state (round, currentTurnId, activePhaseId + advancePhase, and participant currentHp/hpDelta, initiative, conditions/addConditions/removeConditions, acOverride for BOTH monsters and PCs).\n- Always prefer keeping or placing the 'tracker' (participants) tile in the first column (x: 0, y: 0, w: 1, h: rows) unless the user explicitly asks to move or remove it.\n- Only modify an existing encounter's dmBoard when requested. When creating a complex/boss/tactical encounter, you may proactively include data.board (or chain board/phase/tile/tracker tools) with environmental/boss phases, a tactical notes tile, and custom resource trackers.\n- Use update_encounter_combat_state for HP/damage/healing, initiative, conditions, AC overrides, and turn/round/phase progression; use update_encounter_creature ONLY for permanent stat-block edits or translations.",
 					"To target an existing session from campaign view, select it with select_plan_session before proposing the changes.",
 					"Non-monster write tools reject monster-only 5eTools inline tags and require plain localized prose without brace-at tags.",
 					"Once tools are finished, respond in Markdown. Describe proposed changes as proposals. The application creates and renders the action cards and their status — never write action-card status lines in your reply.",
@@ -778,6 +830,7 @@ export function buildChatSystemInstruction({
 - appendNote: { "op": "appendNote", "entity": "campaign|session|scene|npc|location|character", "scope": "campaign|session", "id": "EXACT_OWNER_ID_OR_OMIT_FOR_CAMPAIGN_OR_SESSION", "targetClientId": "if_created_in_same_action", "note": { "title": "...", "text": "Markdown text..." } }
 - updateNote: { "op": "updateNote", "entity": "campaign|session|scene|npc|location|character", "scope": "campaign|session", "id": "EXACT_OWNER_ID", "noteId": "EXACT_NOTE_ID", "patch": { "title": "...", "text": "..." } }
 - deleteNote: { "op": "deleteNote", "entity": "campaign|session|scene|npc|location|character", "scope": "campaign|session", "id": "EXACT_OWNER_ID", "noteId": "EXACT_NOTE_ID" }
+- update: { "op": "update", "entity": "encounter-board|encounter-phase|encounter-tile|encounter-tracker|encounter-combat-state", "encounterId": "EXACT_ENCOUNTER_ID_OR_OMIT_FOR_CURRENT", "encounterClientId": "if_created_in_same_action", "patch": { ...fields... } }
 - moveScope: { "op": "moveScope", "entity": "npc|location", "id": "EXACT_ENTITY_ID", "from": "campaign|session", "to": "session|campaign" }
 
 RULES FOR OPERATIONS:
@@ -802,6 +855,12 @@ RULES FOR OPERATIONS:
       - For every existing creature that stays unchanged in the encounter, preserve its exact "instanceId" ({ "instanceId": "inst-...", "monsterName": "Original Bestiary Name", "source": "XMM|MM|CUSTOM", "name": "Current display name" }) so its ID, HP, and local stat-block edits are preserved; omit "instanceId" for newly added creatures AND whenever replacing a creature with another monster or refreshing its stat block from the Bestiary (supplying "source", and "bestiaryId" for CUSTOM when known).
    c) Combined requests (e.g., add a new enemy AND buff/translate an existing creature):
       - Put the entity "encounter" update first (preserving existing "instanceId" values), followed by entity "encounter-creature" updates in the same action's "operations" array.
+   d) Encounter DM board & live combat state (always prefer keeping/placing the "tracker" participants tile in column 0: x: 0, y: 0, w: 1, h: rows; only edit existing dmBoard when asked, or proactively propose phases/tactical notes/trackers for complex/boss fights):
+      - "encounter-board": patch { cols? (1-12), rows? (1-6), groupInitiative?, dc?, useAverageDc?, round?, activePhaseId?, locked?, viewMode? ("grid"|"single"), sidebar? }.
+      - "encounter-phase": patch { action: "add"|"update"|"delete", phaseId?, name?, description?, start? (>=1), every? (>=0), position? (>=1), disabled? }. Never modify/delete system phase IDs "p1", "dm", "p2".
+      - "encounter-tile": patch { action: "add"|"update"|"remove", tileId?, kind? (tracker|live|notes|bestiary|spells|conditions|diseases|skills|senses|variantrules|npc|characters|locations|image), x?, y?, w?, h?, title?, text?, monsterName?, source?, bestiaryId?, referenceName?, entityId?, entityClientId?, entityName?, entityScope?, participantId?, imageUrl? }. Server hydrates reference tiles automatically.
+      - "encounter-tracker": patch { action: "add"|"update"|"adjust"|"remove", participantId?, participantName?, trackerName, newName?, max?, left?, delta?, reset? (Manual|Phase|Round|Recharge|DM), phaseId?, threshold? (1-6) }.
+      - "encounter-combat-state": patch { round?, currentTurnId?, activePhaseId?, advancePhase?, participants?: [{ participantId, currentHp?, hpDelta?, initiative?, clearInitiative?, conditions?, addConditions?, removeConditions?, acOverride?, clearAcOverride? }] }. Works for both monsters and PCs.
 6. Omit "scope" for "session", "monster" (custom bestiary), and "encounter-creature" operations.
 7. For "monster" creation, populate full 5eTools JSON inside "data" (name, source: "CUSTOM", size: ["M"], type, alignment, ac: [{ "ac": 13, "from": ["natural armor"] }], hp: { "average": 45, "formula": "6d8 + 18" }, speed: { "walk": 30 }, str, dex, con, int, wis, cha, save, skill, senses, languages, cr, trait, action, bonus, reaction, legendary, spellcasting). If creating a new custom creature based on an official or referenced creature in "mentionedEntities", emit { "op": "create", "entity": "monster", "data": { ...adapted full 5eTools JSON with "source": "CUSTOM"... } } without modifying the original official creature. For updating an existing custom monster in the global Bestiary, use { "op": "update", "entity": "monster", "id": "EXACT_MONSTER_ID", "patch": { ...changedFieldsOnly... } } — never duplicate unchanged fields.
 8. Do not split dependent operations across separate cards (e.g. creating a session and its NPCs/locations/scenes/encounters, creating an encounter and linking a scene with "encounterClientId", updating an encounter and editing its creatures, or creating an NPC and appending/moving it via "targetClientId") — keep all dependent ops inside one action card.`,

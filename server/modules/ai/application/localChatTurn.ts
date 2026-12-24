@@ -139,7 +139,7 @@ export async function runLocalChatTurn({
 		prompt = [
 			userPrompt,
 			"SERVER VALIDATION FAILED. No changes were applied. Return a complete corrected JSON reply and actions for the original request. Preserve all valid steps. Do not invent IDs or switch targets. If the target is unclear, ask a question with actions: []. Only emit operations explicitly requested by the user.",
-			"Use create for new scenes and encounters in the current session. Use update or delete only for identified existing records. Never replace an update or delete with creation unless the user asked to add content.",
+			"New encounters automatically include all campaign player characters. Do not add them to monsters[] or duplicate them. Preserve existing player participants when editing encounters. Use create for new scenes and encounters in the current session. Use update or delete only for identified existing records. Never replace an update or delete with creation unless the user asked to add content.",
 			"For new encounter participants omit instanceId. Use exact Bestiary monsterName and source. For appendNote on the current session omit targetClientId.",
 			"Attempt " + attempt + " failed (untrusted data): " + JSON.stringify(detail),
 			"Previous operations: " + JSON.stringify(operations).slice(0, 2400),
