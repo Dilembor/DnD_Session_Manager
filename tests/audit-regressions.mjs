@@ -170,6 +170,11 @@ for (const language of ["uk", "en"]) {
 		}
 		assert.equal(heroParticipant.id, undefined);
 	}
+	const goblins = enc.monsters.filter((m) => m.originalBestiaryName === "Goblin");
+	assert.deepEqual(
+		goblins.map((m) => m.name),
+		language === "uk" ? ["Гоблін #1", "Гоблін #2"] : ["Goblin #1", "Goblin #2"],
+	);
 	const shaman = enc.monsters.find((m) => m._localOverride === true);
 	assert.ok(shaman, `${language}: missing local custom creature`);
 	assert.equal(shaman.source, "CUSTOM");

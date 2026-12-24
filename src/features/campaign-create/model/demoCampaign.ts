@@ -351,8 +351,8 @@ export function buildDemoCampaignBundle({
 		monsters: [
 			buildHeroParticipant(characters[0], 12, 16, instanceId(1), createId),
 			buildHeroParticipant(characters[1], 7, 12, instanceId(2), createId),
-			buildGoblinParticipant(content.encounter.goblinName, instanceId(3)),
-			buildGoblinParticipant(content.encounter.goblinName, instanceId(4)),
+			buildGoblinParticipant(`${content.encounter.goblinName} #1`, instanceId(3)),
+			buildGoblinParticipant(`${content.encounter.goblinName} #2`, instanceId(4)),
 			buildGoblinBossParticipant(
 				content.encounter.goblinBossName,
 				instanceId(5),
