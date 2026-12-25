@@ -9,14 +9,17 @@ import { useSidebarRuntime } from "./SidebarRuntime.tsx";
 function useSidebarPlayerQuestionsRuntime(): PlayerQuestionsRuntime {
 	const { rolledResult, requestDiceRoll, useSearchDebounce } =
 		useSidebarRuntime();
+	const { syncEvent, reportError } = useSidebarRuntime();
 
 	return useMemo<PlayerQuestionsRuntime>(
 		() => ({
 			rolledResult,
 			useSearchDebounce: useSearchDebounce !== false,
 			requestDiceRoll,
+			syncEvent,
+			reportError,
 		}),
-		[requestDiceRoll, rolledResult, useSearchDebounce],
+		[reportError, requestDiceRoll, rolledResult, syncEvent, useSearchDebounce],
 	);
 }
 

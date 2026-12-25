@@ -9,6 +9,10 @@ import { createArchivesStorage } from "./storage/archives.ts";
 import { createBestiaryStorage } from "./storage/bestiary.ts";
 import { createCampaignsStorage, replaceImageSlugReferences } from "./storage/campaigns.ts";
 import { createEntitiesStorage } from "./storage/entities.ts";
+import {
+	createEncounterTemplatesStorage,
+	type EncounterTemplateRecord,
+} from "./storage/encounterTemplates.ts";
 import { createImagesStorage } from "./storage/images.ts";
 import {
 	campaignSlug,
@@ -31,6 +35,11 @@ import {
 	normalizeSettings,
 	normalizeSourceList,
 } from "./storage/settings.ts";
+import {
+	createRandomTablesStorage,
+	type RandomTableRecord,
+	type StoredRandomTable,
+} from "./storage/randomTables.ts";
 import { createSessionsStorage } from "./storage/sessions.ts";
 
 export interface SqliteStorageOptions {
@@ -59,6 +68,11 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 	const storageRef: Record<string, unknown> = {};
 
 	const settingsStorage = createSettingsStorage(getDb);
+	const randomTablesStorage = createRandomTablesStorage({
+		getDb,
+		paths,
+		getCreateId: () => storageRef.createId as () => string,
+	});
 	const bestiaryStorage = createBestiaryStorage({
 		getDb,
 		paths,
@@ -71,6 +85,10 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		getCreateId: () => storageRef.createId as () => string,
 	});
 	const entitiesStorage = createEntitiesStorage({
+		getDb,
+		getCreateId: () => storageRef.createId as () => string,
+	});
+	const encounterTemplatesStorage = createEncounterTemplatesStorage({
 		getDb,
 		getCreateId: () => storageRef.createId as () => string,
 	});
@@ -137,6 +155,10 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 			(storageRef.readCustomBestiary as typeof bestiaryStorage.readCustomBestiary)(...args),
 		readFavorites: (...args) =>
 			(storageRef.readFavorites as typeof bestiaryStorage.readFavorites)(...args),
+		listEncounterTemplates: () => encounterTemplatesStorage.listEncounterTemplates(),
+		normalizeEncounterTemplate: encounterTemplatesStorage.normalizeEncounterTemplate,
+		readStoredRandomTables: () =>
+			(storageRef.readStoredRandomTables as typeof randomTablesStorage.readStoredRandomTables)(),
 	});
 
 	async function repairReservedBestiaryCampaigns(db: SqliteDatabase): Promise<void> {
@@ -237,6 +259,12 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		clearAiResponses: aiResponsesStorage.clearAiResponses,
 		readSettings: settingsStorage.readSettings,
 		updateSettings: settingsStorage.updateSettings,
+		readStoredRandomTables: randomTablesStorage.readStoredRandomTables,
+		writeStoredRandomTables: randomTablesStorage.writeStoredRandomTables,
+		listRandomTables: randomTablesStorage.listRandomTables,
+		getRandomTable: randomTablesStorage.getRandomTable,
+		upsertRandomTable: randomTablesStorage.upsertRandomTable,
+		deleteRandomTableRow: randomTablesStorage.deleteRandomTableRow,
 		campaignExists: campaignsStorage.campaignExists,
 		listCampaignSlugs: campaignsStorage.listCampaignSlugs,
 		listExportableCampaignSlugs: campaignsStorage.listExportableCampaignSlugs,
@@ -277,6 +305,13 @@ export function createSqliteStorage(options: SqliteStorageOptions = {}) {
 		normalizeCustomBestiaryMonster: bestiaryStorage.normalizeCustomBestiaryMonster,
 		normalizeSourceList,
 		writeCustomBestiaryMonsters: bestiaryStorage.writeCustomBestiaryMonsters,
+		normalizeEncounterTemplate: encounterTemplatesStorage.normalizeEncounterTemplate,
+		listEncounterTemplates: encounterTemplatesStorage.listEncounterTemplates,
+		readEncounterTemplate: encounterTemplatesStorage.readEncounterTemplate,
+		createEncounterTemplate: encounterTemplatesStorage.createEncounterTemplate,
+		updateEncounterTemplate: encounterTemplatesStorage.updateEncounterTemplate,
+		deleteEncounterTemplate: encounterTemplatesStorage.deleteEncounterTemplate,
+		reorderEncounterTemplates: encounterTemplatesStorage.reorderEncounterTemplates,
 		listImages: imagesStorage.listImages,
 		listBestiaryTokenAssets: imagesStorage.listBestiaryTokenAssets,
 		searchImageGalleryAssets: imagesStorage.searchImageGalleryAssets,
@@ -356,6 +391,12 @@ export type SqliteStorage = {
 	clearAiResponses: (slug: string) => Promise<Record<string, unknown>[]>;
 	readSettings: () => Promise<Record<string, unknown>>;
 	updateSettings: (patch?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+	readStoredRandomTables: () => Promise<StoredRandomTable[]>;
+	writeStoredRandomTables: (tables: StoredRandomTable[]) => Promise<StoredRandomTable[]>;
+	listRandomTables: (language?: string) => Promise<RandomTableRecord[]>;
+	getRandomTable: (id: string, language?: string) => Promise<RandomTableRecord | null>;
+	upsertRandomTable: (table: StoredRandomTable) => Promise<StoredRandomTable>;
+	deleteRandomTableRow: (id: string) => Promise<boolean>;
 	campaignExists: (slug: string) => Promise<boolean>;
 	listCampaignSlugs: () => Promise<string[]>;
 	listExportableCampaignSlugs: () => Promise<string[]>;
@@ -430,6 +471,13 @@ export type SqliteStorage = {
 	normalizeCustomBestiaryMonster: (monster: Record<string, unknown>) => Record<string, unknown>;
 	normalizeSourceList: typeof normalizeSourceList;
 	writeCustomBestiaryMonsters: (monsters: unknown) => Promise<Record<string, unknown>[]>;
+	normalizeEncounterTemplate: (raw: Record<string, unknown>, fallbackOrder?: number) => EncounterTemplateRecord;
+	listEncounterTemplates: () => Promise<EncounterTemplateRecord[]>;
+	readEncounterTemplate: (id: string) => Promise<EncounterTemplateRecord | null>;
+	createEncounterTemplate: (payload: Record<string, unknown>, options?: { preserveUpdatedAt?: boolean }) => Promise<EncounterTemplateRecord>;
+	updateEncounterTemplate: (id: string, patch: Record<string, unknown>, options?: { preserveUpdatedAt?: boolean }) => Promise<EncounterTemplateRecord>;
+	deleteEncounterTemplate: (id: string) => Promise<void>;
+	reorderEncounterTemplates: (orders: Record<string, number>) => Promise<EncounterTemplateRecord[]>;
 	listImages: (slug: string, category: string, subcategory?: string) => Promise<Record<string, unknown>[]>;
 	listBestiaryTokenAssets: (query?: Record<string, unknown>) => Promise<{
 		subcategories: string[];

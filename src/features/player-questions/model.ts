@@ -156,3 +156,68 @@ export function getQuestionRollFormula(questionCount: number): string {
 		return `(${formula} * ${sides}) + (1d${sides} - 1)`;
 	}, "");
 }
+
+export interface RandomTableRecord {
+	id: string;
+	name: string;
+	items: string[];
+	sortOrder: number;
+	builtInKey: "player-questions" | "random-encounters" | null;
+	isBuiltIn: boolean;
+	isCustomized: boolean;
+	createdAt?: string;
+}
+
+const NUMBERED_LINE_PREFIX_RE = /^\d+[.)]\s+/;
+const BULLET_LINE_PREFIX_RE = /^[-*•]\s+/;
+
+export function parseBulkTableItems(rawText: string): string[] {
+	const lines = String(rawText || "")
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	if (lines.length === 0) return [];
+
+	const stripNumbering = lines.every((line) => NUMBERED_LINE_PREFIX_RE.test(line));
+	const stripBullets = !stripNumbering && lines.every((line) => BULLET_LINE_PREFIX_RE.test(line));
+
+	return lines
+		.map((line) => {
+			if (stripNumbering) return line.replace(NUMBERED_LINE_PREFIX_RE, "").trim();
+			if (stripBullets) return line.replace(BULLET_LINE_PREFIX_RE, "").trim();
+			return line;
+		})
+		.filter(Boolean);
+}
+
+export function formatTableItemsForBulkEdit(items: readonly string[]): string {
+	return (Array.isArray(items) ? items : []).join("\n");
+}
+
+export function buildDefaultRandomTables(
+	questionsCatalog: LocalizedQuestionsCatalog | readonly string[],
+	encountersCatalog: LocalizedQuestionsCatalog | readonly string[],
+	language: unknown,
+): RandomTableRecord[] {
+	const isEnglish = String(language || "uk").trim().toLowerCase().startsWith("en");
+	return [
+		{
+			id: "builtin-player-questions",
+			name: isEnglish ? "Player questions" : "Питання до гравців",
+			items: [...getLocalizedQuestions(questionsCatalog, language)],
+			sortOrder: 0,
+			builtInKey: "player-questions",
+			isBuiltIn: true,
+			isCustomized: false,
+		},
+		{
+			id: "builtin-random-encounters",
+			name: isEnglish ? "Random encounters" : "Рандомні енкаунтери",
+			items: [...getLocalizedQuestions(encountersCatalog, language)],
+			sortOrder: 1,
+			builtInKey: "random-encounters",
+			isBuiltIn: true,
+			isCustomized: false,
+		},
+	];
+}

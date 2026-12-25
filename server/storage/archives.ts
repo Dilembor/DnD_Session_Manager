@@ -26,6 +26,7 @@ import {
 	type PendingImageTxRecord,
 } from "./archiveImageTx.ts";
 import { replaceImageSlugMapReferences, replaceImageSlugReferences } from "./campaigns.ts";
+import { normalizeStoredRandomTableInput } from "./randomTables.ts";
 import { normalizeSettings } from "./settings.ts";
 import type { SessionSummary } from "./sessions.ts";
 
@@ -444,6 +445,9 @@ export interface ArchivesStorageDeps {
 	readSettings: () => Promise<AnyRecord>;
 	readCustomBestiary: () => Promise<AnyRecord>;
 	readFavorites: () => Promise<Array<{ source: string; name: string }>>;
+	readStoredRandomTables?: () => Promise<unknown[]>;
+	listEncounterTemplates?: () => Promise<AnyRecord[]>;
+	normalizeEncounterTemplate?: (raw: AnyRecord, fallbackOrder?: number) => AnyRecord;
 }
 
 export function createArchivesStorage(deps: ArchivesStorageDeps) {
@@ -465,6 +469,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		readSettings,
 		readCustomBestiary,
 		readFavorites,
+		readStoredRandomTables,
+		listEncounterTemplates,
+		normalizeEncounterTemplate,
 	} = deps;
 
 	const restoreCampaignImagesFromArchive = createCampaignArchiveImageRestorer({
@@ -675,19 +682,23 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 	}
 
 	async function exportApplicationDataArchiveBundle(campaignSlugs: string[] = []): Promise<AnyRecord> {
-		const [settings, customBestiary, favorites, bestiaryAiResponses, images] =
+		const [settings, customBestiary, favorites, bestiaryAiResponses, images, randomTables, encounterTemplates] =
 			await Promise.all([
 				readSettings(),
 				readCustomBestiary(),
 				readFavorites(),
 				readAiResponses("bestiary"),
 				listCampaignImagesForArchive("", campaignSlugs),
+				readStoredRandomTables ? readStoredRandomTables() : Promise.resolve([]),
+				listEncounterTemplates ? listEncounterTemplates() : Promise.resolve([]),
 			]);
 		const bestiaryChatsDoc = readScopeAiChats("bestiary");
 		return {
 			settings,
 			customBestiary,
 			favorites,
+			randomTables,
+			encounterTemplates,
 			bestiaryAiResponses,
 			bestiaryAiChats: bestiaryChatsDoc.chats,
 			bestiaryAiChatsMeta: {
@@ -1590,6 +1601,15 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		settings: AnyRecord | null;
 		monsters: AnyRecord[] | null;
 		favorites: Array<{ source: string; name: string }> | null;
+		randomTables: Array<{
+			id: string;
+			name: string;
+			items: string[];
+			sortOrder: number;
+			builtInKey: string | null;
+			createdAt?: string;
+		}> | null;
+		encounterTemplates: AnyRecord[] | null;
 		bestiaryResponses: AnyRecord[] | null;
 		bestiaryChats: {
 			hasSection: boolean;
@@ -1728,6 +1748,8 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 			settings: null,
 			monsters: null,
 			favorites: null,
+			randomTables: null,
+			encounterTemplates: null,
 			bestiaryResponses: null,
 			bestiaryChats: null,
 		};
@@ -1786,6 +1808,54 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 					name: String(item.name || ""),
 				}))
 				.filter((item) => Boolean(item.source || item.name));
+		}
+		if (applicationData.encounterTemplates !== undefined) {
+			const rawTemplates = Array.isArray(applicationData.encounterTemplates)
+				? applicationData.encounterTemplates
+				: [];
+			const remappedTemplates = replaceImageSlugMapReferences(rawTemplates, slugMap);
+			const seenTemplateIds = new Set<string>();
+			result.encounterTemplates = (Array.isArray(remappedTemplates) ? remappedTemplates : [])
+				.filter((t): t is AnyRecord => isPlainRecord(t))
+				.map((t, index) => {
+					const norm = normalizeEncounterTemplate
+						? normalizeEncounterTemplate(t, index)
+						: {
+								...t,
+								id: String(t.id || createId()).trim() || createId(),
+								name: String(t.name || "").trim() || "Untitled encounter",
+								description: typeof t.description === "string" ? t.description : "",
+								tags: Array.isArray(t.tags)
+									? t.tags.filter((tag): tag is string => typeof tag === "string" && Boolean(tag.trim()))
+									: [],
+								order: Number.isFinite(Number(t.order)) ? Number(t.order) : index,
+								createdAt: typeof t.createdAt === "string" && t.createdAt ? t.createdAt : new Date().toISOString(),
+								updatedAt: typeof t.updatedAt === "string" && t.updatedAt ? t.updatedAt : new Date().toISOString(),
+								monsters: Array.isArray(t.monsters) ? t.monsters : [],
+							};
+					if (seenTemplateIds.has(String(norm.id))) {
+						norm.id = createId();
+					}
+					seenTemplateIds.add(String(norm.id));
+					return norm;
+				})
+				.sort(
+					(a, b) =>
+						Number(a.order) - Number(b.order) ||
+						String(a.name).localeCompare(String(b.name)),
+				);
+		}
+		if (Array.isArray(applicationData.randomTables)) {
+			const seenTableIds = new Set<string>();
+			const normalizedTables: NonNullable<PreparedAppDataWrite["randomTables"]> = [];
+			for (const [index, rawTable] of applicationData.randomTables.entries()) {
+				const normalized = normalizeStoredRandomTableInput(rawTable, createId, index);
+				if (!normalized) continue;
+				if (seenTableIds.has(normalized.id)) continue;
+				seenTableIds.add(normalized.id);
+				normalizedTables.push(normalized);
+			}
+			result.randomTables = normalizedTables;
 		}
 		if (applicationData.bestiaryAiResponses !== undefined) {
 			const remappedResp = replaceImageSlugMapReferences(
@@ -1864,7 +1934,17 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		}
 	}
 
-	function writePreparedAppDataToDb(db: SqliteDatabase, appData: PreparedAppDataWrite): void {
+	function writePreparedAppDataToDb(
+		db: SqliteDatabase,
+		appData: PreparedAppDataWrite,
+		{
+			replaceRandomTables = false,
+			encounterTemplateMode = "replace",
+		}: {
+			replaceRandomTables?: boolean;
+			encounterTemplateMode?: "replace" | "replace_by_id" | "append";
+		} = {},
+	): void {
 		if (appData.settings !== null) {
 			db.run(
 				`INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)`,
@@ -1893,6 +1973,94 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 					fav.source,
 					fav.name,
 				);
+			}
+		}
+		if (appData.randomTables !== null) {
+			if (replaceRandomTables) {
+				db.run(`DELETE FROM random_tables`);
+			}
+			for (const table of appData.randomTables) {
+				const dataJson = JSON.stringify({
+					items: table.items,
+					...(table.createdAt ? { createdAt: table.createdAt } : {}),
+				});
+				db.run(
+					`INSERT OR REPLACE INTO random_tables (id, name, sort_order, built_in_key, data_json)
+					 VALUES (?, ?, ?, ?, ?)`,
+					table.id,
+					table.name,
+					table.sortOrder,
+					table.builtInKey,
+					dataJson,
+				);
+			}
+			if (replaceRandomTables) {
+				db.run(
+					`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+					"random_tables_seeded",
+					"true",
+				);
+			}
+		}
+		if (appData.encounterTemplates !== null) {
+			if (encounterTemplateMode === "replace") {
+				db.run(`DELETE FROM encounter_templates`);
+				for (const template of appData.encounterTemplates) {
+					db.run(
+						`INSERT INTO encounter_templates (id, name, sort_order, created_at, updated_at, data_json)
+						VALUES (?, ?, ?, ?, ?, ?)`,
+						String(template.id),
+						String(template.name),
+						Number.isFinite(Number(template.order)) ? Number(template.order) : 0,
+						template.createdAt ? String(template.createdAt) : null,
+						template.updatedAt ? String(template.updatedAt) : null,
+						JSON.stringify(template),
+					);
+				}
+			} else if (encounterTemplateMode === "replace_by_id") {
+				for (const template of appData.encounterTemplates) {
+					db.run(
+						`INSERT OR REPLACE INTO encounter_templates (id, name, sort_order, created_at, updated_at, data_json)
+						VALUES (?, ?, ?, ?, ?, ?)`,
+						String(template.id),
+						String(template.name),
+						Number.isFinite(Number(template.order)) ? Number(template.order) : 0,
+						template.createdAt ? String(template.createdAt) : null,
+						template.updatedAt ? String(template.updatedAt) : null,
+						JSON.stringify(template),
+					);
+				}
+			} else {
+				const createId = getCreateId();
+				const existingIds = new Set(
+					db.all<{ id: string }>(`SELECT id FROM encounter_templates`).map((row) => row.id),
+				);
+				const maxRow = db.get<{ max_order: number | null }>(
+					`SELECT MAX(sort_order) AS max_order FROM encounter_templates`,
+				);
+				let nextOrder =
+					typeof maxRow?.max_order === "number" && Number.isFinite(maxRow.max_order)
+						? maxRow.max_order + 1
+						: 0;
+				for (const template of appData.encounterTemplates) {
+					let nextId = String(template.id);
+					if (existingIds.has(nextId)) {
+						nextId = createId();
+					}
+					existingIds.add(nextId);
+					const record: AnyRecord = { ...template, id: nextId, order: nextOrder };
+					db.run(
+						`INSERT INTO encounter_templates (id, name, sort_order, created_at, updated_at, data_json)
+						VALUES (?, ?, ?, ?, ?, ?)`,
+						nextId,
+						String(record.name),
+						nextOrder,
+						record.createdAt ? String(record.createdAt) : null,
+						record.updatedAt ? String(record.updatedAt) : null,
+						JSON.stringify(record),
+					);
+					nextOrder += 1;
+				}
 			}
 		}
 		if (appData.bestiaryResponses !== null) {
@@ -1937,11 +2105,15 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 		);
 		db.run(`DELETE FROM search_fts`);
 		db.run(`DELETE FROM search_fts_docs`);
+		db.run(`DELETE FROM encounter_templates`);
 
 		for (const prepared of preparedCampaigns) {
 			writePreparedCampaignToDb(db, prepared, { replaceExisting: false });
 		}
-		writePreparedAppDataToDb(db, appData);
+		writePreparedAppDataToDb(db, appData, {
+			replaceRandomTables: true,
+			encounterTemplateMode: "replace",
+		});
 	}
 
 	async function replaceAllFromArchive({
@@ -2078,7 +2250,9 @@ export function createArchivesStorage(deps: ArchivesStorageDeps) {
 				const { replaceExisting } = targets[i];
 				writePreparedCampaignToDb(db, campaign, { replaceExisting, matchId: replaceExisting });
 			}
-			writePreparedAppDataToDb(db, app);
+			writePreparedAppDataToDb(db, app, {
+				encounterTemplateMode: replaceById ? "replace_by_id" : "append",
+			});
 		});
 		return prepared.map((campaign) => campaign.parsedMeta);
 	}

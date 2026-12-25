@@ -274,6 +274,96 @@ function buildCustomMonsterChangeResources(
 	return resources;
 }
 
+function getRandomTableRecordId(table: unknown): string {
+	if (!table || typeof table !== "object") return "";
+	return String((table as JsonRecord).id || "").trim();
+}
+
+function buildRandomTableChangeResources(
+	beforeTables: unknown = [],
+	afterTables: unknown = [],
+): AiChangeResource[] {
+	const beforeList = (Array.isArray(beforeTables) ? beforeTables : []).filter(
+		(item): item is JsonRecord => Boolean(item && typeof item === "object"),
+	);
+	const afterList = (Array.isArray(afterTables) ? afterTables : []).filter(
+		(item): item is JsonRecord => Boolean(item && typeof item === "object"),
+	);
+	const beforeById = new Map<string, JsonRecord>();
+	for (const table of beforeList) {
+		const id = getRandomTableRecordId(table);
+		if (id) beforeById.set(id, table);
+	}
+	const afterById = new Map<string, JsonRecord>();
+	for (const table of afterList) {
+		const id = getRandomTableRecordId(table);
+		if (id) afterById.set(id, table);
+	}
+	const allIds = new Set([...beforeById.keys(), ...afterById.keys()]);
+	const resources: AiChangeResource[] = [];
+	for (const id of allIds) {
+		const before = beforeById.get(id) ?? null;
+		const after = afterById.get(id) ?? null;
+		if (!snapshotValueChanged(before, after)) continue;
+		const name = String(after?.name || before?.name || id).trim();
+		resources.push({
+			id: `random-table:${id}`,
+			kind: "random-table",
+			name,
+			label: name,
+			before: cloneSnapshotValue(before),
+			after: cloneSnapshotValue(after),
+		});
+	}
+	resources.sort((a, b) => String(a.label).localeCompare(String(b.label)));
+	return resources;
+}
+
+function getEncounterTemplateRecordId(template: unknown): string {
+	if (!template || typeof template !== "object") return "";
+	return String((template as JsonRecord).id || "").trim();
+}
+
+function buildEncounterTemplateChangeResources(
+	beforeTemplates: unknown = [],
+	afterTemplates: unknown = [],
+): AiChangeResource[] {
+	const beforeList = (Array.isArray(beforeTemplates) ? beforeTemplates : []).filter(
+		(item): item is JsonRecord => Boolean(item && typeof item === "object"),
+	);
+	const afterList = (Array.isArray(afterTemplates) ? afterTemplates : []).filter(
+		(item): item is JsonRecord => Boolean(item && typeof item === "object"),
+	);
+	const beforeById = new Map<string, JsonRecord>();
+	for (const template of beforeList) {
+		const id = getEncounterTemplateRecordId(template);
+		if (id) beforeById.set(id, template);
+	}
+	const afterById = new Map<string, JsonRecord>();
+	for (const template of afterList) {
+		const id = getEncounterTemplateRecordId(template);
+		if (id) afterById.set(id, template);
+	}
+	const allIds = new Set([...beforeById.keys(), ...afterById.keys()]);
+	const resources: AiChangeResource[] = [];
+	for (const id of allIds) {
+		const before = beforeById.get(id) ?? null;
+		const after = afterById.get(id) ?? null;
+		if (!snapshotValueChanged(before, after)) continue;
+		const name = String(after?.name || before?.name || id).trim();
+		resources.push({
+			id: `encounter-template:${id}`,
+			kind: "encounter-template",
+			name,
+			label: name,
+			before: cloneSnapshotValue(before),
+			after: cloneSnapshotValue(after),
+		});
+	}
+	resources.sort((a, b) => String(a.label).localeCompare(String(b.label)));
+	return resources;
+}
+
 function pushAiChange(
 	resources: AiChangeResource[],
 	resource: AiChangeResource,
@@ -781,6 +871,90 @@ async function restoreCustomMonsterSnapshot({
 	await storage.writeCustomBestiaryMonsters(next);
 }
 
+function getRandomTableSnapshotId(resource: AiChangeResource, snapshotValue: unknown): string {
+	const resourceId = String(resource.id || "");
+	if (resourceId.startsWith("random-table:")) {
+		return resourceId.slice("random-table:".length).trim();
+	}
+	if (snapshotValue && typeof snapshotValue === "object") {
+		return String((snapshotValue as JsonRecord).id || "").trim();
+	}
+	return resourceId.trim();
+}
+
+async function restoreRandomTableSnapshot({
+	resource,
+	snapshotValue,
+}: {
+	resource: AiChangeResource;
+	snapshotValue: unknown;
+}): Promise<void> {
+	const tableId = getRandomTableSnapshotId(resource, snapshotValue);
+	if (!tableId) return;
+	if (snapshotValue === null || snapshotValue === undefined) {
+		await storage.deleteRandomTableRow(tableId);
+		return;
+	}
+	if (typeof snapshotValue !== "object") return;
+	const rec = { ...(snapshotValue as JsonRecord) };
+	delete rec._isBuiltInDefault;
+	delete rec.isBuiltIn;
+	delete rec.isCustomized;
+	await storage.upsertRandomTable({
+		id: tableId,
+		name: String(rec.name || tableId),
+		items: Array.isArray(rec.items) ? rec.items.map(String) : [],
+		sortOrder: Number.isFinite(Number(rec.sortOrder)) ? Number(rec.sortOrder) : 0,
+		builtInKey:
+			rec.builtInKey === "player-questions" || rec.builtInKey === "random-encounters"
+				? rec.builtInKey
+				: null,
+		...(typeof rec.createdAt === "string" && rec.createdAt
+			? { createdAt: rec.createdAt }
+			: {}),
+	});
+}
+
+function getEncounterTemplateSnapshotId(
+	resource: AiChangeResource,
+	snapshotValue: unknown,
+): string {
+	const resourceId = String(resource.id || "");
+	if (resourceId.startsWith("encounter-template:")) {
+		return resourceId.slice("encounter-template:".length).trim();
+	}
+	if (snapshotValue && typeof snapshotValue === "object") {
+		return String((snapshotValue as JsonRecord).id || "").trim();
+	}
+	return resourceId.trim();
+}
+
+async function restoreEncounterTemplateSnapshot({
+	resource,
+	snapshotValue,
+}: {
+	resource: AiChangeResource;
+	snapshotValue: unknown;
+}): Promise<void> {
+	const templateId = getEncounterTemplateSnapshotId(resource, snapshotValue);
+	if (!templateId) return;
+	if (snapshotValue === null || snapshotValue === undefined) {
+		const existing = await storage.readEncounterTemplate(templateId);
+		if (existing) {
+			await storage.deleteEncounterTemplate(templateId);
+		}
+		return;
+	}
+	if (typeof snapshotValue !== "object") return;
+	const rec = { ...(snapshotValue as JsonRecord), id: templateId };
+	const existing = await storage.readEncounterTemplate(templateId);
+	if (existing) {
+		await storage.updateEncounterTemplate(templateId, rec, { preserveUpdatedAt: true });
+	} else {
+		await storage.createEncounterTemplate(rec, { preserveUpdatedAt: true });
+	}
+}
+
 function requireSnapshotCampaign(resource: AiChangeResource): string {
 	if (resource.campaign) return resource.campaign;
 	throw new Error("AI response change has no campaign target.");
@@ -1142,6 +1316,8 @@ const CAMPAIGN_FREE_SNAPSHOT_COMMANDS = new Map<
 >([
 	["custom-bestiary", restoreCustomBestiarySnapshot],
 	["custom-monster", restoreCustomMonsterSnapshot],
+	["random-table", restoreRandomTableSnapshot],
+	["encounter-template", restoreEncounterTemplateSnapshot],
 ]);
 
 const CAMPAIGN_SNAPSHOT_COMMANDS = new Map<string, CampaignSnapshotCommand>([
@@ -1255,6 +1431,17 @@ async function readPlanResource(resource: AiChangeResource): Promise<unknown> {
 			) ?? null
 		);
 	}
+	if (resource.kind === "random-table") {
+		const tableId = getRandomTableSnapshotId(resource, null);
+		if (!tableId) return null;
+		const stored = await storage.readStoredRandomTables();
+		return stored.find((entry) => entry.id === tableId) ?? null;
+	}
+	if (resource.kind === "encounter-template") {
+		const templateId = getEncounterTemplateSnapshotId(resource, null);
+		if (!templateId) return null;
+		return (await storage.readEncounterTemplate(templateId)) ?? null;
+	}
 	const campaign = requireSnapshotCampaign(resource);
 	switch (resource.kind) {
 		case "campaign":
@@ -1356,9 +1543,40 @@ function isBestiaryUpdatedObjectTarget(targetPath: AiResponsePath): boolean {
 	return targetPath.campaign === "bestiary";
 }
 
-async function readUpdatedBestiaryObject(): Promise<{
-	monsters: JsonRecord[];
+async function readUpdatedBestiaryObject(
+	entry?: AiResponseEntry | null,
+): Promise<{
+	monsters?: JsonRecord[];
+	randomTables?: unknown[];
+	encounterTemplates?: unknown[];
 }> {
+	const resources = Array.isArray(entry?.changes?.resources)
+		? entry.changes.resources
+		: [];
+	const hasRandomTable = resources.some((r) => r?.kind === "random-table");
+	const hasEncounterTemplate = resources.some(
+		(r) => r?.kind === "encounter-template",
+	);
+	const hasCustomMonster = resources.some(
+		(r) => r?.kind === "custom-monster" || r?.kind === "custom-bestiary",
+	);
+	if (hasRandomTable || hasEncounterTemplate) {
+		const result: {
+			monsters?: JsonRecord[];
+			randomTables?: unknown[];
+			encounterTemplates?: unknown[];
+		} = {};
+		if (hasCustomMonster) {
+			result.monsters = await storage.readCustomBestiaryMonsters();
+		}
+		if (hasRandomTable) {
+			result.randomTables = await storage.listRandomTables();
+		}
+		if (hasEncounterTemplate) {
+			result.encounterTemplates = await storage.listEncounterTemplates();
+		}
+		return result;
+	}
 	return { monsters: await storage.readCustomBestiaryMonsters() };
 }
 
@@ -1406,7 +1624,7 @@ async function readUpdatedObjectForAiResponse(
 	const targetPath = getUpdatedObjectTargetPath(entry);
 	if (!targetPath.campaign) return null;
 	if (isBestiaryUpdatedObjectTarget(targetPath)) {
-		return readUpdatedBestiaryObject();
+		return readUpdatedBestiaryObject(entry);
 	}
 	return readUpdatedSessionOrCampaignObject(targetPath);
 }
@@ -1851,6 +2069,8 @@ async function restoreAiResponseSnapshot(
 
 export {
 	buildCustomMonsterChangeResources,
+	buildEncounterTemplateChangeResources,
+	buildRandomTableChangeResources,
 	restoreAiResponseSnapshot,
 	saveParsedAiResponse,
 	saveDraftParsedAiResponse,

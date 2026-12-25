@@ -39,6 +39,12 @@ const ALLOWED_ENTITIES = new Set([
 	"monster",
 	"custom-monster",
 	"customMonster",
+	"random-table",
+	"randomTable",
+	"random-tables",
+	"encounter-template",
+	"encounterTemplate",
+	"encounter-templates",
 ]);
 
 const TARGET_IDENTITY_KEYS = Object.freeze([

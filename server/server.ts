@@ -14,8 +14,10 @@ import assetsRouter from "./routes/assets.ts";
 import backupsRouter from "./routes/backups.ts";
 import bestiaryRouter from "./routes/bestiary.ts";
 import campaignsRouter from "./routes/campaigns.ts";
+import encounterTemplatesRouter from "./routes/encounterTemplates.ts";
 import historyRouter from "./routes/history.ts";
 import imagesRouter from "./routes/images.ts";
+import randomTablesRouter from "./routes/randomTables.ts";
 import sessionsRouter from "./routes/sessions.ts";
 import settingsRouter from "./routes/settings.ts";
 import spellsRouter from "./routes/spells.ts";
@@ -88,6 +90,8 @@ app.use(
 	sessionsRouter,
 );
 app.use("/api/bestiary", bestiaryRouter);
+app.use("/api/random-tables", randomTablesRouter);
+app.use("/api/encounter-templates", encounterTemplatesRouter);
 app.use("/api/spells", spellsRouter);
 app.use("/api/ai", aiRouter);
 

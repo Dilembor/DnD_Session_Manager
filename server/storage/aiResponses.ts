@@ -10,6 +10,8 @@ const AI_CHANGE_KINDS = new Set([
 	"entity",
 	"custom-bestiary",
 	"custom-monster",
+	"random-table",
+	"encounter-template",
 ]);
 const AI_RESOURCE_APPLY_STATES = new Set(["applied", "undone"]);
 const AI_RESPONSE_APPLY_STATES = new Set(["applied", "undone", "draft"]);
@@ -55,7 +57,7 @@ function normalizeAiChangeResource(
 	} else if (kind === "entity") {
 		resource.type = raw.type || null;
 		resource.slug = raw.slug || null;
-	} else if (kind === "custom-monster") {
+	} else if (kind === "custom-monster" || kind === "random-table" || kind === "encounter-template") {
 		const afterObj = isObjectLike(raw.after) ? raw.after : null;
 		const beforeObj = isObjectLike(raw.before) ? raw.before : null;
 		resource.name = raw.name || afterObj?.name || beforeObj?.name || null;

@@ -30,7 +30,10 @@ export type AiOperationEntity =
 	| "encounter-combat-state"
 	| "monster"
 	| "custom-monster"
-	| "customMonster";
+	| "customMonster"
+	| "random-table"
+	| "randomTable"
+	| "random-tables";
 
 export type AiEntityScope = "campaign" | "session";
 export type AiTargetId = string | number;

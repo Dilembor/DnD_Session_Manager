@@ -44,6 +44,13 @@ export const AI_COMMANDS: readonly AiCommandItem[] = [
 		category: "entities",
 	},
 	{
+		command: "@table",
+		name: "Random tables",
+		description: "Create or edit d100 and custom random tables (encounters, rumors, questions)",
+		example: "@table create a d100 table of random forest encounters for a level 3 party",
+		category: "scene",
+	},
+	{
 		command: "@image",
 		name: "Image / Prompt",
 		description: "Create a detailed prompt to generate an entity, scene, or monster image",

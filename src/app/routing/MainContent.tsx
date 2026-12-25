@@ -6,6 +6,7 @@ import {
 	EncounterBestiary,
 	EncounterPage,
 } from "../../pages/encounter/index.js";
+import { EncounterCatalogPage } from "../../pages/encounter-catalog/index.js";
 import { Tooltip } from "../../shared/ui/index.js";
 import ProjectGuide from "./ProjectGuide";
 import { AiAssistantV2 } from "../../widgets/ai-assistant/index.js";
@@ -18,13 +19,15 @@ import { createMonsterEditorModalComponent } from "../../widgets/monster-editor-
 import { MonsterStatBlock } from "../../widgets/monster-stat-block/index.js";
 import { SpellsBrowser } from "../../widgets/spells-browser/index.js";
 import { createRulesReferenceModalContentComponent } from "../../widgets/rules-reference-modal/index.js";
-import { Outlet, Route, Routes, useLocation } from "react-router";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import { useAppDispatch, useAppSelector } from "../model/index.js";
+import { useDmScreenModal } from "../model/useDmScreenModal.ts";
 import { requestRulesReferenceNavigationAction } from "../../shared/model/index.js";
 import AiAssistantRuntimeHost from "../ui/AiAssistantRuntimeHost.tsx";
 import BestiaryBrowserRuntimeHost from "../ui/BestiaryBrowserRuntimeHost.tsx";
 import CampaignPageRuntimeHost from "../ui/CampaignPageRuntimeHost.tsx";
 import CampaignSearchRuntimeHost from "../ui/CampaignSearchRuntimeHost.tsx";
+import EncounterCatalogRuntimeHost from "../ui/EncounterCatalogRuntimeHost.tsx";
 import EncounterPageRuntimeHost from "../ui/EncounterPageRuntimeHost.tsx";
 import SessionPageRuntimeHost from "../ui/SessionPageRuntimeHost.tsx";
 import { lang } from "../../shared/lib/index.js";
@@ -59,6 +62,10 @@ function EmptyState({
 	const isRulesReferenceOpen = useAppSelector(
 		(state) => state.rulesReference.isOpen,
 	);
+	const isRandomTablesModalOpen = useAppSelector(
+		(state) => state.modal.config?.className === "PlayerQuestionsModalContent__modal",
+	);
+	const { isOpen: isDmScreenOpen } = useDmScreenModal();
 	const createCampaign = useContext(CampaignCreationContext);
 	const content = (
 		<section className="MainContent__emptyState Panel">
@@ -89,7 +96,7 @@ function EmptyState({
 		</section>
 	);
 
-	if (!showAssistant || !isRulesReferenceOpen) {
+	if (!showAssistant || (!isRulesReferenceOpen && !isRandomTablesModalOpen && !isDmScreenOpen)) {
 		return content;
 	}
 
@@ -189,6 +196,17 @@ function EncounterRoute() {
 	);
 }
 
+function EncounterCatalogEditorRoute() {
+	const { templateId = "" } = useParams();
+	return (
+		<div key={templateId} style={{ display: "contents" }}>
+			<EncounterPageRuntimeHost catalogTemplateId={templateId}>
+				<EncounterPage />
+			</EncounterPageRuntimeHost>
+		</div>
+	);
+}
+
 export default function MainContent() {
 	return (
 		<Routes>
@@ -196,11 +214,19 @@ export default function MainContent() {
 			<Route element={<MainContentLayout />}>
 				<Route
 					path="/dm-screen"
+					element={<Navigate to="/encounters" replace />}
+				/>
+				<Route
+					path="/encounters"
 					element={
-						<EncounterPageRuntimeHost standalone>
-							<EncounterPage />
-						</EncounterPageRuntimeHost>
+						<EncounterCatalogRuntimeHost>
+							<EncounterCatalogPage />
+						</EncounterCatalogRuntimeHost>
 					}
+				/>
+				<Route
+					path="/encounters/:templateId"
+					element={<EncounterCatalogEditorRoute />}
 				/>
 				<Route path="/campaign/:slug" element={<CampaignRoute />} />
 				<Route

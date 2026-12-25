@@ -502,9 +502,17 @@ function normalizeActionOperationsForExecution(
 			return;
 		}
 
-		if (entity === "encounter" || entity === "encounters") {
+		if (
+			entity === "encounter" ||
+			entity === "encounters" ||
+			entity === "encounter-template" ||
+			entity === "encountertemplate" ||
+			entity === "encounter-templates"
+		) {
 			if (opName === "create") {
-				op.scope = "session";
+				if (entity === "encounter" || entity === "encounters") {
+					op.scope = "session";
+				}
 				if (!isObject(op.data) && isObject(op.value)) {
 					op.data = { ...op.value };
 				}
@@ -794,6 +802,7 @@ interface StatItem {
 	owner: unknown;
 	previousName: unknown;
 	monsterName: unknown;
+	tableId?: unknown;
 }
 
 interface ResourceStat {
@@ -835,6 +844,10 @@ function statItem(
 		owner: resource.kind === "session" ? ownerRec?.name : undefined,
 		previousName: isObject(before) ? before.name : undefined,
 		monsterName: resource.kind === "custom-monster" ? record.name : undefined,
+		tableId:
+			resource.kind === "random-table"
+				? String(resource.id || "").replace(/^random-table:/, "") || record.id
+				: undefined,
 	};
 }
 
@@ -964,6 +977,42 @@ function collectResourceStats(
 					: `~1 ${monsterWord}`,
 			type: isNew ? "added" : isDeleted ? "info" : "changed",
 			kind: "monster",
+			op: isNew ? "added" : isDeleted ? "removed" : "changed",
+			count: 1,
+		});
+		return;
+	}
+	if (resource.kind === "random-table") {
+		const isNew = resource.before === null || resource.before === undefined;
+		const isDeleted = resource.after === null || resource.after === undefined;
+		const tableWord = isUk ? "таблиця" : "table";
+		stats.push({
+			label: isUk ? "Таблиця" : "Table",
+			value: isNew
+				? `+1 ${tableWord}`
+				: isDeleted
+					? `-1 ${tableWord}`
+					: `~1 ${tableWord}`,
+			type: isNew ? "added" : isDeleted ? "info" : "changed",
+			kind: "random_table",
+			op: isNew ? "added" : isDeleted ? "removed" : "changed",
+			count: 1,
+		});
+		return;
+	}
+	if (resource.kind === "encounter-template") {
+		const isNew = resource.before === null || resource.before === undefined;
+		const isDeleted = resource.after === null || resource.after === undefined;
+		const tplWord = isUk ? "сутичка каталогу" : "catalog encounter";
+		stats.push({
+			label: isUk ? "Сутичка каталогу" : "Catalog encounter",
+			value: isNew
+				? `+1 ${tplWord}`
+				: isDeleted
+					? `-1 ${tplWord}`
+					: `~1 ${tplWord}`,
+			type: isNew ? "added" : isDeleted ? "info" : "changed",
+			kind: "encounter_template",
 			op: isNew ? "added" : isDeleted ? "removed" : "changed",
 			count: 1,
 		});
@@ -1111,6 +1160,7 @@ export function summarizeResourceStats(
 		entity: ["сутності", "entities"],
 		session: ["сесії", "sessions"],
 		monster: ["монстри", "monsters"],
+		random_table: ["таблиці", "tables"],
 	};
 	for (const stat of stats) {
 		const key = `${stat.kind}:${stat.op}`;
@@ -1158,11 +1208,77 @@ export function formatDiffResourcesForPreview(
 	};
 }
 
+function buildRandomTableResourcesFallback(
+	customBuilder: ((before?: unknown, after?: unknown) => AnyRecord[]) | undefined,
+	before: unknown,
+	after: unknown,
+): AnyRecord[] {
+	if (typeof customBuilder === "function") {
+		return customBuilder(before, after);
+	}
+	const beforeList = (Array.isArray(before) ? before : []).filter(isObject);
+	const afterList = (Array.isArray(after) ? after : []).filter(isObject);
+	const beforeMap = new Map(beforeList.map((t) => [String(t.id || ""), t]));
+	const afterMap = new Map(afterList.map((t) => [String(t.id || ""), t]));
+	const resources: AnyRecord[] = [];
+	for (const id of new Set([...beforeMap.keys(), ...afterMap.keys()])) {
+		if (!id) continue;
+		const b = beforeMap.get(id) ?? null;
+		const a = afterMap.get(id) ?? null;
+		if (JSON.stringify(b) === JSON.stringify(a)) continue;
+		const name = String(a?.name || b?.name || id);
+		resources.push({
+			id: `random-table:${id}`,
+			kind: "random-table",
+			name,
+			label: name,
+			before: b,
+			after: a,
+		});
+	}
+	return resources;
+}
+
+function buildEncounterTemplateResourcesFallback(
+	customBuilder: ((before?: unknown, after?: unknown) => AnyRecord[]) | undefined,
+	before: unknown,
+	after: unknown,
+): AnyRecord[] {
+	if (typeof customBuilder === "function") {
+		return customBuilder(before, after);
+	}
+	const beforeList = (Array.isArray(before) ? before : []).filter(isObject);
+	const afterList = (Array.isArray(after) ? after : []).filter(isObject);
+	const beforeMap = new Map(beforeList.map((t) => [String(t.id || ""), t]));
+	const afterMap = new Map(afterList.map((t) => [String(t.id || ""), t]));
+	const resources: AnyRecord[] = [];
+	for (const id of new Set([...beforeMap.keys(), ...afterMap.keys()])) {
+		if (!id) continue;
+		const b = beforeMap.get(id) ?? null;
+		const a = afterMap.get(id) ?? null;
+		if (JSON.stringify(b) === JSON.stringify(a)) continue;
+		const name = String(a?.name || b?.name || id);
+		resources.push({
+			id: `encounter-template:${id}`,
+			kind: "encounter-template",
+			name,
+			label: name,
+			before: b,
+			after: a,
+		});
+	}
+	return resources;
+}
+
 function extractChangedEntityTypes(resources: AnyRecord[] = []): string[] {
 	const types = new Set<string>();
 	for (const resource of Array.isArray(resources) ? resources : []) {
 		if (resource?.kind === "entity" && resource.type) {
 			types.add(String(resource.type));
+		} else if (resource?.kind === "random-table") {
+			types.add("random-table");
+		} else if (resource?.kind === "encounter-template") {
+			types.add("encounter-template");
 		}
 	}
 	return Array.from(types);
@@ -1392,6 +1508,8 @@ interface ChatActionDeps {
 	applyAiOperations: (input: AnyRecord) => Promise<AnyRecord>;
 	historyWriter: HistoryWriterLike;
 	buildCustomMonsterChangeResources: (before?: unknown, after?: unknown) => AnyRecord[];
+	buildRandomTableChangeResources?: (before?: unknown, after?: unknown) => AnyRecord[];
+	buildEncounterTemplateChangeResources?: (before?: unknown, after?: unknown) => AnyRecord[];
 	fillCurrentTargetIds: (payload: AnyRecord, targets: AnyRecord) => void;
 	applyMentionsToGeneratedContent: (payload: AnyRecord, names: string[]) => void;
 	validateAiGeneratedContent: (
@@ -1412,6 +1530,8 @@ export async function prepareChatActionCards(
 		applyAiOperations,
 		historyWriter,
 		buildCustomMonsterChangeResources,
+		buildRandomTableChangeResources,
+		buildEncounterTemplateChangeResources,
 		fillCurrentTargetIds,
 		applyMentionsToGeneratedContent,
 		validateAiGeneratedContent,
@@ -1621,7 +1741,7 @@ export async function prepareChatActionCards(
 		const sharedClientIdMap = new Map<string, AnyRecord>();
 		const executeOperations = (payload = generatedPayload) =>
 			applyAiOperations({
-				payload,
+				payload: { ...payload, language },
 				...(raw.typedPlan ? { typedPlan: true } : {}),
 				...(raw.typedPlan && normalizedGroups.length > 1 ? { sharedClientIdMap } : {}),
 				campaignSlug,
@@ -1667,6 +1787,12 @@ export async function prepareChatActionCards(
 											customBestiaryChange:
 												current.customBestiaryChange ||
 												result?.customBestiaryChange,
+											randomTablesChange:
+												current.randomTablesChange ||
+												result?.randomTablesChange,
+											encounterTemplatesChange:
+												current.encounterTemplatesChange ||
+												result?.encounterTemplatesChange,
 										};
 							offset += group.length;
 						}
@@ -1707,12 +1833,34 @@ export async function prepareChatActionCards(
 		const customChange = isObject(applied.customBestiaryChange)
 			? applied.customBestiaryChange
 			: undefined;
-		const extraChangeResources = customChange?.hasChanges
-			? buildCustomMonsterChangeResources(
-					customChange.before,
-					customChange.after,
-				)
-			: [];
+		const randomTableChange = isObject(applied.randomTablesChange)
+			? applied.randomTablesChange
+			: undefined;
+		const encounterTemplateChange = isObject(applied.encounterTemplatesChange)
+			? applied.encounterTemplatesChange
+			: undefined;
+		const extraChangeResources = [
+			...(customChange?.hasChanges
+				? buildCustomMonsterChangeResources(
+						customChange.before,
+						customChange.after,
+					)
+				: []),
+			...(randomTableChange?.hasChanges
+				? buildRandomTableResourcesFallback(
+						buildRandomTableChangeResources,
+						randomTableChange.before,
+						randomTableChange.after,
+					)
+				: []),
+			...(encounterTemplateChange?.hasChanges
+				? buildEncounterTemplateResourcesFallback(
+						buildEncounterTemplateChangeResources,
+						encounterTemplateChange.before,
+						encounterTemplateChange.after,
+					)
+				: []),
+		];
 		const historyContext = buildActionHistoryContext({
 			payload: generatedPayload,
 			responsePath: cardResponsePath,
@@ -1868,6 +2016,8 @@ export async function applyChatActionCard(
 		applyAiOperations,
 		historyWriter,
 		buildCustomMonsterChangeResources,
+		buildRandomTableChangeResources,
+		buildEncounterTemplateChangeResources,
 		validateAiGeneratedContent,
 		restoreAiResponseSnapshot,
 	}: Omit<ChatActionDeps, "fillCurrentTargetIds" | "applyMentionsToGeneratedContent">,
@@ -1981,6 +2131,7 @@ export async function applyChatActionCard(
 	const payload = {
 		version: 2,
 		operations: normalizedOperations,
+		language,
 	};
 	const validation = validateAiGeneratedContent(payload, {
 		type: "campaign",
@@ -2027,9 +2178,31 @@ export async function applyChatActionCard(
 	const customChange = isObject(applied.customBestiaryChange)
 		? applied.customBestiaryChange
 		: undefined;
-	const extraChangeResources = customChange?.hasChanges
-		? buildCustomMonsterChangeResources(customChange.before, customChange.after)
-		: [];
+	const randomTableChange = isObject(applied.randomTablesChange)
+		? applied.randomTablesChange
+		: undefined;
+	const encounterTemplateChange = isObject(applied.encounterTemplatesChange)
+		? applied.encounterTemplatesChange
+		: undefined;
+	const extraChangeResources = [
+		...(customChange?.hasChanges
+			? buildCustomMonsterChangeResources(customChange.before, customChange.after)
+			: []),
+		...(randomTableChange?.hasChanges
+			? buildRandomTableResourcesFallback(
+					buildRandomTableChangeResources,
+					randomTableChange.before,
+					randomTableChange.after,
+				)
+			: []),
+		...(encounterTemplateChange?.hasChanges
+			? buildEncounterTemplateResourcesFallback(
+					buildEncounterTemplateChangeResources,
+					encounterTemplateChange.before,
+					encounterTemplateChange.after,
+				)
+			: []),
+	];
 	const fallbackActionTitle = isUkrainianLanguage(language)
 		? "Дія асистента"
 		: "Assistant action";

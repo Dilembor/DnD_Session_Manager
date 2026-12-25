@@ -78,6 +78,13 @@ export function formatComparisonFieldValue(field: string | undefined, value: unk
 			}
 		}
 	}
+	if (
+		field === "items" &&
+		Array.isArray(value) &&
+		value.every((entry) => typeof entry === "string")
+	) {
+		return value.map((item, idx) => `${idx + 1}. ${item}`).join("\n");
+	}
 	return formatFieldValue(value);
 }
 

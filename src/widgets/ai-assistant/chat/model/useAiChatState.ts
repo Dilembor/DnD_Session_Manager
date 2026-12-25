@@ -273,12 +273,14 @@ export function useAiChatState({
 				? "session"
 				: "campaign";
 
+	const activeEncounterTemplateId = runtime.activeEncounterTemplateId ?? null;
 	const workspaceContext = useMemo<AiWorkspaceContext>(
 		() => ({
 			viewType: workspaceViewType,
 			campaignSlug,
 			sessionFileName: activeSessionFileName,
 			encounterId: activeEncounterId,
+			...(activeEncounterTemplateId ? { encounterTemplateId: activeEncounterTemplateId } : {}),
 			sceneId: detectedScene?.id ?? null,
 			...(activeSection ? { activeSection } : {}),
 		}),
@@ -287,6 +289,7 @@ export function useAiChatState({
 			campaignSlug,
 			activeSessionFileName,
 			activeEncounterId,
+			activeEncounterTemplateId,
 			detectedScene,
 			activeSection,
 		],
@@ -900,8 +903,33 @@ export function useAiChatState({
 			aiResponse?: AiChatActionMutationResult["aiResponse"];
 			actionCard?: AiChatActionMutationResult["actionCard"];
 		}) => {
+			const hasRandomTableChange =
+				Boolean((result.updated as { randomTables?: unknown } | null)?.randomTables) ||
+				Boolean(result.changedEntityTypes?.includes("random-table")) ||
+				Boolean(
+					result.actionCard?.diffResources?.some(
+						(r) => r?.kind === "random-table",
+					),
+				) ||
+				Boolean(
+					result.aiResponse?.changes?.resources?.some(
+						(r) => r?.kind === "random-table",
+					),
+				);
+			const hasEncounterTemplateChange =
+				Boolean((result.updated as { encounterTemplates?: unknown } | null)?.encounterTemplates) ||
+				Boolean(result.changedEntityTypes?.includes("encounter-template")) ||
+				Boolean(
+					result.actionCard?.diffResources?.some(
+						(r) => r?.kind === "encounter-template",
+					),
+				) ||
+				Boolean(
+					result.aiResponse?.changes?.resources?.some(
+						(r) => r?.kind === "encounter-template",
+					),
+				);
 			const hasCustomMonsterChange =
-				Boolean((result.updated as { monsters?: unknown } | null)?.monsters) ||
 				Boolean(
 					result.actionCard?.diffResources?.some(
 						(r) => r?.kind === "custom-monster" || r?.kind === "custom-bestiary",
@@ -911,7 +939,10 @@ export function useAiChatState({
 					result.aiResponse?.changes?.resources?.some(
 						(r) => r?.kind === "custom-monster" || r?.kind === "custom-bestiary",
 					),
-				);
+				) ||
+				(!hasRandomTableChange &&
+					!hasEncounterTemplateChange &&
+					Boolean((result.updated as { monsters?: unknown } | null)?.monsters));
 			const hasSessionChange =
 				Boolean(
 					result.actionCard?.diffResources?.some((r) => r?.kind === "session"),
@@ -968,10 +999,16 @@ export function useAiChatState({
 					campaignSlug: campaignSlug || undefined,
 					sessionFileName: activeSessionFileName || undefined,
 				});
-			} else if (hasCustomMonsterChange) {
+			} else if (hasEncounterTemplateChange && !hasCustomMonsterChange && !hasRandomTableChange) {
+				runtime.publishSyncEvent({ resource: "encounter-templates" });
+			} else if (hasRandomTableChange && !hasCustomMonsterChange && !hasEncounterTemplateChange) {
+				runtime.publishSyncEvent({ resource: "random-tables" });
+			} else if (hasCustomMonsterChange && !hasEncounterTemplateChange && !hasRandomTableChange) {
 				// The AI event above already refreshes the Bestiary. A second
 				// event would replace it before campaign subscribers render.
 				runtime.publishSyncEvent({ resource: "custom-bestiary" });
+			} else if (hasEncounterTemplateChange || hasRandomTableChange || hasCustomMonsterChange) {
+				runtime.publishSyncEvent({ resource: "ai" });
 			}
 		},
 		[applyUpdatedAiData, runtime, campaignSlug, activeSessionFileName],

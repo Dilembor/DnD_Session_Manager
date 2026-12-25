@@ -15,6 +15,8 @@ import { EncounterLocalMonsterAiFlow } from "../../../ai/EncounterLocalMonsterAi
 import { applyAiOperations } from "../../../aiPatchService.ts";
 import {
 	buildCustomMonsterChangeResources,
+	buildEncounterTemplateChangeResources,
+	buildRandomTableChangeResources,
 	rejectSavedChatPlan,
 	restoreAiResponseSnapshot,
 } from "../../../aiResponseHistoryService.ts";
@@ -104,6 +106,8 @@ const aiChatCommands = createAiChatCommands({
 	restoreAiResponseSnapshot,
 	rejectSavedChatPlan,
 	buildCustomMonsterChangeResources,
+	buildRandomTableChangeResources,
+	buildEncounterTemplateChangeResources,
 	filterSessionDataForAiContext,
 	fillCurrentTargetIds,
 	applyMentionsToGeneratedContent,

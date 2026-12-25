@@ -17,7 +17,8 @@ import {
 
 export type ChatWorkspaceSection =
 	| "campaign" | "session" | "currentScene" | "currentEncounter"
-	| "mentionedEntities" | "characters" | "npcs" | "locations" | "bestiary";
+	| "mentionedEntities" | "characters" | "npcs" | "locations" | "bestiary"
+	| "randomTables" | "encounterTemplates";
 
 export type ChatToolSchema =
 	| { readonly type: "STRING"; readonly enum?: readonly string[]; readonly description?: string }
@@ -283,6 +284,8 @@ add(
 				"npcs",
 				"locations",
 				"bestiary",
+				"randomTables",
+				"encounterTemplates",
 			),
 		},
 		["section"],
@@ -490,6 +493,166 @@ mutation(
 	object({ id: stringSchema }, ["id"]),
 	({ id }) => ({ id }),
 );
+
+const randomTableItemUpdateSchema = object(
+	{
+		index: {
+			type: "NUMBER",
+			description: "1-based entry index to replace.",
+		},
+		text: {
+			type: "STRING",
+			description: "New text for the entry (without leading numbering).",
+		},
+	},
+	["index", "text"],
+);
+
+mutation(
+	"create",
+	"random-table",
+	"Create a new global random table (e.g. d100 encounters, rumors, questions). Omit leading numbers like '1. ' from items[]. Set clientId to refer to it later in the same plan.",
+	object(
+		{
+			clientId: stringSchema,
+			data: object(
+				{
+					name: {
+						type: "STRING",
+						description: "Tab display name for the random table.",
+					},
+					items: {
+						type: "ARRAY",
+						items: stringSchema,
+						description: "Ordered list of entries (1..N) without leading numbers.",
+					},
+				},
+				["name", "items"],
+			),
+		},
+		["data"],
+	),
+	({ clientId, data }) => ({
+		...(clientId !== undefined ? { clientId } : {}),
+		data: nonempty(data as Record<string, unknown>, "data"),
+	}),
+);
+
+mutation(
+	"update",
+	"random-table",
+	"Update an existing global random table by id or targetClientId. Use appendItems, updateItems, or removeIndices for targeted edits, or items to replace the whole list.",
+	object(
+		{
+			...targetSchema,
+			patch: object({
+				name: stringSchema,
+				items: {
+					type: "ARRAY",
+					items: stringSchema,
+					description: "Full replacement list of entries without leading numbers.",
+				},
+				appendItems: {
+					type: "ARRAY",
+					items: stringSchema,
+					description: "Entries to append to the end of the table.",
+				},
+				updateItems: {
+					type: "ARRAY",
+					items: randomTableItemUpdateSchema,
+					description: "Replace specific 1-based entries by index.",
+				},
+				removeIndices: {
+					type: "ARRAY",
+					items: numberSchema,
+					description: "1-based entry indices to remove.",
+				},
+			}),
+		},
+		["patch"],
+	),
+	({ patch, ...args }) => ({
+		...requireTarget(args),
+		patch: nonempty(patch as Record<string, unknown>, "patch"),
+	}),
+);
+
+mutation(
+	"delete",
+	"random-table",
+	"Delete a custom global random table (or reset a customized built-in table to defaults) by id or targetClientId.",
+	object({ ...targetSchema }),
+	(args) => requireTarget(args),
+);
+
+const encounterTemplateFieldsSchema = {
+	description: {
+		type: "STRING",
+		description: "Optional short description, terrain, tactics, or CR summary.",
+	},
+	tags: {
+		type: "ARRAY",
+		items: stringSchema,
+		description: "Optional tags for categorizing the catalog encounter (e.g. ['ambush', 'forest', 'CR 3']).",
+	},
+	monsters: array(participantSchema),
+	board: encounterBoardInitSchema,
+} as const;
+
+mutation(
+	"create",
+	"encounter-template",
+	"Create a reusable global Encounter Catalog template (for the DM Screen) with monsters and an optional DM board. Campaign-agnostic: never add player characters. Set clientId to refer to it later in the same plan.",
+	object(
+		{
+			clientId: stringSchema,
+			data: object(
+				{
+					name: {
+						type: "STRING",
+						description: "Encounter template title.",
+					},
+					...encounterTemplateFieldsSchema,
+				},
+				["name"],
+			),
+		},
+		["data"],
+	),
+	({ clientId, data }) => ({
+		...(clientId !== undefined ? { clientId } : {}),
+		data: nonempty(data as Record<string, unknown>, "data"),
+	}),
+);
+
+mutation(
+	"update",
+	"encounter-template",
+	"Update an existing global Encounter Catalog template by id or targetClientId.",
+	object(
+		{
+			...targetSchema,
+			patch: object({
+				name: stringSchema,
+				...encounterTemplateFieldsSchema,
+			}),
+		},
+		["patch"],
+	),
+	({ patch, ...args }) => ({
+		...requireTarget(args),
+		patch: nonempty(patch as Record<string, unknown>, "patch"),
+	}),
+);
+
+mutation(
+	"delete",
+	"encounter-template",
+	"Delete a global Encounter Catalog template by id or targetClientId.",
+	object({ ...targetSchema }),
+	(args) => requireTarget(args),
+);
+
 mutation(
 	"update",
 	"encounter-creature",
@@ -1001,32 +1164,97 @@ function validateEncounterControlToolArgs(name: string, args: Record<string, unk
 		}
 		return;
 	}
-	if (name === "create_encounter" && isObject(args.data) && isObject(args.data.board)) {
-		const board = args.data.board;
-		assertIntRange(board.cols, `${name}.data.board.cols`, 1, MAX_BOARD_COLS);
-		assertIntRange(board.rows, `${name}.data.board.rows`, 1, MAX_BOARD_ROWS);
-		assertIntRange(board.dc, `${name}.data.board.dc`, 1);
+	if (
+		(name === "create_encounter" && isObject(args.data) && isObject(args.data.board)) ||
+		(name === "create_encounter_template" && isObject(args.data) && isObject(args.data.board)) ||
+		(name === "update_encounter_template" && isObject(args.patch) && isObject(args.patch.board))
+	) {
+		const field = name === "update_encounter_template" ? "patch" : "data";
+		const container = args[field] as Record<string, unknown>;
+		const board = container.board as Record<string, unknown>;
+		assertIntRange(board.cols, `${name}.${field}.board.cols`, 1, MAX_BOARD_COLS);
+		assertIntRange(board.rows, `${name}.${field}.board.rows`, 1, MAX_BOARD_ROWS);
+		assertIntRange(board.dc, `${name}.${field}.board.dc`, 1);
 		if (Array.isArray(board.phases)) {
 			board.phases.forEach((phase, idx) => {
-				if (isObject(phase)) validatePhaseObject(phase, `${name}.data.board.phases[${idx}]`, "add");
+				if (isObject(phase)) validatePhaseObject(phase, `${name}.${field}.board.phases[${idx}]`, "add");
 			});
 		}
 		if (Array.isArray(board.tiles)) {
 			board.tiles.forEach((tile, idx) => {
-				if (isObject(tile)) validateTileObject(tile, `${name}.data.board.tiles[${idx}]`, "add");
+				if (isObject(tile)) validateTileObject(tile, `${name}.${field}.board.tiles[${idx}]`, "add");
 			});
 		}
 		if (Array.isArray(board.trackers)) {
 			board.trackers.forEach((tracker, idx) => {
-				if (isObject(tracker)) validateTrackerObject(tracker, `${name}.data.board.trackers[${idx}]`, "add");
+				if (isObject(tracker)) validateTrackerObject(tracker, `${name}.${field}.board.trackers[${idx}]`, "add");
 			});
 		}
 	}
 }
 
+function validateEncounterTemplateToolArgs(name: string, args: Record<string, unknown>): void {
+	if (name === "create_encounter_template" && isObject(args.data)) {
+		if (typeof args.data.name !== "string" || !args.data.name.trim()) {
+			throw new Error(`${name}.data.name must be a non-empty string.`);
+		}
+	}
+	if (name === "update_encounter_template" && isObject(args.patch)) {
+		if (args.patch.name !== undefined && (typeof args.patch.name !== "string" || !args.patch.name.trim())) {
+			throw new Error(`${name}.patch.name must be a non-empty string.`);
+		}
+	}
+}
+
+function validateRandomTableToolArgs(name: string, args: Record<string, unknown>): void {
+	if (name === "create_random_table" && isObject(args.data)) {
+		const data = args.data;
+		if (typeof data.name !== "string" || !data.name.trim()) {
+			throw new Error(`${name}.data.name must be a non-empty string.`);
+		}
+		if (!Array.isArray(data.items) || data.items.length === 0) {
+			throw new Error(`${name}.data.items must contain at least one entry.`);
+		}
+		const nonEmpty = data.items.filter((item) => typeof item === "string" && item.trim().length > 0);
+		if (nonEmpty.length === 0) {
+			throw new Error(`${name}.data.items must contain at least one non-empty entry.`);
+		}
+		return;
+	}
+	if (name === "update_random_table" && isObject(args.patch)) {
+		const patch = args.patch;
+		if (patch.name !== undefined && (typeof patch.name !== "string" || !patch.name.trim())) {
+			throw new Error(`${name}.patch.name must be a non-empty string.`);
+		}
+		if (Array.isArray(patch.updateItems)) {
+			patch.updateItems.forEach((raw, idx) => {
+				if (!isObject(raw)) return;
+				assertIntRange(raw.index, `${name}.patch.updateItems[${idx}].index`, 1);
+				if (typeof raw.text !== "string" || !raw.text.trim()) {
+					throw new Error(`${name}.patch.updateItems[${idx}].text must be a non-empty string.`);
+				}
+			});
+		}
+		if (Array.isArray(patch.removeIndices)) {
+			patch.removeIndices.forEach((raw, idx) => {
+				assertIntRange(raw, `${name}.patch.removeIndices[${idx}]`, 1);
+			});
+		}
+	}
+}
+
+function isGlobalOnlyAllowedTool(name: string): boolean {
+	return (
+		name === "read_workspace" ||
+		name.endsWith("_monster") ||
+		name.endsWith("_random_table") ||
+		name.endsWith("_encounter_template")
+	);
+}
+
 export function getChatToolDeclarations(bestiaryOnly = false): ChatToolDeclaration[] {
 	return Array.from(contracts.values())
-		.filter(({ name }) => !bestiaryOnly || name === "read_workspace" || name.endsWith("_monster"))
+		.filter(({ name }) => !bestiaryOnly || isGlobalOnlyAllowedTool(name))
 		.map(({ name, description, parameters }) => ({ name, description, parameters }));
 }
 
@@ -1035,7 +1263,7 @@ export function resolveChatToolCall(
 	bestiaryOnly = false,
 ): ChatToolResolution {
 	const contract = contracts.get(name);
-	if (!contract || (bestiaryOnly && name !== "read_workspace" && !name.endsWith("_monster"))) {
+	if (!contract || (bestiaryOnly && !isGlobalOnlyAllowedTool(name))) {
 		throw new Error("The tool is unavailable in this workspace.");
 	}
 	let normalizedArgs = normalizeValueBySchema(contract.parameters, args, name, name);
@@ -1054,8 +1282,13 @@ export function resolveChatToolCall(
 	}
 	validate(contract.parameters, normalizedArgs, name);
 	let typedArgs = normalizedArgs as Record<string, unknown>;
-	if (name === "create_encounter" || name === "update_encounter") {
-		const field = name === "create_encounter" ? "data" : "patch";
+	if (
+		name === "create_encounter" ||
+		name === "update_encounter" ||
+		name === "create_encounter_template" ||
+		name === "update_encounter_template"
+	) {
+		const field = name.startsWith("create") ? "data" : "patch";
 		const container = typedArgs[field] as Record<string, unknown> | undefined;
 		const monsters = container?.monsters;
 		if (Array.isArray(monsters)) {
@@ -1101,6 +1334,8 @@ export function resolveChatToolCall(
 		if (typedArgs.note !== undefined) validateNonCreatureText(typedArgs.note, name + ".note");
 	}
 	validateEncounterControlToolArgs(name, typedArgs);
+	validateEncounterTemplateToolArgs(name, typedArgs);
+	validateRandomTableToolArgs(name, typedArgs);
 	if (name === "search_notes") {
 		const query = String(typedArgs.query || "");
 		if (!query.trim()) throw new Error("The note query is empty.");

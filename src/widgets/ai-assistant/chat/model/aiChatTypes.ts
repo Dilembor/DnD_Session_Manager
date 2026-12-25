@@ -25,7 +25,9 @@ export type AiActionCardStatKind =
 	| "scene"
 	| "session_npc"
 	| "session_location"
-	| "encounter";
+	| "encounter"
+	| "encounter_template"
+	| "random_table";
 
 export interface AiActionStatItem {
 	label: string;
@@ -195,6 +197,7 @@ export interface AiWorkspaceContext {
 	campaignSlug: string;
 	sessionFileName?: string | null;
 	encounterId?: string | number | null;
+	encounterTemplateId?: string | null;
 	sceneId?: string | number | null;
 	activeSection?: string;
 }

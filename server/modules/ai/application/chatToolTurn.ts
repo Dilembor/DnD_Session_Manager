@@ -47,6 +47,10 @@ function readWorkspaceSection(workspace: AnyRecord, section: string): unknown {
 			return campaign?.locations;
 		case "bestiary":
 			return workspace.customBestiary;
+		case "randomTables":
+			return workspace.randomTablesFull ?? workspace.randomTables;
+		case "encounterTemplates":
+			return workspace.encounterTemplatesFull ?? workspace.encounterTemplates;
 		default:
 			return workspace[section];
 	}

@@ -5,6 +5,7 @@ export const SUPPORTED_CHAT_COMMANDS = Object.freeze([
 	"encounter",
 	"bestiary",
 	"location",
+	"table",
 	"notes",
 	"rules",
 	"dice",

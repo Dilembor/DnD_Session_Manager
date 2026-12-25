@@ -30461,7 +30461,7 @@ await run("AI operation schema preserves ordered malformed and scope errors", ()
 			{
 				path: "operations[0].entity",
 				message:
-					"must be one of: campaign, session, character, characters, npc, npcs, location, locations, faction, factions, scene, scenes, encounter, encounters, encounter-creature, encounter-board, encounter-phase, encounter-tile, encounter-tracker, encounter-combat-state, monster, custom-monster, customMonster",
+					"must be one of: campaign, session, character, characters, npc, npcs, location, locations, faction, factions, scene, scenes, encounter, encounters, encounter-creature, encounter-board, encounter-phase, encounter-tile, encounter-tracker, encounter-combat-state, monster, custom-monster, customMonster, random-table, randomTable, random-tables, encounter-template, encounterTemplate, encounter-templates",
 			},
 			{
 				path: "operations[0].scope",
@@ -54425,6 +54425,7 @@ await run("sidebar keeps campaign navigation and ordering policies stable", () =
 		spells: "CTRL+S",
 		rulesReference: "CTRL+/",
 		gallery: "CTRL+G",
+		dmScreen: "CTRL+E",
 		diceCalculator: "CTRL+D",
 		playerQuestions: "CTRL+P",
 		settings: "CTRL+,",
@@ -74616,6 +74617,8 @@ await run("AI chat typed plan custom-monster batch handles external collisions a
 			applyAiOperations: aiPatchService.applyAiOperations,
 			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
 			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			buildRandomTableChangeResources: aiResponseHistoryService.buildRandomTableChangeResources,
+			buildEncounterTemplateChangeResources: aiResponseHistoryService.buildEncounterTemplateChangeResources,
 			fillCurrentTargetIds,
 			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
 			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
@@ -75001,6 +75004,8 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 	const sessionFileName = "existing.json";
 	const monsterName = "Унікальний архівний вартовий";
 	const customMonsterId = "prm-contract-matrix-monster";
+	const customTableId = "prm-contract-matrix-table";
+	const customTemplateId = "prm-contract-matrix-template";
 	const cases = {
 		update_campaign: { patch: { description: "Новий опис" } },
 		create_session: { data: { name: "Нова сесія" } },
@@ -75031,6 +75036,12 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 		create_monster: { stats: { name: monsterName, hp: { average: 12 } } },
 		update_monster: { id: customMonsterId, stats: { hp: { average: 20 } } },
 		delete_monster: { id: customMonsterId },
+		create_random_table: { data: { name: "Чутки таверни", items: ["Чуток 1", "Чуток 2"] } },
+		update_random_table: { id: customTableId, patch: { name: "Оновлена таблиця", appendItems: ["Третій"] } },
+		delete_random_table: { id: customTableId },
+		create_encounter_template: { data: { name: "Засідка в каталозі", description: "Опис", tags: ["ліс"], monsters: [{ monsterName: "Guard", source: "MM" }] } },
+		update_encounter_template: { id: customTemplateId, patch: { name: "Оновлена сутичка каталогу", tags: ["дорога"] } },
+		delete_encounter_template: { id: customTemplateId },
 	};
 	for (const [entity, owner] of Object.entries({
 		campaign: {}, session: {}, scene: { id: "scene" }, character: { id: "character" },
@@ -75061,12 +75072,16 @@ await run("AI chat mutation contracts prepare, apply and undo every registered t
 			applyAiOperations: aiPatchService.applyAiOperations,
 			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
 			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			buildRandomTableChangeResources: aiResponseHistoryService.buildRandomTableChangeResources,
+			buildEncounterTemplateChangeResources: aiResponseHistoryService.buildEncounterTemplateChangeResources,
 			fillCurrentTargetIds,
 			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
 			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
 		};
 		await storage.withCampaignPreview(slug, async () => {
 			await storage.writeCustomBestiaryMonsters([{ id: customMonsterId, name: "Тестовий страж", hp: { average: 10 } }]);
+			await storage.upsertRandomTable({ id: customTableId, name: "Тестова таблиця", items: ["Перший", "Другий"], sortOrder: 2, builtInKey: null });
+			await storage.createEncounterTemplate({ id: customTemplateId, name: "Тестовий шаблон", description: "", tags: [], monsters: [] });
 			const { runChatToolTurn } = require("../server/modules/ai/application/chatToolTurn.ts");
 			const call = (name, args) => ({ functionCall: { name, args } });
 			const ids = ["first", "second", "third"];
@@ -80964,7 +80979,7 @@ await run(
 
 				const versionRow = db.get("SELECT value_json FROM schema_meta WHERE key = 'schema_version'");
 				assert.equal(JSON.parse(versionRow.value_json), SQLITE_SCHEMA_VERSION);
-				assert.equal(SQLITE_SCHEMA_VERSION, 3);
+				assert.equal(SQLITE_SCHEMA_VERSION, 4);
 
 				// Same response ID in another scope does NOT overwrite alpha
 				await isolated.addAiResponse({
@@ -83772,6 +83787,8 @@ await run("AI patch service and action executor handle cross-scope fallback, ses
 			applyAiOperations: aiPatchService.applyAiOperations,
 			restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
 			buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+			buildRandomTableChangeResources: aiResponseHistoryService.buildRandomTableChangeResources,
+			buildEncounterTemplateChangeResources: aiResponseHistoryService.buildEncounterTemplateChangeResources,
 			fillCurrentTargetIds,
 			applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
 			validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
@@ -84873,6 +84890,301 @@ await run("Custom encounter phases link and unlink occupied tiles with persisten
 	assert.equal(isDisconnectDetached(200, 90, 200, 120, rect), true);
 	assert.equal(isDisconnectDetached(200, 100, 200, 120, rect), true);
 	assert.equal(isDisconnectDetached(235, 130, 200, 120, rect), true);
+});
+
+await run("bundled random-encounters.json has 100 non-empty uk and en entries", async () => {
+	const raw = await fs.readFile("database/random-encounters.json", "utf8");
+	const catalog = JSON.parse(raw);
+	assert.equal(Array.isArray(catalog.uk), true);
+	assert.equal(Array.isArray(catalog.en), true);
+	assert.equal(catalog.uk.length, 100);
+	assert.equal(catalog.en.length, 100);
+	for (const langKey of ["uk", "en"]) {
+		for (const [index, entry] of catalog[langKey].entries()) {
+			assert.equal(typeof entry, "string", `${langKey}[${index}] must be a string`);
+			assert.ok(entry.trim().length > 0, `${langKey}[${index}] must be non-empty`);
+		}
+	}
+});
+
+await run("random tables commands manage seeded defaults as editable/deletable tables with snapshot replace", async () => {
+	const { createRandomTableCommands } = await import(
+		"../server/modules/random-tables/application/randomTableCommands.ts"
+	);
+	const commands = createRandomTableCommands(storage);
+
+	await storage.withCampaignPreview("bestiary", async () => {
+		const previewDb = storage.getDb();
+		previewDb.run(`DELETE FROM random_tables`);
+		previewDb.run(`DELETE FROM schema_meta WHERE key = 'random_tables_seeded'`);
+		const initialUk = await commands.list("uk");
+		assert.deepEqual(
+			initialUk.tables.map((t) => t.id),
+			["builtin-player-questions", "builtin-random-encounters"],
+		);
+		assert.equal(initialUk.tables[0].name, "Питання до гравців");
+		assert.equal(initialUk.tables[1].name, "Рандомні енкаунтери");
+		assert.equal(initialUk.tables[1].items.length, 100);
+		assert.equal(initialUk.tables[0].isBuiltIn, false);
+		assert.equal(initialUk.tables[0].isCustomized, false);
+
+		const created = await commands.create(
+			{ name: "Чутки таверни", items: ["Перша чутка", "Друга чутка"] },
+			"uk",
+		);
+		assert.equal(created.table.name, "Чутки таверни");
+		assert.equal(created.table.isBuiltIn, false);
+		assert.deepEqual(created.table.items, ["Перша чутка", "Друга чутка"]);
+		assert.equal(created.tables.length, 3);
+
+		const updatedCustom = await commands.update(
+			created.table.id,
+			{ name: "Міські чутки", items: ["Оновлена чутка"] },
+			"uk",
+		);
+		assert.equal(updatedCustom.table.name, "Міські чутки");
+		assert.deepEqual(updatedCustom.table.items, ["Оновлена чутка"]);
+
+		const reordered = await commands.reorder(
+			[created.table.id, "builtin-random-encounters", "builtin-player-questions"],
+			"uk",
+		);
+		assert.deepEqual(
+			reordered.tables.map((t) => t.id),
+			[created.table.id, "builtin-random-encounters", "builtin-player-questions"],
+		);
+
+		const beforeEditSnapshot = reordered.tables;
+		const editedSeeded = await commands.update(
+			"builtin-random-encounters",
+			{ name: "Власні енкаунтери", items: ["Вовки в тумані"] },
+			"uk",
+		);
+		assert.deepEqual(editedSeeded.table.items, ["Вовки в тумані"]);
+
+		// Delete a seeded default table permanently (no forced reset)
+		const deletedSeeded = await commands.remove("builtin-random-encounters", "uk");
+		assert.equal(deletedSeeded.deleted, true);
+		assert.equal(
+			deletedSeeded.tables.some((t) => t.id === "builtin-random-encounters"),
+			false,
+		);
+
+		// Confirm seeded table does not resurrect after deletion
+		const listedAfterDelete = await commands.list("uk");
+		assert.equal(
+			listedAfterDelete.tables.some((t) => t.id === "builtin-random-encounters"),
+			false,
+		);
+
+		// Undo via replaceAll restores deleted table and original entries
+		const restored = await commands.replaceAll(beforeEditSnapshot, "uk");
+		const restoredEncounters = restored.tables.find((t) => t.id === "builtin-random-encounters");
+		assert.ok(restoredEncounters);
+		assert.equal(restoredEncounters.name, "Рандомні енкаунтери");
+		assert.equal(restoredEncounters.items.length, 100);
+
+		const deleted = await commands.remove(created.table.id, "uk");
+		assert.equal(deleted.deleted, true);
+		assert.equal(deleted.tables.some((t) => t.id === created.table.id), false);
+	});
+});
+
+await run("AI random table tools work in campaign and bestiaryOnly scopes, format 1-based entries, and undo deletes", async () => {
+	const { getChatToolDeclarations, resolveChatToolCall } = require("../server/modules/ai/domain/chatToolContracts.ts");
+	const { prepareChatActionCards } = require("../server/modules/ai/application/chatActionExecutor.ts");
+	const { buildChatWorkspaceContext } = require("../server/modules/ai/application/chatPromptBuilder.ts");
+
+	const globalToolNames = new Set(getChatToolDeclarations(true).map((d) => d.name));
+	assert.equal(globalToolNames.has("create_random_table"), true);
+	assert.equal(globalToolNames.has("update_random_table"), true);
+	assert.equal(globalToolNames.has("delete_random_table"), true);
+
+	assert.doesNotThrow(() =>
+		resolveChatToolCall(
+			{ name: "create_random_table", args: { data: { name: "Лісові пригоди", items: ["Стежка"] } } },
+			true,
+		),
+	);
+
+	const dependencies = {
+		storage,
+		historyWriter: new AiHistoryWriter(),
+		applyAiOperations: aiPatchService.applyAiOperations,
+		restoreAiResponseSnapshot: aiResponseHistoryService.restoreAiResponseSnapshot,
+		buildCustomMonsterChangeResources: aiResponseHistoryService.buildCustomMonsterChangeResources,
+		buildRandomTableChangeResources: aiResponseHistoryService.buildRandomTableChangeResources,
+		fillCurrentTargetIds,
+		applyMentionsToGeneratedContent: mentionProcessing.applyMentionsToGeneratedContent,
+		validateAiGeneratedContent: aiPayloadSchemas.validateAiGeneratedContent,
+	};
+
+	await storage.withCampaignPreview("bestiary", async () => {
+		const previewDb = storage.getDb();
+		previewDb.run(`DELETE FROM random_tables`);
+		previewDb.run(`DELETE FROM schema_meta WHERE key = 'random_tables_seeded'`);
+		const ctx = await buildChatWorkspaceContext(
+			{ storage, filterSessionDataForAiContext: (d) => d },
+			{
+				campaignSlug: "bestiary",
+				commands: ["table"],
+				responseLanguage: "uk",
+			},
+		);
+		const ctxQuestions = ctx.contextPayload.randomTables.find((t) => t.id === "builtin-player-questions");
+		assert.ok(ctxQuestions);
+		assert.ok(ctxQuestions.entries[65].startsWith("66. "));
+		assert.ok(ctx.randomTablesFull.find((t) => t.id === "builtin-player-questions").entries[65].startsWith("66. "));
+
+		const createCall = resolveChatToolCall(
+			{
+				name: "create_random_table",
+				args: {
+					clientId: "tbl-1",
+					data: { name: "Знахідки", items: ["Ключ", "Монета", "Лист"] },
+				},
+			},
+			true,
+		);
+		const updateCall = resolveChatToolCall(
+			{
+				name: "update_random_table",
+				args: {
+					targetClientId: "tbl-1",
+					patch: {
+						name: "Цікаві знахідки",
+						updateItems: [{ index: 1, text: "1. Срібний ключ" }],
+						removeIndices: [2],
+						appendItems: ["Амулет"],
+					},
+				},
+			},
+			true,
+		);
+		const prepared = await prepareChatActionCards(dependencies, {
+			rawActions: [{ kind: "diff", typedPlan: true, operations: [createCall.operation, updateCall.operation] }],
+			campaignSlug: "bestiary",
+			language: "uk",
+		});
+		assert.equal(prepared.actionCards.length, 1, prepared.warnings.join(" "));
+		const entry = await storage.getAiResponse("bestiary", prepared.actionCards[0].aiResponseId);
+		const applied = await aiResponseHistoryService.restoreAiResponseSnapshot(entry, "after");
+		assert.equal(Array.isArray(applied.updated?.randomTables), true);
+		assert.equal("monsters" in (applied.updated || {}), false);
+		const tablesAfter = await storage.listRandomTables("uk");
+		const createdTable = tablesAfter.find((t) => t.name === "Цікаві знахідки");
+		assert.ok(createdTable);
+		assert.deepEqual(createdTable.items, ["Срібний ключ", "Лист", "Амулет"]);
+
+		const randomTablePlan = buildAiUpdatedDataPlan({
+			updated: applied.updated,
+			historyEntry: applied.response,
+			isBestiary: true,
+			isCampaign: false,
+			isEncounter: false,
+		});
+		assert.deepEqual(randomTablePlan.syncEvent, { resource: "random-tables" });
+		assert.equal(randomTablePlan.refreshEntities, false);
+
+		const mixedPlan = buildAiUpdatedDataPlan({
+			updated: { monsters: [], randomTables: [] },
+			historyEntry: {
+				changes: {
+					resources: [
+						{ kind: "random-table", id: "random-table:1" },
+						{ kind: "custom-monster", id: "custom-monster:1", name: "Goblin" },
+					],
+				},
+			},
+			isBestiary: true,
+			isCampaign: false,
+			isEncounter: false,
+		});
+		assert.equal(mixedPlan.syncEvent.resource, "ai");
+
+		await aiResponseHistoryService.restoreAiResponseSnapshot(applied.response, "before");
+		const tablesUndone = await storage.listRandomTables("uk");
+		assert.equal(tablesUndone.some((t) => t.name === "Цікаві знахідки"), false);
+
+		// Delete a seeded default table via AI plan and verify undo restores it.
+		const deleteSeededCall = resolveChatToolCall(
+			{
+				name: "delete_random_table",
+				args: { id: "builtin-player-questions" },
+			},
+			true,
+		);
+		const deletePlan = await prepareChatActionCards(dependencies, {
+			rawActions: [{ kind: "diff", typedPlan: true, operations: [deleteSeededCall.operation] }],
+			campaignSlug: "bestiary",
+			language: "uk",
+		});
+		assert.equal(deletePlan.actionCards.length, 1, deletePlan.warnings.join(" "));
+		const deleteEntry = await storage.getAiResponse("bestiary", deletePlan.actionCards[0].aiResponseId);
+		const deleteApplied = await aiResponseHistoryService.restoreAiResponseSnapshot(deleteEntry, "after");
+		assert.equal(await storage.getRandomTable("builtin-player-questions", "uk"), null);
+
+		await aiResponseHistoryService.restoreAiResponseSnapshot(deleteApplied.response, "before");
+		const restoredSeeded = await storage.getRandomTable("builtin-player-questions", "uk");
+		assert.ok(restoredSeeded);
+		assert.equal(restoredSeeded.name, "Питання до гравців");
+		assert.equal(restoredSeeded.items.length, 100);
+	});
+});
+
+await run("archive export/import preserves randomTables and realtime describes /api/random-tables", async () => {
+	const { __test: realtimeTest } = await import("../server/realtime.ts");
+	const event = realtimeTest.describeChange({
+		method: "POST",
+		originalUrl: "/api/random-tables",
+	});
+	assert.equal(event.resource, "random-tables");
+
+	await storage.withCampaignPreview("bestiary", async () => {
+		const saved = await storage.upsertRandomTable({
+			id: "archive-test-table",
+			name: "Архівна таблиця",
+			items: ["Рядок 1", "Рядок 2"],
+			sortOrder: 5,
+			builtInKey: null,
+		});
+		const appBundle = await storage.exportApplicationDataArchiveBundle([]);
+		assert.equal(Array.isArray(appBundle.randomTables), true);
+		assert.ok(appBundle.randomTables.some((t) => t.id === saved.id && t.name === "Архівна таблиця"));
+
+		await storage.deleteRandomTableRow(saved.id);
+		assert.equal((await storage.readStoredRandomTables()).some((t) => t.id === saved.id), false);
+
+		await storage.importApplicationDataArchiveBundle(appBundle);
+		const restored = (await storage.readStoredRandomTables()).find((t) => t.id === saved.id);
+		assert.ok(restored);
+		assert.equal(restored.name, "Архівна таблиця");
+		assert.deepEqual(restored.items, ["Рядок 1", "Рядок 2"]);
+	});
+});
+
+await run("random table bulk parser strips consistent numbering/bullets and preserves plain lines", async () => {
+	const {
+		parseBulkTableItems,
+		formatTableItemsForBulkEdit,
+	} = await import("../src/features/player-questions/model.ts");
+
+	assert.deepEqual(
+		parseBulkTableItems("1. Перший\n2) Другий\n\n3. Третій"),
+		["Перший", "Другий", "Третій"],
+	);
+	assert.deepEqual(
+		parseBulkTableItems("- Один\n* Два\n• Три"),
+		["Один", "Два", "Три"],
+	);
+	assert.deepEqual(
+		parseBulkTableItems("  Звичайний рядок  \n\n1. Не всі з номерами\nЩе рядок"),
+		["Звичайний рядок", "1. Не всі з номерами", "Ще рядок"],
+	);
+	assert.equal(
+		formatTableItemsForBulkEdit(["А", "Б", "В"]),
+		"А\nБ\nВ",
+	);
 });
 
 storage.close();

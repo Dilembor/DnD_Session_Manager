@@ -57,7 +57,7 @@ export interface SidebarRuntime extends Pick<
 		options: SidebarRulesReferenceNavigationOptions,
 	): void;
 	rolledResult: unknown;
-	syncEvent: { version?: string | number | null } | null;
+	syncEvent: { version?: string | number | null; resource?: string | null } | null;
 }
 
 export interface SidebarRuntimeProviderProps {

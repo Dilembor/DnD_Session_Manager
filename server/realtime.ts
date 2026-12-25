@@ -270,6 +270,12 @@ type ChangeDescriber = (
 const CHANGE_DESCRIBERS = new Map<string, ChangeDescriber>([
 	["settings", describeSettingsChange],
 	["bestiary", describeBestiaryChange],
+	["random-tables", (event) => {
+		event.resource = "random-tables";
+	}],
+	["encounter-templates", (event) => {
+		event.resource = "encounter-templates";
+	}],
 	["images", describeImagesChange],
 	["ai", describeAiChange],
 	["history", describeHistoryChange],

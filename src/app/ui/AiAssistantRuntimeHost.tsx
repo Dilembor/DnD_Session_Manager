@@ -1,4 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from "react";
+import { useLocation } from "react-router";
 
 import {
 	AiAssistantRuntimeProvider,
@@ -19,6 +20,7 @@ import {
 import { settingsApi } from "../../features/settings/index.js";
 import { navigateTo } from "../model/index.js";
 import { useAppDispatch, useAppSelector } from "../model/index.js";
+import { useDmScreenModal } from "../model/useDmScreenModal.ts";
 
 export default function AiAssistantRuntimeHost({
 	children,
@@ -26,6 +28,12 @@ export default function AiAssistantRuntimeHost({
 	children?: ReactNode;
 }) {
 	const dispatch = useAppDispatch();
+	const location = useLocation();
+	const { activeTemplateId: dmScreenTemplateId } = useDmScreenModal();
+	const routeTemplateMatch = location.pathname.match(/^\/encounters\/([^/]+)$/);
+	const activeEncounterTemplateId =
+		dmScreenTemplateId ||
+		(routeTemplateMatch ? decodeURIComponent(routeTemplateMatch[1]) : null);
 	const autoApplyAiChanges = useAppSelector((state) => state.ui.autoApplyAiChanges !== false);
 	const setAutoApplyAiChanges = useCallback((enabled: boolean) => {
 		const patch = { autoApplyAiChanges: enabled };
@@ -117,6 +125,7 @@ export default function AiAssistantRuntimeHost({
 		() => ({
 			activeCampaign,
 			activeEncounter,
+			activeEncounterTemplateId,
 			activeSession,
 			campaignAiBasePrompts,
 			campaignImagePromptBasePrompts,
@@ -149,6 +158,7 @@ export default function AiAssistantRuntimeHost({
 			dispatch,
 			activeCampaign,
 			activeEncounter,
+			activeEncounterTemplateId,
 			activeSession,
 			campaignAiBasePrompts,
 			campaignImagePromptBasePrompts,

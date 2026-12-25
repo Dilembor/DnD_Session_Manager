@@ -14,6 +14,7 @@ export interface AiAssistantMessage extends Record<string, unknown> {
 export interface AiAssistantRuntime {
 	activeCampaign: unknown | null;
 	activeEncounter: unknown | null;
+	activeEncounterTemplateId?: string | null;
 	activeSession: unknown | null;
 	campaignAiBasePrompts: Record<string, string>;
 	campaignImagePromptBasePrompts: Record<string, string>;

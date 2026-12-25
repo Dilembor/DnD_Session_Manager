@@ -64,6 +64,8 @@ export interface SidebarProps {
 	onClose?: () => void;
 	onOpenGallery: () => void;
 	isGalleryActive: boolean;
+	onOpenDmScreen?: () => void;
+	isDmScreenActive?: boolean;
 	onSelectCampaign: (campaignSlug: string) => void;
 	onCreateCampaign: () => void;
 }
@@ -74,6 +76,7 @@ const shortcutModalSelectors: Partial<
 	bestiary: '[data-reference-tab="bestiary"]',
 	spells: '[data-reference-tab="spells"]',
 	rulesReference: '[data-reference-tab="conditions"]',
+	dmScreen: ".DmScreenCatalogModal",
 	playerQuestions: ".PlayerQuestionsModalContent__modal",
 	settings: ".SettingsModal__modal",
 	newCampaign: ".CreateCampaignModalContent",
@@ -89,6 +92,8 @@ export default function Sidebar({
 	onClose,
 	onOpenGallery,
 	isGalleryActive,
+	onOpenDmScreen,
+	isDmScreenActive = false,
 	onSelectCampaign,
 	onCreateCampaign,
 }: SidebarProps) {
@@ -270,7 +275,7 @@ export default function Sidebar({
 		onClose?.();
 		setIsSidebarPinnedOpen(false);
 		void openModal({
-			title: lang.t("Player questions"),
+			title: lang.t("Random tables"),
 			type: "confirm",
 			className: "PlayerQuestionsModalContent__modal",
 			showFooter: false,
@@ -336,6 +341,14 @@ export default function Sidebar({
 		onOpenGallery();
 	};
 
+	const handleOpenDmScreen = onOpenDmScreen
+		? () => {
+				onClose?.();
+				setIsSidebarPinnedOpen(false);
+				onOpenDmScreen();
+			}
+		: undefined;
+
 	const canUseHoverSidebar = () =>
 		typeof window !== "undefined" &&
 		Boolean(
@@ -380,6 +393,7 @@ export default function Sidebar({
 		rulesReference: () =>
 			handleOpenRulesReference("conditions", { forceTab: true }),
 		gallery: handleOpenGallery,
+		dmScreen: () => handleOpenDmScreen?.(),
 		playerQuestions: handleOpenPlayerQuestions,
 		settings: handleOpenSettings,
 		newCampaign: () => {
@@ -398,6 +412,7 @@ export default function Sidebar({
 		rulesReference: () =>
 			handleOpenRulesReference("conditions", { forceTab: true }),
 		gallery: handleOpenGallery,
+		dmScreen: () => handleOpenDmScreen?.(),
 		playerQuestions: handleOpenPlayerQuestions,
 		settings: handleOpenSettings,
 		newCampaign: () => {
@@ -604,6 +619,8 @@ export default function Sidebar({
 				<SidebarLinks
 					onOpenGallery={handleOpenGallery}
 					isGalleryActive={isGalleryActive}
+					onOpenDmScreen={handleOpenDmScreen}
+					isDmScreenActive={isDmScreenActive}
 					onOpenBestiary={() =>
 						handleOpenRulesReference("bestiary", { forceTab: true })
 					}

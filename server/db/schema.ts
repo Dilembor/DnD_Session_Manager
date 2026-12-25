@@ -2,7 +2,7 @@ import { canonicalizeLegacyHistoryTreesInDb } from "../modules/history/infrastru
 import { rebuildAllFtsIndex } from "./searchIndex.ts";
 import type { SqliteDatabase } from "./sqliteClient.ts";
 
-export const SQLITE_SCHEMA_VERSION = 3;
+export const SQLITE_SCHEMA_VERSION = 4;
 
 function getTableSql(db: SqliteDatabase, tableName: string): string {
 	const row = db.get<{ sql: string | null }>(
@@ -175,6 +175,29 @@ export function initializeSchema(db: SqliteDatabase): void {
 			name TEXT NOT NULL,
 			PRIMARY KEY (source, name)
 		);
+
+		CREATE TABLE IF NOT EXISTS encounter_templates (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT,
+			updated_at TEXT,
+			data_json TEXT NOT NULL
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_encounter_templates_order
+			ON encounter_templates(sort_order, name);
+
+		CREATE TABLE IF NOT EXISTS random_tables (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			built_in_key TEXT,
+			data_json TEXT NOT NULL
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_random_tables_order
+			ON random_tables(sort_order);
 
 		CREATE TABLE IF NOT EXISTS settings (
 			key TEXT PRIMARY KEY,

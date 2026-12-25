@@ -157,6 +157,55 @@ export async function withCampaignPreview<T>(
 					fav.name,
 				);
 			}
+			for (const table of sourceDb.all<{
+				id: string;
+				name: string;
+				sort_order: number;
+				built_in_key: string | null;
+				data_json: string;
+			}>(
+				`SELECT id, name, sort_order, built_in_key, data_json FROM random_tables`,
+			)) {
+				previewDb.run(
+					`INSERT INTO random_tables (id, name, sort_order, built_in_key, data_json) VALUES (?, ?, ?, ?, ?)`,
+					table.id,
+					table.name,
+					table.sort_order,
+					table.built_in_key,
+					table.data_json,
+				);
+			}
+			for (const tpl of sourceDb.all<{
+				id: string;
+				name: string;
+				sort_order: number;
+				created_at: string;
+				updated_at: string;
+				data_json: string;
+			}>(
+				`SELECT id, name, sort_order, created_at, updated_at, data_json FROM encounter_templates`,
+			)) {
+				previewDb.run(
+					`INSERT INTO encounter_templates (id, name, sort_order, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?)`,
+					tpl.id,
+					tpl.name,
+					tpl.sort_order,
+					tpl.created_at,
+					tpl.updated_at,
+					tpl.data_json,
+				);
+			}
+			const seededMeta = sourceDb.get<{ key: string; value_json: string }>(
+				`SELECT key, value_json FROM schema_meta WHERE key = ?`,
+				"random_tables_seeded",
+			);
+			if (seededMeta) {
+				previewDb.run(
+					`INSERT OR REPLACE INTO schema_meta (key, value_json) VALUES (?, ?)`,
+					seededMeta.key,
+					seededMeta.value_json,
+				);
+			}
 			for (const setting of sourceDb.all<{ key: string; value_json: string }>(
 				`SELECT key, value_json FROM settings`,
 			)) {

@@ -100,6 +100,14 @@ const LEGACY_STAT_LABEL_TO_KIND: Record<string, AiActionCardStatKind> = {
 	бої: "encounter",
 	encounter: "encounter",
 	encounters: "encounter",
+	таблиця: "random_table",
+	таблиці: "random_table",
+	table: "random_table",
+	tables: "random_table",
+	"сутичка каталогу": "encounter_template",
+	"сутички каталогу": "encounter_template",
+	"catalog encounter": "encounter_template",
+	"catalog encounters": "encounter_template",
 };
 
 function formatStatByKind(
@@ -158,6 +166,14 @@ function formatStatByKind(
 			return isSingular
 				? lang.t("{prefix} encounter", { prefix })
 				: lang.t("{prefix} encounters", { prefix });
+		case "random_table":
+			return isSingular
+				? lang.t("{prefix} table", { prefix })
+				: lang.t("{prefix} tables", { prefix });
+		case "encounter_template":
+			return isSingular
+				? lang.t("{prefix} catalog encounter", { prefix })
+				: lang.t("{prefix} catalog encounters", { prefix });
 	}
 }
 

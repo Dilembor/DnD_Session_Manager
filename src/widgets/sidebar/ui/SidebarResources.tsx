@@ -34,8 +34,8 @@ export default function SidebarResources({
 						className="Sidebar__resource_item"
 						onClick={onOpenPlayerQuestions}
 					>
-						<Icon name="help" size={16} />
-						<span>{lang.t("Player questions")}</span>
+						<Icon name="dice" size={16} />
+						<span>{lang.t("Random tables")}</span>
 					</button>
 				</Tooltip>
 				{resources.map((resource, index) => (

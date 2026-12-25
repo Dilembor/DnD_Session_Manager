@@ -4,7 +4,7 @@ import { getFirstChangedMonsterName } from "./aiResponseHelpers.ts";
 import { getGeneratedEntityTypes } from "./historyWorkflow.ts";
 
 export interface AiUpdatedDataSyncEvent extends Record<string, unknown> {
-	resource?: "custom-bestiary";
+	resource?: "custom-bestiary" | "random-tables" | "encounter-templates" | "ai";
 	monsterName?: string;
 	monsterSource?: "CUSTOM";
 	sessionFileName?: string;
@@ -68,9 +68,77 @@ function getGeneratedMonsterName(
 function buildBestiaryPlan(
 	options: BuildAiUpdatedDataPlanOptions,
 ): AiUpdatedDataPlan {
+	const resources = Array.isArray(options.historyEntry?.changes?.resources)
+		? options.historyEntry.changes.resources
+		: [];
+	const hasRandomTable =
+		Boolean(isRecord(options.updated) && "randomTables" in options.updated) ||
+		resources.some((r) => r?.kind === "random-table");
+	const hasEncounterTemplate =
+		Boolean(isRecord(options.updated) && "encounterTemplates" in options.updated) ||
+		resources.some((r) => r?.kind === "encounter-template");
+	const hasMonster =
+		Boolean(isRecord(options.updated) && "monsters" in options.updated) ||
+		resources.some(
+			(r) => r?.kind === "custom-monster" || r?.kind === "custom-bestiary",
+		);
+	if (hasEncounterTemplate && !hasMonster && !hasRandomTable) {
+		return {
+			applied: true,
+			activeCampaign: null,
+			activeSession: null,
+			activeEncounter: null,
+			requestCampaignReload: false,
+			syncEvent: {
+				resource: "encounter-templates",
+			},
+			refreshEntities: false,
+		};
+	}
+	if (hasRandomTable && !hasMonster && !hasEncounterTemplate) {
+		return {
+			applied: true,
+			activeCampaign: null,
+			activeSession: null,
+			activeEncounter: null,
+			requestCampaignReload: false,
+			syncEvent: {
+				resource: "random-tables",
+			},
+			refreshEntities: false,
+		};
+	}
 	const monsterName =
 		getFirstChangedMonsterName(options.historyEntry) ||
 		getGeneratedMonsterName(options.generated);
+	if (hasMonster && (hasRandomTable || hasEncounterTemplate)) {
+		return {
+			applied: true,
+			activeCampaign: null,
+			activeSession: null,
+			activeEncounter: null,
+			requestCampaignReload: false,
+			syncEvent: {
+				resource: "ai",
+				...(monsterName ? { monsterName } : {}),
+				monsterSource: "CUSTOM",
+			},
+			refreshEntities: true,
+		};
+	}
+	if (hasRandomTable && hasEncounterTemplate) {
+		return {
+			applied: true,
+			activeCampaign: null,
+			activeSession: null,
+			activeEncounter: null,
+			requestCampaignReload: false,
+			syncEvent: {
+				resource: "ai",
+			},
+			refreshEntities: false,
+		};
+	}
 	return {
 		applied: true,
 		activeCampaign: null,

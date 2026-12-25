@@ -41,6 +41,10 @@ export { default as SectionTabs, type SectionTabsProps, type SectionTab } from "
 export { useRevealSelectedTab } from "./useRevealSelectedTab.ts";
 export { default as Switch, type SwitchProps } from "./Switch.tsx";
 export {
+	default as TextArea,
+	type TextAreaProps,
+} from "./TextArea.tsx";
+export {
 	default as TextInput,
 	type TextInputProps,
 } from "./TextInput.tsx";

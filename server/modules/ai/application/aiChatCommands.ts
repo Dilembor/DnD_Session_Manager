@@ -447,6 +447,8 @@ export function createAiChatCommands({
 	restoreAiResponseSnapshot,
 	rejectSavedChatPlan,
 	buildCustomMonsterChangeResources,
+	buildRandomTableChangeResources,
+	buildEncounterTemplateChangeResources,
 	filterSessionDataForAiContext,
 	fillCurrentTargetIds,
 	applyMentionsToGeneratedContent,
@@ -484,6 +486,12 @@ export function createAiChatCommands({
 	buildCustomMonsterChangeResources: Parameters<
 		typeof prepareChatActionCards
 	>[0]["buildCustomMonsterChangeResources"];
+	buildRandomTableChangeResources?: Parameters<
+		typeof prepareChatActionCards
+	>[0]["buildRandomTableChangeResources"];
+	buildEncounterTemplateChangeResources?: Parameters<
+		typeof prepareChatActionCards
+	>[0]["buildEncounterTemplateChangeResources"];
 	filterSessionDataForAiContext: (data: AnyRecord) => AnyRecord;
 	fillCurrentTargetIds: Parameters<
 		typeof prepareChatActionCards
@@ -915,6 +923,8 @@ export function createAiChatCommands({
 		const {
 			campaign,
 			contextPayload,
+			randomTablesFull,
+			encounterTemplatesFull,
 			mentionCandidateNames,
 			simplifiedNotes,
 		} = await buildChatWorkspaceContext(
@@ -1103,7 +1113,11 @@ export function createAiChatCommands({
 				systemInstruction,
 				userPrompt,
 				attachmentParts,
-				workspace: contextPayload,
+				workspace: {
+					...contextPayload,
+					...(Array.isArray(randomTablesFull) ? { randomTablesFull } : {}),
+					...(Array.isArray(encounterTemplatesFull) ? { encounterTemplatesFull } : {}),
+				},
 				bestiaryOnly: campaignSlug === "bestiary",
 				signal: signal ?? undefined,
 				onStreamEvent: streamEnabled ? onStreamEvent ?? undefined : undefined,
@@ -1278,6 +1292,8 @@ export function createAiChatCommands({
 					applyAiOperations,
 					historyWriter,
 					buildCustomMonsterChangeResources,
+					buildRandomTableChangeResources,
+					buildEncounterTemplateChangeResources,
 					fillCurrentTargetIds,
 					applyMentionsToGeneratedContent,
 					validateAiGeneratedContent,
@@ -1683,6 +1699,8 @@ export function createAiChatCommands({
 				applyAiOperations,
 				historyWriter,
 				buildCustomMonsterChangeResources,
+				buildRandomTableChangeResources,
+				buildEncounterTemplateChangeResources,
 				validateAiGeneratedContent,
 				restoreAiResponseSnapshot,
 			},

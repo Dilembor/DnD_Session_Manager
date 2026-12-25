@@ -87,7 +87,10 @@ export function usesCreatureChoice(actions: unknown[], choice: Choice): boolean 
 		.map((op) => String((op.data as Row).name || "").trim().toLowerCase())
 		.filter(Boolean));
 	return operations.some((op) => {
-		if (op.entity !== "encounter" || !["create", "update"].includes(String(op.op))) return false;
+		if (
+			(op.entity !== "encounter" && op.entity !== "encounter-template") ||
+			!["create", "update"].includes(String(op.op))
+		) return false;
 		const data = op.patch ?? op.data;
 		if (!isRow(data) || !Array.isArray(data.monsters)) return false;
 		return data.monsters.some((participant: unknown) => {
@@ -140,7 +143,7 @@ export function resumeProposal(
 	for (const action of actions) {
 		if (!isRow(action) || !Array.isArray(action.operations)) continue;
 		for (const op of action.operations) {
-			if (op.entity !== "encounter") continue;
+			if (op.entity !== "encounter" && op.entity !== "encounter-template") continue;
 			const payload = op.patch ?? op.data;
 			if (!Array.isArray(payload?.monsters)) continue;
 			for (const participant of payload.monsters) {

@@ -4,6 +4,12 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import storage from "./storage.ts";
 import { createSessionCommands } from "./modules/session/application/sessionCommands.ts";
+import {
+	normalizeRandomTableItems,
+	normalizeRandomTableName,
+	type RandomTableRecord,
+	type StoredRandomTable,
+} from "./storage/randomTables.ts";
 import { createSqliteSessionRepository } from "./modules/session/infrastructure/sqliteSessionRepository.ts";
 import { createReferenceCommands } from "./modules/reference/application/referenceCommands.ts";
 import { createReferenceRepository } from "./modules/reference/infrastructure/referenceRepository.ts";
@@ -4391,6 +4397,17 @@ const MONSTER_OPERATION_ENTITIES = new Set([
 	"custom-monster",
 	"custommonster",
 ]);
+const RANDOM_TABLE_OPERATION_ENTITIES = new Set([
+	"random-table",
+	"randomtable",
+	"random-tables",
+]);
+
+const ENCOUNTER_TEMPLATE_OPERATION_ENTITIES = new Set([
+	"encounter-template",
+	"encountertemplate",
+	"encounter-templates",
+]);
 const NOTE_OPERATION_NAMES = new Set([
 	"appendnote",
 	"updatenote",
@@ -4407,6 +4424,489 @@ function isMonsterOperation(operation: AnyRecord): boolean {
 	return MONSTER_OPERATION_ENTITIES.has(
 		asText(operation?.entity).toLowerCase(),
 	);
+}
+
+function isRandomTableOperation(operation: AnyRecord): boolean {
+	return RANDOM_TABLE_OPERATION_ENTITIES.has(
+		asText(operation?.entity).toLowerCase(),
+	);
+}
+
+function isEncounterTemplateOperation(operation: AnyRecord): boolean {
+	return ENCOUNTER_TEMPLATE_OPERATION_ENTITIES.has(
+		asText(operation?.entity).toLowerCase(),
+	);
+}
+
+function normalizeTemplateTags(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== "string") continue;
+		const trimmed = entry.trim();
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		result.push(trimmed);
+	}
+	return result;
+}
+
+function cloneTemplateSnapshot(record: AnyRecord): AnyRecord {
+	return JSON.parse(JSON.stringify(record)) as AnyRecord;
+}
+
+async function applyEncounterTemplateOperations(
+	operations: AnyRecord[],
+	state: AnyRecord,
+	typedPlan: boolean,
+): Promise<AnyRecord> {
+	const existingList = await storage.listEncounterTemplates();
+	const workingById = new Map<string, AnyRecord>(
+		existingList.map((tpl) => [tpl.id, cloneTemplateSnapshot(tpl)]),
+	);
+	const beforeSnapshots = new Map<string, AnyRecord | null>();
+	const afterSnapshots = new Map<string, AnyRecord | null>();
+	const clientIdToTemplateId = new Map<string, string>();
+	const warnings: string[] = [];
+	const changedTemplates: AnyRecord[] = [];
+	let bestiaryIndex: Map<string, AnyRecord> | null = null;
+	let hasChanges = false;
+
+	const ensureBestiaryIndex = async () => {
+		if (!bestiaryIndex) {
+			bestiaryIndex = await storage.getBestiaryIndex();
+		}
+		return bestiaryIndex;
+	};
+
+	const recordBefore = (id: string, current: AnyRecord | null) => {
+		if (!beforeSnapshots.has(id)) {
+			beforeSnapshots.set(id, current ? cloneTemplateSnapshot(current) : null);
+		}
+	};
+
+	const findTargetTemplate = (op: AnyRecord): AnyRecord | null => {
+		const targetClientId = asText(op.targetClientId);
+		if (targetClientId) {
+			const resolvedId = clientIdToTemplateId.get(targetClientId);
+			return resolvedId ? workingById.get(resolvedId) ?? null : null;
+		}
+		const targetId = asText(op.id);
+		if (targetId) {
+			return workingById.get(targetId) ?? null;
+		}
+		if (!typedPlan) {
+			const targetName = asText(op.name).toLowerCase();
+			if (targetName) {
+				for (const tpl of workingById.values()) {
+					if (asText(tpl.name).toLowerCase() === targetName) return tpl;
+				}
+			}
+		}
+		return null;
+	};
+
+	for (const op of operations) {
+		const opName = asText(op.op).toLowerCase();
+		if (opName === "create") {
+			const data = (op.data && typeof op.data === "object"
+				? op.data
+				: op.value && typeof op.value === "object"
+					? op.value
+					: {}) as AnyRecord;
+			const name = asText(data.name);
+			if (!name) {
+				if (typedPlan) throw invalidAiPlan("Encounter template name is required.");
+				warnings.push("Skipped creating encounter template without a name.");
+				continue;
+			}
+			const index = await ensureBestiaryIndex();
+			const context = { state, bestiaryIndex: index, campaignNpcs: [] };
+			const normalized = normalizeEncounterFromAi(
+				typedPlan
+					? {
+							...data,
+							monsters: resolveTypedEncounterParticipants(
+								context,
+								data.monsters,
+							),
+						}
+					: data,
+				index,
+				name,
+			);
+			const draft: AnyRecord = {
+				name: normalized.name,
+				description: typeof data.description === "string" ? data.description.trim() : "",
+				tags: normalizeTemplateTags(data.tags),
+				monsters: normalized.monsters,
+			};
+			if (data.board && typeof data.board === "object" && !Array.isArray(data.board)) {
+				try {
+					draft.dmBoard = await buildInitialEncounterBoard(
+						state,
+						draft,
+						data.board as AnyRecord,
+						index,
+					);
+				} catch (error) {
+					if (error instanceof BoardValidationError) throw invalidAiPlan(error.message);
+					throw error;
+				}
+			}
+			const created = await storage.createEncounterTemplate(draft);
+			recordBefore(created.id, null);
+			workingById.set(created.id, cloneTemplateSnapshot(created));
+			afterSnapshots.set(created.id, cloneTemplateSnapshot(created));
+			const clientId = asText(op.clientId);
+			if (clientId) clientIdToTemplateId.set(clientId, created.id);
+			changedTemplates.push(created);
+			hasChanges = true;
+			continue;
+		}
+
+		if (opName === "update") {
+			const target = findTargetTemplate(op);
+			if (!target) {
+				if (typedPlan) throw invalidAiPlan("Target encounter template was not found.");
+				warnings.push("Skipped updating missing encounter template.");
+				continue;
+			}
+			const patch = (op.patch && typeof op.patch === "object"
+				? op.patch
+				: op.data && typeof op.data === "object"
+					? op.data
+					: {}) as AnyRecord;
+			const nextPatch: AnyRecord = {};
+			if (hasOwn(patch, "name")) {
+				const trimmed = asText(patch.name);
+				if (!trimmed) {
+					if (typedPlan) throw invalidAiPlan("Encounter template name cannot be empty.");
+					warnings.push(`Skipped invalid rename for template "${String(target.name || "")}".`);
+					continue;
+				}
+				nextPatch.name = trimmed;
+			}
+			if (hasOwn(patch, "description")) {
+				nextPatch.description = typeof patch.description === "string" ? patch.description.trim() : "";
+			}
+			if (hasOwn(patch, "tags")) {
+				nextPatch.tags = normalizeTemplateTags(patch.tags);
+			}
+			let workingMonsters = Array.isArray(target.monsters)
+				? (target.monsters as AnyRecord[])
+				: [];
+			if (Array.isArray(patch.monsters)) {
+				const index = await ensureBestiaryIndex();
+				const context = { state, bestiaryIndex: index, campaignNpcs: [] };
+				workingMonsters = autoNumberDuplicateEncounterMonsters(
+					reconcileEncounterMonsters(
+						(typedPlan
+							? resolveTypedEncounterParticipants(
+									context,
+									patch.monsters,
+									workingMonsters,
+								)
+							: patch.monsters) as AnyRecord[],
+						workingMonsters,
+						index,
+						{
+							allowEncounterCreatureEditing: true,
+							requireInstanceId: typedPlan,
+						},
+					),
+				);
+				nextPatch.monsters = workingMonsters;
+			}
+			if (patch.board && typeof patch.board === "object" && !Array.isArray(patch.board)) {
+				const index = await ensureBestiaryIndex();
+				const draftEncounter: AnyRecord = {
+					...target,
+					...nextPatch,
+					monsters: workingMonsters,
+				};
+				try {
+					nextPatch.dmBoard = await applyBoardInitPatch(
+						state,
+						draftEncounter,
+						getOrInitBoard(draftEncounter),
+						patch.board as AnyRecord,
+						index,
+					);
+				} catch (error) {
+					if (error instanceof BoardValidationError) throw invalidAiPlan(error.message);
+					throw error;
+				}
+			}
+			const updated = await storage.updateEncounterTemplate(String(target.id), nextPatch);
+			recordBefore(updated.id, target);
+			workingById.set(updated.id, cloneTemplateSnapshot(updated));
+			afterSnapshots.set(updated.id, cloneTemplateSnapshot(updated));
+			changedTemplates.push(updated);
+			hasChanges = true;
+			continue;
+		}
+
+		if (opName === "delete") {
+			const target = findTargetTemplate(op);
+			if (!target) {
+				if (typedPlan) throw invalidAiPlan("Target encounter template was not found.");
+				warnings.push("Skipped deleting missing encounter template.");
+				continue;
+			}
+			const targetId = String(target.id);
+			recordBefore(targetId, target);
+			await storage.deleteEncounterTemplate(targetId);
+			workingById.delete(targetId);
+			afterSnapshots.set(targetId, null);
+			changedTemplates.push({ ...target, deleted: true });
+			hasChanges = true;
+		}
+	}
+
+	const before: AnyRecord[] = [];
+	const after: AnyRecord[] = [];
+	for (const [id, beforeVal] of beforeSnapshots.entries()) {
+		if (beforeVal) before.push(beforeVal);
+		const afterVal = afterSnapshots.get(id);
+		if (afterVal) after.push(afterVal);
+	}
+
+	return {
+		hasChanges,
+		before,
+		after,
+		changedTemplates,
+		warnings,
+		templates: Array.from(workingById.values()).sort(
+			(a, b) => (Number(a.order) || 0) - (Number(b.order) || 0),
+		),
+	};
+}
+
+function toStoredTableSnapshot(table: RandomTableRecord | StoredRandomTable): AnyRecord {
+	return {
+		id: table.id,
+		name: table.name,
+		items: [...table.items],
+		sortOrder: table.sortOrder,
+		builtInKey: table.builtInKey,
+		...(table.createdAt ? { createdAt: table.createdAt } : {}),
+	};
+}
+
+function stripMatchingIndexPrefix(text: string, index: number): string {
+	const prefixRe = new RegExp(`^${index}[.)]\\s+`);
+	return text.replace(prefixRe, "").trim();
+}
+
+function applyRandomTablePatchItems(
+	currentItems: string[],
+	patch: AnyRecord,
+): string[] {
+	let items = Array.isArray(patch.items)
+		? normalizeRandomTableItems(patch.items)
+		: [...currentItems];
+	if (Array.isArray(patch.removeIndices) && patch.removeIndices.length > 0) {
+		const removeSet = new Set(
+			patch.removeIndices
+				.map((val) => Number(val))
+				.filter((num) => Number.isInteger(num) && num >= 1 && num <= items.length)
+				.map((num) => num - 1),
+		);
+		items = items.filter((_, idx) => !removeSet.has(idx));
+	}
+	if (Array.isArray(patch.updateItems)) {
+		for (const rawEntry of patch.updateItems) {
+			if (!rawEntry || typeof rawEntry !== "object") continue;
+			const entry = rawEntry as AnyRecord;
+			const index = Number(entry.index);
+			const rawText = String(entry.text ?? "").trim();
+			const text = Number.isInteger(index) ? stripMatchingIndexPrefix(rawText, index) : rawText;
+			if (Number.isInteger(index) && index >= 1 && index <= items.length && text) {
+				items[index - 1] = text;
+			}
+		}
+	}
+	if (Array.isArray(patch.appendItems)) {
+		const extras = normalizeRandomTableItems(patch.appendItems);
+		items.push(...extras);
+	}
+	return normalizeRandomTableItems(items);
+}
+
+async function applyRandomTableOperations(
+	operations: AnyRecord[],
+	typedPlan: boolean,
+	language: unknown,
+): Promise<AnyRecord> {
+	const merged = await storage.listRandomTables(
+		typeof language === "string" ? language : undefined,
+	);
+	const stored = await storage.readStoredRandomTables();
+	const storedById = new Map<string, StoredRandomTable>(
+		stored.map((table) => [table.id, { ...table, items: [...table.items] }]),
+	);
+	const workingById = new Map<string, RandomTableRecord>(
+		merged.map((table) => [table.id, { ...table, items: [...table.items] }]),
+	);
+	const beforeSnapshots = new Map<string, AnyRecord | null>();
+	const afterSnapshots = new Map<string, AnyRecord | null>();
+	const clientIdToTableId = new Map<string, string>();
+	const warnings: string[] = [];
+	const changedTables: AnyRecord[] = [];
+	let hasChanges = false;
+
+	const recordBefore = (id: string, current: RandomTableRecord | null) => {
+		if (!beforeSnapshots.has(id)) {
+			beforeSnapshots.set(id, current ? toStoredTableSnapshot(current) : null);
+		}
+	};
+
+	const findTargetTable = (op: AnyRecord): RandomTableRecord | null => {
+		const targetClientId = asText(op.targetClientId);
+		if (targetClientId) {
+			const resolvedId = clientIdToTableId.get(targetClientId);
+			return resolvedId ? workingById.get(resolvedId) ?? null : null;
+		}
+		const targetId = asText(op.id);
+		if (targetId) {
+			return workingById.get(targetId) ?? null;
+		}
+		if (!typedPlan) {
+			const targetName = asText(op.name).toLowerCase();
+			if (targetName) {
+				for (const table of workingById.values()) {
+					if (table.name.trim().toLowerCase() === targetName) return table;
+				}
+			}
+		}
+		return null;
+	};
+
+	for (const op of operations) {
+		const opName = asText(op.op).toLowerCase();
+		if (opName === "create") {
+			const data = (op.data && typeof op.data === "object"
+				? op.data
+				: op.value && typeof op.value === "object"
+					? op.value
+					: {}) as AnyRecord;
+			const name = normalizeRandomTableName(data.name);
+			const items = normalizeRandomTableItems(data.items);
+			if (!name) {
+				if (typedPlan) throw invalidAiPlan("Random table name is required.");
+				warnings.push("Skipped creating random table without a name.");
+				continue;
+			}
+			const maxOrder = Array.from(workingById.values()).reduce(
+				(max, table) => (table.sortOrder > max ? table.sortOrder : max),
+				1,
+			);
+			const newId = storage.createId();
+			const created: StoredRandomTable = {
+				id: newId,
+				name,
+				items,
+				sortOrder: maxOrder + 1,
+				builtInKey: null,
+				createdAt: new Date().toISOString(),
+			};
+			recordBefore(newId, null);
+			storedById.set(newId, created);
+			workingById.set(newId, { ...created, isBuiltIn: false, isCustomized: false });
+			afterSnapshots.set(newId, toStoredTableSnapshot(created));
+			const clientId = asText(op.clientId);
+			if (clientId) clientIdToTableId.set(clientId, newId);
+			changedTables.push(created);
+			hasChanges = true;
+			continue;
+		}
+
+		if (opName === "update") {
+			const target = findTargetTable(op);
+			if (!target) {
+				if (typedPlan) throw invalidAiPlan("Target random table was not found.");
+				warnings.push("Skipped updating missing random table.");
+				continue;
+			}
+			const patch = (op.patch && typeof op.patch === "object"
+				? op.patch
+				: op.data && typeof op.data === "object"
+					? op.data
+					: {}) as AnyRecord;
+			let nextName = target.name;
+			if (patch.name !== undefined) {
+				const trimmed = normalizeRandomTableName(patch.name);
+				if (!trimmed) {
+					if (typedPlan) throw invalidAiPlan("Random table name cannot be empty.");
+					warnings.push(`Skipped invalid rename for table "${target.name}".`);
+					continue;
+				}
+				nextName = trimmed;
+			}
+			const nextItems = applyRandomTablePatchItems(target.items, patch);
+			recordBefore(target.id, target);
+			const nextStored: StoredRandomTable = {
+				id: target.id,
+				name: nextName,
+				items: nextItems,
+				sortOrder: target.sortOrder,
+				builtInKey: target.builtInKey,
+				...(target.createdAt ? { createdAt: target.createdAt } : {}),
+			};
+			storedById.set(target.id, nextStored);
+			const nextWorking: RandomTableRecord = {
+				...nextStored,
+				isBuiltIn: target.isBuiltIn,
+				isCustomized: target.isBuiltIn ? true : target.isCustomized,
+			};
+			workingById.set(target.id, nextWorking);
+			afterSnapshots.set(target.id, toStoredTableSnapshot(nextStored));
+			changedTables.push(nextWorking);
+			hasChanges = true;
+			continue;
+		}
+
+		if (opName === "delete") {
+			const target = findTargetTable(op);
+			if (!target) {
+				if (typedPlan) throw invalidAiPlan("Target random table was not found.");
+				warnings.push("Skipped deleting missing random table.");
+				continue;
+			}
+			recordBefore(target.id, target);
+			storedById.delete(target.id);
+			workingById.delete(target.id);
+			afterSnapshots.set(target.id, null);
+			changedTables.push({ ...target, deleted: true });
+			hasChanges = true;
+		}
+	}
+
+	if (hasChanges) {
+		await storage.writeStoredRandomTables(Array.from(storedById.values()));
+	}
+
+	const before: AnyRecord[] = [];
+	const after: AnyRecord[] = [];
+	for (const [id, beforeVal] of beforeSnapshots.entries()) {
+		if (beforeVal) before.push(beforeVal);
+		const afterVal = afterSnapshots.get(id);
+		if (afterVal) after.push(afterVal);
+	}
+
+	return {
+		hasChanges,
+		before,
+		after,
+		changedTables,
+		warnings,
+		tables: Array.from(workingById.values()).sort((a, b) => a.sortOrder - b.sortOrder),
+	};
 }
 
 function getAllowedMonsterOperations(
@@ -4910,16 +5410,14 @@ async function hydrateEncounterTileInput(
 	return base;
 }
 
-async function buildInitialEncounterBoard(
+async function applyBoardInitPatch(
 	state: AnyRecord,
 	encounter: AnyRecord,
+	initialBoard: Board,
 	rawBoard: AnyRecord,
 	bestiaryIndex: Map<string, AnyRecord>,
 ): Promise<Board> {
-	let board = normalizeBoardState(
-		undefined,
-		Array.isArray(encounter.monsters) ? (encounter.monsters as AnyRecord[]) : [],
-	);
+	let board = initialBoard;
 	const settings: BoardSettingsPatch = {};
 	if (rawBoard.cols !== undefined) settings.cols = Number(rawBoard.cols);
 	if (rawBoard.rows !== undefined) settings.rows = Number(rawBoard.rows);
@@ -4980,6 +5478,19 @@ async function buildInitialEncounterBoard(
 		}
 	}
 	return board;
+}
+
+async function buildInitialEncounterBoard(
+	state: AnyRecord,
+	encounter: AnyRecord,
+	rawBoard: AnyRecord,
+	bestiaryIndex: Map<string, AnyRecord>,
+): Promise<Board> {
+	const board = normalizeBoardState(
+		undefined,
+		Array.isArray(encounter.monsters) ? (encounter.monsters as AnyRecord[]) : [],
+	);
+	return applyBoardInitPatch(state, encounter, board, rawBoard, bestiaryIndex);
 }
 
 function getOrInitBoard(encounter: AnyRecord): Board {
@@ -5254,7 +5765,11 @@ const ENTITY_OPERATION_DISPATCHERS = new Map<string, OperationDispatcher>([
 
 function isDispatchableAiOperation(operation: AnyRecord): boolean {
 	if (!operation || typeof operation !== "object") return false;
-	return !isMonsterOperation(operation);
+	return (
+		!isMonsterOperation(operation) &&
+		!isRandomTableOperation(operation) &&
+		!isEncounterTemplateOperation(operation)
+	);
 }
 
 function getEntityOperationDispatcher(
@@ -5400,7 +5915,9 @@ async function applyAndPersistRegularOperations(
 			if (
 				state.typedPlan &&
 				!outcome.applied &&
-				!isMonsterOperation(operation)
+				!isMonsterOperation(operation) &&
+				!isRandomTableOperation(operation) &&
+				!isEncounterTemplateOperation(operation)
 			) {
 				throw invalidAiPlan(
 					`Could not apply ${operation.op} to ${operation.entity}.`,
@@ -5425,12 +5942,30 @@ async function applyAndPersistRegularOperations(
 function getUpdatedAiResource(
 	updated: AnyRecord | null,
 	customBestiaryChange: AnyRecord | null,
+	randomTablesChange: AnyRecord | null,
+	encounterTemplatesChange: AnyRecord | null,
 	campaignMeta: AnyRecord | null,
 ): AnyRecord | null {
 	if (updated) return updated;
-	return customBestiaryChange?.hasChanges && !campaignMeta
-		? { monsters: customBestiaryChange.after }
-		: null;
+	if (
+		!campaignMeta &&
+		(customBestiaryChange?.hasChanges ||
+			randomTablesChange?.hasChanges ||
+			encounterTemplatesChange?.hasChanges)
+	) {
+		const result: AnyRecord = {};
+		if (customBestiaryChange?.hasChanges) {
+			result.monsters = customBestiaryChange.after;
+		}
+		if (randomTablesChange?.hasChanges) {
+			result.randomTables = randomTablesChange.tables;
+		}
+		if (encounterTemplatesChange?.hasChanges) {
+			result.encounterTemplates = encounterTemplatesChange.templates;
+		}
+		return result;
+	}
+	return null;
 }
 
 async function applyAiOperations({
@@ -5479,13 +6014,41 @@ async function applyAiOperations({
 		sessionDataChanged: false,
 	};
 	const monsterOperations = getAllowedMonsterOperations(state, operations);
+	const randomTableOperations = operations.filter(isRandomTableOperation);
+	const encounterTemplateOperations = operations.filter(
+		isEncounterTemplateOperation,
+	);
 	let customBestiaryChange: AnyRecord | null = null;
+	let randomTablesChange: AnyRecord | null = null;
+	let encounterTemplatesChange: AnyRecord | null = null;
 
 	if (monsterOperations.length > 0) {
 		customBestiaryChange = await applyMonsterOperations(
 			monsterOperations,
 			Boolean(state.typedPlan),
 		);
+	}
+	if (randomTableOperations.length > 0) {
+		randomTablesChange = await applyRandomTableOperations(
+			randomTableOperations,
+			Boolean(state.typedPlan),
+			payload?.language,
+		);
+		if (Array.isArray(randomTablesChange.warnings)) {
+			(state.warnings as string[]).push(...(randomTablesChange.warnings as string[]));
+		}
+	}
+	if (encounterTemplateOperations.length > 0) {
+		encounterTemplatesChange = await applyEncounterTemplateOperations(
+			encounterTemplateOperations,
+			state,
+			Boolean(state.typedPlan),
+		);
+		if (Array.isArray(encounterTemplatesChange.warnings)) {
+			(state.warnings as string[]).push(
+				...(encounterTemplatesChange.warnings as string[]),
+			);
+		}
 	}
 
 	const persistedResource = await applyAndPersistRegularOperations(
@@ -5498,6 +6061,8 @@ async function applyAiOperations({
 	const updated = getUpdatedAiResource(
 		persistedResource,
 		customBestiaryChange,
+		randomTablesChange,
+		encounterTemplatesChange,
 		state.campaignMeta as AnyRecord | null,
 	);
 
@@ -5505,6 +6070,8 @@ async function applyAiOperations({
 		updated,
 		warnings: state.warnings,
 		customBestiaryChange,
+		randomTablesChange,
+		encounterTemplatesChange,
 		changedMonsters: customBestiaryChange?.changedMonsters || [],
 		createdSessionFile: state.createdSessionFile || null,
 		...(state.renamedSessionFile
