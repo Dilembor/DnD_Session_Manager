@@ -35,6 +35,15 @@ import type { ReferenceTabId } from "../../../../widgets/rules-reference-modal/i
 import { MonsterStatBlock } from "../../../../widgets/monster-stat-block/index.js";
 import type { BestiaryMonster } from "../../../../entities/bestiary/index.js";
 import { EncounterRulesReferenceContent } from "./EncounterBestiary.tsx";
+import {
+	getConditionByName,
+	getCreatureByName,
+	getDiseaseByName,
+	getSenseByName,
+	getSkillByName,
+	getSpellByName,
+	getVariantRuleByName,
+} from "../../../../features/rules-reference/model.js";
 import type { EncounterViewParticipant as Monster } from "../../model/contracts.ts";
 import type { useEncounterPageController } from "../../model/useEncounterPageController.ts";
 import {
@@ -111,6 +120,7 @@ export default function BoardView({
 	if (b.active === skip) b.active = skip === "p1" ? "p2" : "p1";
 	const [focus, setFocus] = useState(false);
 	const [cell, setCell] = useState<{ x: number; y: number } | null>(null);
+	const [dragOverCell, setDragOverCell] = useState<string | null>(null);
 	const [gallery, setGallery] = useState(false);
 	const [entityPicker, setEntityPicker] = useState<{
 		kind: "npc" | "characters" | "locations";
@@ -335,6 +345,20 @@ export default function BoardView({
 					: undefined,
 		});
 	}
+	function addAtCell(
+		targetCell: { x: number; y: number },
+		kind: string,
+		name: string,
+		data?: Record<string, unknown>,
+		extra?: Partial<Pick<Tile, "title" | "text" | "images">>,
+	) {
+		const tile = { ...targetCell, w: 1, h: 1, kind, name, data, ...extra, id: crypto.randomUUID() };
+		if (fits(b, tile)) {
+			patch({ tiles: [...b.tiles, tile], hidden: b.hidden.filter((n) => n !== name) });
+			return true;
+		}
+		return false;
+	}
 	function add(
 		kind: string,
 		name: string,
@@ -342,10 +366,66 @@ export default function BoardView({
 		extra?: Partial<Pick<Tile, "title" | "text" | "images">>,
 	) {
 		if (!cell) return;
-		const tile = { ...cell, w: 1, h: 1, kind, name, data, ...extra, id: crypto.randomUUID() };
-		if (fits(b, tile))
-			patch({ tiles: [...b.tiles, tile], hidden: b.hidden.filter((n) => n !== name) });
+		addAtCell(cell, kind, name, data, extra);
 		close();
+	}
+	async function handleCellDrop(
+		event: React.DragEvent<HTMLButtonElement>,
+		targetCell: { x: number; y: number },
+	) {
+		event.preventDefault();
+		setDragOverCell(null);
+		if (b.locked) return;
+
+		const participantPayload = event.dataTransfer.getData("application/x-prm-participant");
+		if (participantPayload) {
+			try {
+				const parsed = JSON.parse(participantPayload) as { name?: unknown };
+				const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
+				if (!name) return;
+				addAtCell(targetCell, "live", name);
+			} catch {
+				warn(lang.t("Could not add item to panel."));
+			}
+			return;
+		}
+
+		const rulesLinkPayload = event.dataTransfer.getData("application/x-prm-rules-link");
+		if (!rulesLinkPayload) return;
+		try {
+			const parsed = JSON.parse(rulesLinkPayload) as { type?: unknown; name?: unknown };
+			const rawType = typeof parsed?.type === "string" ? parsed.type : "";
+			const rawName = typeof parsed?.name === "string" ? parsed.name.trim() : "";
+			if (!rawName) return;
+
+			const config: Record<
+				string,
+				{ kind: string; load: (value: string) => Promise<unknown> }
+			> = {
+				spell: { kind: "spells", load: getSpellByName },
+				creature: { kind: "bestiary", load: getCreatureByName },
+				bestiary: { kind: "bestiary", load: getCreatureByName },
+				condition: { kind: "conditions", load: getConditionByName },
+				status: { kind: "conditions", load: getConditionByName },
+				disease: { kind: "diseases", load: getDiseaseByName },
+				skill: { kind: "skills", load: getSkillByName },
+				sense: { kind: "senses", load: getSenseByName },
+				variantrule: { kind: "variantrules", load: getVariantRuleByName },
+			};
+			const entry = config[rawType];
+			if (!entry) return;
+			const resolved = await entry.load(rawName);
+			if (!resolved || typeof resolved !== "object") {
+				warn(lang.t("Could not find item: {name}", { name: rawName }));
+				return;
+			}
+			const record = resolved as Record<string, unknown>;
+			const resolvedName =
+				typeof record.name === "string" && record.name.trim() ? record.name : rawName;
+			addAtCell(targetCell, entry.kind, resolvedName, record);
+		} catch {
+			warn(lang.t("Could not add item to panel."));
+		}
 	}
 	const phases = (
 		<Phases
@@ -526,21 +606,41 @@ export default function BoardView({
 									gridColumn: x + 1 + " / span " + (tile?.w || 1),
 									gridRow: y + 1 + " / span " + (tile?.h || 1),
 								};
-								if (!tile)
+								if (!tile) {
+									const cellKey = `${x},${y}`;
+									const isDropTarget = dragOverCell === cellKey;
 									return (
 										<button
 											key={"empty" + i}
-
 											style={pos}
 											disabled={b.locked}
-											className="EncounterBoard__empty"
+											className={
+												"EncounterBoard__empty" + (isDropTarget ? " is_dropTarget" : "")
+											}
 											aria-label={lang.t("Add panel")}
 											title={lang.t("Add panel")}
 											onClick={() => setCell({ x, y })}
+											onDragOver={(event) => {
+												if (b.locked) return;
+												const types = event.dataTransfer.types;
+												if (
+													types.includes("application/x-prm-participant") ||
+													types.includes("application/x-prm-rules-link")
+												) {
+													event.preventDefault();
+													event.dataTransfer.dropEffect = "copy";
+													if (dragOverCell !== cellKey) setDragOverCell(cellKey);
+												}
+											}}
+											onDragLeave={() => {
+												if (dragOverCell === cellKey) setDragOverCell(null);
+											}}
+											onDrop={(event) => void handleCellDrop(event, { x, y })}
 										>
 											+
 										</button>
 									);
+								}
 								const t = tile;
 								const isPhaseActiveLinked = phaseLinks.activeLinkedTileIds.has(t.id);
 								const isPhaseHoverLinked = phaseLinks.hoverLinkedTileIds.has(t.id);

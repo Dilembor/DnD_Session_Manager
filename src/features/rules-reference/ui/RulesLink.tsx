@@ -361,6 +361,16 @@ function RulesLink({
 				className={previewOnly ? undefined : classNames("RulesLink", type && `RulesLink__${type}`)}
 				tabIndex={0}
 				role={previewOnly ? undefined : "button"}
+				draggable={!previewOnly}
+				onDragStart={previewOnly ? undefined : (event) => {
+					event.stopPropagation();
+					event.dataTransfer.setData(
+						"application/x-prm-rules-link",
+						JSON.stringify({ type, name: referenceName }),
+					);
+					event.dataTransfer.setData("text/plain", referenceName);
+					event.dataTransfer.effectAllowed = "copy";
+				}}
 				onKeyDown={previewOnly ? undefined : (event) => {
 					if (event.key !== "Enter" && event.key !== " ") return;
 					event.preventDefault();

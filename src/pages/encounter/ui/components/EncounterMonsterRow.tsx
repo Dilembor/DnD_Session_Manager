@@ -12,6 +12,7 @@ import { getEncounterMonsterRowStats } from "../../model/encounterPagePresentati
 import type { EncounterViewModel, EncounterViewParticipant } from "../../model/contracts.ts";
 import { makeHistoryTargetId } from "../../../../entities/history/index.js";
 import { MonsterStatBlockModel } from "../../../../entities/bestiary/index.js";
+import { species } from "../../model/board.ts";
 import EncounterConditions from "./EncounterConditions.tsx";
 
 type EncounterMonsterRowView = Pick<
@@ -356,6 +357,21 @@ export default function EncounterMonsterRow({
 		<div
 			id={makeDomId("encounter", "participant", instanceId)}
 			data-history-focus-id={makeHistoryTargetId("encounter", "participant", instanceId)}
+			draggable={!isDragging}
+			onDragStart={(event) => {
+				const target = event.target as HTMLElement | null;
+				if (target?.closest("input, textarea, select, button, details, .RulesLink")) {
+					event.preventDefault();
+					return;
+				}
+				const participantSpecies = species(monster);
+				event.dataTransfer.setData(
+					"application/x-prm-participant",
+					JSON.stringify({ name: participantSpecies }),
+				);
+				event.dataTransfer.setData("text/plain", String(monster.name || participantSpecies));
+				event.dataTransfer.effectAllowed = "copy";
+			}}
 			className={classNames("EncounterMonsterRow", {
 				EncounterMonsterRow__character: isCharacter,
 				is_active: selectedInstanceId === instanceId,
