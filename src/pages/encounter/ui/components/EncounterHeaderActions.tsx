@@ -78,18 +78,6 @@ export default function EncounterHeaderActions({
 					{view.encounter?.monsters.length || 0}
 				</Button>
 			</Tooltip>
-			{layout && !layout.focus && (
-				<Button
-					variant="ghost"
-					size={Button.SIZES.SMALL}
-					className="EncounterBoard__focusToggle"
-					aria-label={lang.t("Focus")}
-					title={lang.t("Focus")}
-					onClick={layout.toggleFocus}
-				>
-					⛶
-				</Button>
-			)}
 			<EncounterHistoryControls view={view} />
 			<Button
 				variant="ghost"

@@ -1765,7 +1765,6 @@
 	"Drag to a panel to link with this phase": "Перетягніть на панель, щоб пов'язати з цією фазою",
 	"Disconnect from phase {name}": "Розірвати зв'язок із фазою «{name}»",
 	"Click or drag away to unlink from {name}": "Натисніть або відтягніть, щоб розірвати зв'язок із фазою «{name}»",
-	"Exit DM Screen (Esc)": "Вийти з повноекранного режиму (Esc)",
 	"Recharge at turn start": "Перезаряджання на початку ходу",
 	"Free adjacent cells first.": "Спочатку звільніть сусідні клітинки.",
 	"tracker": "Лічильник",

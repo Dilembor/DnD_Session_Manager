@@ -96,6 +96,7 @@ type Props = {
 			updateGridColumns(columns: number): void;
 		},
 		boardMode: "grid" | "single",
+		turnControls: ReactNode,
 	) => ReactNode;
 	error: ReactNode;
 	turns: ReactNode;
@@ -118,7 +119,6 @@ export default function BoardView({
 	if (!b.manualDC) b.dc = average;
 	const skip = emptyPlayerPhase(encounter.monsters, b.dc);
 	if (b.active === skip) b.active = skip === "p1" ? "p2" : "p1";
-	const [focus, setFocus] = useState(false);
 	const [cell, setCell] = useState<{ x: number; y: number } | null>(null);
 	const [dragOverCell, setDragOverCell] = useState<string | null>(null);
 	const [gallery, setGallery] = useState(false);
@@ -139,7 +139,7 @@ export default function BoardView({
 	useEffect(() => () => dragCleanup.current?.(), []);
 	const [notice, warn] = useState("");
 	const patch: Patch = (values, delay) => view.updateBoard({ ...b, ...values }, delay);
-	const single = b.single && !focus;
+	const single = b.single;
 	const phaseLinks = usePhaseTileLinks({
 		board: b,
 		boardRef,
@@ -149,18 +149,6 @@ export default function BoardView({
 		onUnlinkTile: (phaseId, tileId) =>
 			patch({ phases: unlinkPhaseTile(b, phaseId, tileId).phases }),
 	});
-	useEffect(() => {
-		const esc = (e: KeyboardEvent) => {
-			if (
-				e.key === "Escape" &&
-				!cell &&
-				!document.querySelector(".Modal__overlay,.EncounterView__headerActions.is_open")
-			)
-				setFocus(false);
-		};
-		window.addEventListener("keydown", esc);
-		return () => window.removeEventListener("keydown", esc);
-	}, [cell]);
 	useEffect(() => {
 		if (!notice) return;
 		const t = setTimeout(() => warn(""), 3200);
@@ -524,7 +512,6 @@ export default function BoardView({
 				onPointerLeave={phaseLinks.clearHover}
 				className={
 					"EncounterBoard" +
-					(focus ? " EncounterBoard__focus" : "") +
 					(b.custom ? " EncounterBoard__custom" : "") +
 					(phaseLinks.linkingPhaseId ? " is_linking_phase" : "") +
 					(phaseLinks.isDisconnecting ? " is_disconnecting_phase_link" : "")
@@ -535,9 +522,7 @@ export default function BoardView({
 						rows: b.rows,
 						resize,
 						locked: b.locked,
-						focus,
 						toggleLock: () => patch({ locked: !b.locked }),
-						toggleFocus: () => setFocus((v) => !v),
 						initiativeControl: initiative,
 					}}
 				>
@@ -550,23 +535,9 @@ export default function BoardView({
 							updateGridColumns: (n) => resize(n, b.rows),
 						},
 						single ? "single" : "grid",
+						b.custom ? phases : turns,
 					)}
 				</GridSettings.Provider>
-				{b.custom ? (
-					<div className="EncounterBoard__line EncounterBoard__tools">{phases}</div>
-				) : (
-					turns
-				)}
-				{focus && (
-					<button
-						className="EncounterBoard__exit"
-						aria-label={lang.t("Exit DM Screen (Esc)")}
-						title={lang.t("Exit DM Screen (Esc)")}
-						onClick={() => setFocus(false)}
-					>
-						⛶
-					</button>
-				)}
 
 				{error}
 				<div className="EncounterBoard__workspace">

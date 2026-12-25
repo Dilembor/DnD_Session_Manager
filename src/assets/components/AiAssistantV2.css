@@ -81,13 +81,13 @@
 	padding-right: calc(var(--space-3) + var(--ai-chat-edge-trigger-offset, 0px));
 }
 
-.EncounterBoard:not(.EncounterBoard__focus) > .Panel__header {
+.EncounterBoard > .Panel__header {
 	padding-right: calc(var(--space-3) + var(--ai-chat-edge-trigger-offset, 0px));
 }
 
 @media (max-width: 767px) {
 	.Panel > .Panel__header,
-	.EncounterBoard:not(.EncounterBoard__focus) > .Panel__header {
+	.EncounterBoard > .Panel__header {
 		padding-right: var(--space-5);
 	}
 }

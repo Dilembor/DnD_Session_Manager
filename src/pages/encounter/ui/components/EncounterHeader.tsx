@@ -28,6 +28,7 @@ type EncounterHeaderView = Pick<
 >;
 
 interface EncounterHeaderProps {
+	turnControls: ReactNode;
 	view: EncounterHeaderView;
 	displayMode: EncounterDisplayMode;
 	displayedMonsterCount: number;
@@ -46,6 +47,7 @@ interface EncounterHeaderTooltips {
 }
 
 export default function EncounterHeader({
+	turnControls,
 	view,
 	displayMode,
 	displayedMonsterCount,
@@ -61,6 +63,7 @@ export default function EncounterHeader({
 	return (
 		<div className="Panel__header">
 			<EncounterHeaderIdentity view={view} averageTooltip={averageTooltip} maxTooltip={maxTooltip} weightedTooltip={weightedTooltip} />
+			<div className="EncounterBoard__line EncounterBoard__tools">{turnControls}</div>
 			<EncounterHeaderActions {...{ view, displayMode, displayedMonsterCount, gridColumns, isActionsOpen, actionsRef, metricsTooltip, onToggleActions, onDisplayMode, onGridColumns }} />
 		</div>
 	);

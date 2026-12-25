@@ -783,13 +783,12 @@
     }
 
     .App:has(.Sidebar__expand) .Sidebar,
-    .App:has(.EncounterBoard__focus) .Sidebar__expand,
     .App[data-compact-sidebar] .Sidebar:not(.Sidebar__hovered) .Sidebar__collapse {
         display: none;
     }
 
     .App:has(.Sidebar__expand) .MainContent__workspaceArea > .Panel > .Panel__header,
-    .App:has(.Sidebar__expand) .EncounterView .EncounterBoard:not(.EncounterBoard__focus) > .Panel__header {
+    .App:has(.Sidebar__expand) .EncounterView .EncounterBoard > .Panel__header {
         padding-left: 68px;
     }
 

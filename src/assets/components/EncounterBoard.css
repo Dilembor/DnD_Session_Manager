@@ -1,4 +1,5 @@
 .EncounterBoard {
+	container: encounter / inline-size;
 	position: relative;
 	display: flex;
 	flex-direction: column;
@@ -21,16 +22,17 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	padding: var(--space-3) var(--space-6);
+	padding: 10px var(--space-3);
 	background: var(--panel);
-	min-height: 60px;
+	min-height: 54px;
 }
 
 .EncounterBoard .EncounterView__header {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	flex: 1 1 auto;
+	flex: 0 1 auto;
+	max-width: 30%;
 	width: auto;
 	min-width: 0;
 	padding-right: 0;
@@ -59,19 +61,14 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 28px;
-	line-height: 36px;
+	font-size: 18px;
+	line-height: 24px;
 	font-weight: 600;
 }
 
 @media (max-width: 767px) {
-	.EncounterBoard:not(.EncounterBoard__focus) > .Panel__header {
-		padding: var(--space-5);
-		min-height: 0;
-	}
-
 	.EncounterBoard .EncounterView__header .editable_title {
-		font-size: 1.3rem;
+		font-size: 16px;
 		line-height: 1.25;
 	}
 }
@@ -85,6 +82,7 @@
 }
 
 .EncounterBoard .EncounterView__headerActions {
+	align-self: center;
 	position: relative;
 	top: auto;
 	right: auto;
@@ -187,11 +185,6 @@
 	transform: translateX(16px);
 }
 
-.EncounterBoard__focusToggle {
-	font-size: 0.9375rem;
-	line-height: 1;
-}
-
 .EncounterBoard__workspace {
 	flex: 1;
 	display: flex;
@@ -244,37 +237,14 @@
 	display: none;
 }
 
-.EncounterBoard .EncounterView__turnBar {
-	flex-shrink: 0;
-	min-width: 0;
+.EncounterBoard__phasesRow.EncounterBoard__individualTurns {
 	flex-wrap: nowrap;
-	margin: 0;
-	gap: var(--space-1-5);
-	padding: var(--space-1-25) var(--space-3);
-	border-radius: 0;
-	font-size: 0.75rem;
-}
-
-.EncounterBoard .EncounterView__turnBar > span {
-	flex: 1 1 0;
-	min-width: 0;
+	overflow-x: auto;
 	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+}
+
+.EncounterBoard__individualTurns > b {
 	font-variant-numeric: tabular-nums;
-}
-
-.EncounterBoard .EncounterView__turnBarActions {
-	flex-wrap: nowrap;
-	flex-shrink: 0;
-	margin-left: auto;
-	gap: var(--space-0-75);
-}
-
-.EncounterBoard .EncounterView__turnBarActions button {
-	padding: var(--space-0-75) var(--space-1-5);
-	font-size: 0.75rem;
-	min-height: 26px;
 }
 
 .EncounterBoard__grid {
@@ -366,13 +336,38 @@
 }
 
 .EncounterBoard__tools {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	background: var(--panel);
-	border-bottom: 1px solid var(--border);
-	padding: var(--space-1-5) var(--space-3);
+	flex: 1;
+	min-width: 0;
 	flex-wrap: nowrap;
+}
+
+.EncounterBoard .EncounterHeader__backButton,
+.EncounterBoard__tools .EncounterBoard__turnControls button {
+	height: 32px;
+	min-height: 32px;
+	white-space: nowrap;
+}
+
+.EncounterBoard .EncounterHeader__backButton {
+	flex: 0 0 32px;
+}
+
+@container encounter (max-width: 980px) {
+	.EncounterBoard > .Panel__header {
+		flex-wrap: wrap;
+		row-gap: var(--space-1);
+	}
+
+	.EncounterBoard .EncounterView__header {
+		flex: 1;
+		max-width: none;
+	}
+
+	.EncounterBoard__tools {
+		order: 1;
+		flex-basis: 100%;
+		overflow-x: auto;
+	}
 }
 
 .EncounterBoard__phases {
@@ -418,7 +413,7 @@
 	min-width: 0;
 	overflow-x: auto;
 	scrollbar-width: thin;
-	padding: var(--space-0-5) 0;
+	padding: 0;
 }
 
 .EncounterBoard__phaseItem {
@@ -612,7 +607,6 @@
 
 .EncounterBoard__line button,
 .EncounterBoard__form button,
-.EncounterBoard__exit,
 .EncounterBoard__add {
 	border: 1px solid var(--border);
 	border-radius: var(--radius-xs);
@@ -840,27 +834,6 @@
 	border: 1px solid var(--accent);
 	z-index: 1201;
 	border-radius: var(--radius-md);
-}
-
-.App:has(.EncounterBoard__focus) {
-	margin-left: 0 !important;
-}
-
-.App:has(.EncounterBoard__focus) .Sidebar {
-	display: none !important;
-}
-
-.EncounterBoard__focus {
-	position: fixed;
-	inset: 0;
-	z-index: 1150;
-}
-
-.EncounterBoard__exit {
-	position: absolute;
-	bottom: var(--space-3);
-	left: var(--space-3);
-	z-index: 2;
 }
 
 .EncounterBoard__tile .EncounterView__detailView,
@@ -1096,8 +1069,6 @@
 }
 
 @media (max-width: 600px) {
-	.EncounterBoard .EncounterView__turnBar,
-	.EncounterBoard .EncounterView__turnBarActions,
 	.EncounterBoard__phasesRow {
 		flex-wrap: wrap;
 	}
@@ -1168,20 +1139,6 @@
 
 .EncounterBoard .EncounterMonsterRow__content {
 	min-width: 0;
-}
-
-.EncounterBoard .EncounterBoard__tools {
-	flex-shrink: 0;
-}
-
-.EncounterBoard__focus .EncounterBoard__scroll {
-	scrollbar-gutter: stable;
-}
-
-body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
-	position: fixed;
-	inset: 0 0 0 auto;
-	z-index: 1310;
 }
 
 .EncounterBoard__tile .EncounterBoard__handle {
@@ -1369,57 +1326,6 @@ body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
 
 .EncounterBoard__tile .SpellCard {
 	padding: var(--space-1-75);
-}
-
-.EncounterBoard.EncounterBoard__focus > .Panel__header {
-	position: absolute;
-	top: 14px;
-	right: calc(var(--space-1-5) + var(--ai-chat-edge-trigger-offset, 0px) + var(--ai-chat-sidebar-offset, 0px));
-	min-height: 0;
-	padding: 0;
-	border: 0;
-	z-index: 30;
-	background: transparent;
-}
-
-.EncounterBoard__focus .EncounterView__header,
-.EncounterBoard__focus .EncounterView__metricsTooltipTrigger,
-.EncounterBoard__focus .EncounterBoard__focusToggle,
-.EncounterBoard__focus .EncounterView__historyControls {
-	display: none !important;
-}
-
-.EncounterBoard__focus .EncounterView__headerActionsToggle,
-.EncounterBoard__focus .EncounterBoard__exit {
-	width: 26px;
-	height: 26px;
-	min-height: 0;
-	padding: 0;
-	opacity: 0.8;
-}
-
-.EncounterBoard__focus .EncounterBoard__exit {
-	top: var(--space-1);
-	left: var(--space-1-25);
-	bottom: auto;
-	z-index: 30;
-}
-
-.EncounterBoard__focus .EncounterBoard__tile:first-child .MonsterStatBlock__header {
-	padding-left: 22px;
-}
-
-.EncounterBoard__focus .EncounterBoard__tools {
-	padding-left: 38px;
-	padding-right: 38px;
-}
-
-.EncounterBoard__focus .EncounterBoard__workspace {
-	padding-top: var(--space-2);
-}
-
-.EncounterBoard__focus .EncounterBoard__tile.EncounterBoard__corner .EncounterBoard__handle {
-	right: 30px;
 }
 
 .EncounterBoard__layout {

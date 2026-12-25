@@ -179,8 +179,9 @@ export default function EncounterPageContent({ controller }: Props) {
 			<BoardView
 				key={String(encounter.id)}
 				controller={controller}
-				header={(gridColumns, displaySettings, effectiveDisplayMode) => (
+				header={(gridColumns, displaySettings, effectiveDisplayMode, turnControls) => (
 					<EncounterHeader
+						turnControls={turnControls}
 						view={view}
 						displayMode={effectiveDisplayMode}
 						displayedMonsterCount={gridMonsters.length}
@@ -205,24 +206,23 @@ export default function EncounterPageContent({ controller }: Props) {
 					</>
 				}
 				turns={
-					<div className="EncounterView__turnBar">
-						<div className="EncounterView__turnBarActions">
+					<div className="EncounterBoard__phasesRow EncounterBoard__individualTurns">
+						<div className="EncounterBoard__turnControls">
 							{encounter.currentTurnId != null && (
-								<Button variant="ghost" disabled={view.isSaving} onClick={view.resetTurns}>
+								<button disabled={view.isSaving} onClick={view.resetTurns}>
 									{lang.t("Exit turn mode")}
-								</Button>
+								</button>
 							)}
 							{encounter.currentTurnId != null && (
-								<Button
-									variant="ghost"
+								<button
 									disabled={view.isSaving}
 									onClick={() => changeTurn(view.previousTurn)}
 								>
 									{lang.t("Previous turn")}
-								</Button>
+								</button>
 							)}
-							<Button
-								variant="primary"
+							<button
+								className="EncounterBoard__active"
 								disabled={
 									view.isSaving ||
 									!encounter.monsters.some(
@@ -232,9 +232,10 @@ export default function EncounterPageContent({ controller }: Props) {
 								onClick={() => changeTurn(view.advanceTurn)}
 							>
 								{encounter.currentTurnId == null ? lang.t("Start turns") : lang.t("Next turn")}
-							</Button>
+							</button>
 						</div>
-						<span title={turnLabel}>{turnLabel}</span>
+						<span className="EncounterBoard__divider" aria-hidden="true" />
+						<b title={turnLabel}>{turnLabel}</b>
 					</div>
 				}
 				participants={(board, patch, tracker) => (

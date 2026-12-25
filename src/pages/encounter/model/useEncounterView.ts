@@ -312,7 +312,7 @@ export default function useEncounterView(): EncounterViewModel {
 	useEffect(() => {
 		if (inModal) return;
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (document.querySelector(".Modal__overlay") || (e.key === "Escape" && document.querySelector(".EncounterBoard__focus"))) return;
+			if (document.querySelector(".Modal__overlay")) return;
 			executeEncounterNavigationAction(
 				getEncounterNavigationAction(getEncounterKeyboardInput(e, showBestiary)),
 				{
