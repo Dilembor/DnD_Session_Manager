@@ -38,7 +38,8 @@
 	transform: translateX(100%);
 }
 
-.AiAssistantEdgeExpandV2 {
+.AiAssistantEdgeExpandV2,
+.Sidebar__expand {
 	position: fixed;
 	right: 0;
 	top: 10px;
@@ -60,7 +61,8 @@
 	transition: background 0.15s, color 0.15s, border-color 0.15s, padding-right 0.15s, box-shadow 0.15s;
 }
 
-.AiAssistantEdgeExpandV2:hover {
+.AiAssistantEdgeExpandV2:hover,
+.Sidebar__expand:hover {
 	background: color-mix(in srgb, var(--accent) 28%, var(--panel));
 	color: var(--text-bright);
 	border-color: var(--accent);

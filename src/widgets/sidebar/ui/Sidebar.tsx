@@ -117,6 +117,7 @@ export default function Sidebar({
 	const [localCampaigns, setLocalCampaigns] =
 		useState<SidebarCampaign[]>(campaigns);
 	const exportingBackup = useRef(false);
+	const [campaignsCollapsed, setCampaignsCollapsed] = useState(false);
 	const [isSidebarHovered, setIsSidebarHovered] = useState(false);
 	const [isSidebarPinnedOpen, setIsSidebarPinnedOpen] = useState(false);
 	const [isSidebarFocusExpanded, setIsSidebarFocusExpanded] = useState(false);
@@ -559,6 +560,22 @@ export default function Sidebar({
 
 	return (
 		<>
+			{campaignsCollapsed && (
+				<button
+					type="button"
+					className="Sidebar__expand"
+					title={lang.t("Expand campaigns")}
+					aria-label={lang.t("Expand campaigns")}
+					onClick={() => setCampaignsCollapsed(false)}
+				>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+						<polyline points="15 18 9 12 15 6" />
+					</svg>
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+						<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14" />
+					</svg>
+				</button>
+			)}
 			<aside
 				ref={asideRef}
 				className={getSidebarClassName(isSidebarExpanded, isMobileOpen)}
@@ -604,6 +621,23 @@ export default function Sidebar({
 									onClick={() => void applicationHistory.handleRedo()}
 								/>
 							</Tooltip>
+							<Button
+								variant="ghost"
+								size={Button.SIZES.SMALL}
+								className="Sidebar__collapse"
+								title={lang.t("Collapse campaigns")}
+								aria-label={lang.t("Collapse campaigns")}
+								onClick={() => {
+									setIsSidebarHovered(false);
+									setIsSidebarPinnedOpen(false);
+									setIsSidebarFocusExpanded(false);
+									setCampaignsCollapsed(true);
+								}}
+							>
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+									<path d="M6 6l12 12M18 6 6 18" />
+								</svg>
+							</Button>
 						</div>
 					}
 					groups={campaignGroups}
