@@ -846,8 +846,7 @@
 	margin-left: 0 !important;
 }
 
-.App:has(.EncounterBoard__focus) .Sidebar,
-.App:has(.EncounterBoard__focus) .AiAssistantPanelV2 {
+.App:has(.EncounterBoard__focus) .Sidebar {
 	display: none !important;
 }
 
@@ -1179,9 +1178,10 @@
 	scrollbar-gutter: stable;
 }
 
-body:has(.EncounterBoard__focus) .AiFloatingTriggerV2,
 body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
-	display: none !important;
+	position: fixed;
+	inset: 0 0 0 auto;
+	z-index: 1310;
 }
 
 .EncounterBoard__tile .EncounterBoard__handle {
@@ -1373,8 +1373,8 @@ body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
 
 .EncounterBoard.EncounterBoard__focus > .Panel__header {
 	position: absolute;
-	top: var(--space-1);
-	right: var(--space-1-5);
+	top: 14px;
+	right: calc(var(--space-1-5) + var(--ai-chat-edge-trigger-offset, 0px) + var(--ai-chat-sidebar-offset, 0px));
 	min-height: 0;
 	padding: 0;
 	border: 0;
