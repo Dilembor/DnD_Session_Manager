@@ -8,8 +8,7 @@ dist/
 # Generated 5etools reference files and tokens
 /.tmp-5etools-update/
 /database/.initialized
-/database/bestiary/
-/database/spells/
+/database/bestiary/tokens/
 /database/conditions.json
 /database/diseases.json
 /database/senses.json
