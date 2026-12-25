@@ -1,10 +1,12 @@
 import {
+	emptyPlayerPhase,
+	normalizeBoardState,
 	orderGroupInitiativeParticipants,
 	participantPhase,
 	type Board,
 } from "../../model/board.ts";
 import BoardView from "./BoardView.tsx";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BestiaryMonster } from "../../../../entities/bestiary/index.js";
 import {
 	getHistoryChangeSummary as getAiHistoryChangeSummary,
@@ -103,6 +105,54 @@ export default function EncounterPageContent({ controller }: Props) {
 			? lang.t("Turn tracking has not started")
 			: lang.t("Round {round} · Turn: {name}", {
 					round: String(encounter.round || 1),
+	useEffect(() => {
+		const hasValidParticipants = () =>
+			Boolean(
+				renderContext?.encounter.monsters.some(
+					(item) => item.instanceId != null && String(item.instanceId) !== "",
+				),
+			);
+
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+			if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+			if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+			if (document.querySelectorAll(".Modal__overlay").length > (view.isInModal ? 1 : 0)) return;
+			const target = event.target as HTMLElement | null;
+			if (target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) {
+				return;
+			}
+			const encounterData = renderContext?.encounter;
+			if (!encounterData) return;
+			const board = encounterData.dmBoard as Board | undefined;
+			if (board?.custom) {
+				const average = Math.max(1, Math.round(Number(view.initiativeStats.average)) || 11);
+				const normalized = normalizeBoardState(board, gridMonsters);
+				if (!normalized.manualDC) normalized.dc = average;
+				const skip = emptyPlayerPhase(encounterData.monsters, normalized.dc);
+				if (normalized.active === skip) normalized.active = skip === "p1" ? "p2" : "p1";
+				const delta = event.key === "ArrowRight" ? 1 : -1;
+				const nextBoard = step(normalized, delta, skip);
+				event.preventDefault();
+				if (delta === 1) view.beginPhase(nextBoard);
+				else view.updateBoard(nextBoard);
+				return;
+			}
+			if (view.isSaving) return;
+			if (event.key === "ArrowRight") {
+				if (!hasValidParticipants()) return;
+				event.preventDefault();
+				changeTurn(view.advanceTurn);
+			} else if (encounterData.currentTurnId != null) {
+				event.preventDefault();
+				changeTurn(view.previousTurn);
+			}
+		};
+
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	});
+
 					name:
 						encounter.monsters.find(
 							(item) => String(item.instanceId) === String(encounter.currentTurnId),
@@ -141,7 +191,6 @@ export default function EncounterPageContent({ controller }: Props) {
 				}
 				turns={
 					<div className="EncounterView__turnBar">
-						<span title={turnLabel}>{turnLabel}</span>
 						<div className="EncounterView__turnBarActions">
 							{encounter.currentTurnId != null && (
 								<Button variant="ghost" disabled={view.isSaving} onClick={view.resetTurns}>
@@ -185,6 +234,7 @@ export default function EncounterPageContent({ controller }: Props) {
 
 						onRollAllInitiatives={board.custom ? undefined : view.rollAllInitiatives}
 						onSortByInitiative={board.custom ? undefined : view.sortByInitiative}
+						<span title={turnLabel}>{turnLabel}</span>
 						onReorder={view.handleReorderMonsters}
 						onDrop={view.handleMonstersDrop}
 						renderRow={(monster, isDragging) => (
