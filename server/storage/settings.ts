@@ -87,6 +87,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Record<str
 		autoApplyAiChanges: settings.autoApplyAiChanges !== false,
 		autoCollapseSidebar: settings.autoCollapseSidebar === true,
 		useSearchDebounce: settings.useSearchDebounce !== false,
+		syncSoundEnabled: settings.syncSoundEnabled !== false,
 	};
 }
 

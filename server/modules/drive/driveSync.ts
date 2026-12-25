@@ -9,6 +9,7 @@ import {
 } from "./libraryData.ts";
 import { renameWithRetry } from "../../storage/paths.ts";
 import { createAccountProtection } from "./accountProtection.ts";
+import { playSyncSound } from "./syncSound.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -1135,6 +1136,13 @@ async function sync(mode: Mode, options: SyncOptions = {}) {
 							? "Uploaded library"
 							: "Up to date";
 	return true;
+	try {
+		const appSettings = await storage?.readSettings?.();
+		const syncSoundEnabled = appSettings?.syncSoundEnabled !== false;
+		playSyncSound(syncSoundEnabled);
+	} catch (error) {
+		console.warn("Sync sound unavailable:", error);
+	}
 }
 async function saveLocalBackup(bytes: Buffer) {
 	if (safetyCopy) return safetyCopy(bytes);

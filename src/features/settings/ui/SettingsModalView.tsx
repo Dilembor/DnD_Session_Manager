@@ -111,6 +111,11 @@ export interface SettingsDatabaseUpdateViewProps {
 	onReloadPage: () => void;
 }
 
+export interface SettingsSoundViewProps {
+	syncSoundEnabled: boolean;
+	onSyncSoundEnabledChange: (enabled: boolean) => void;
+}
+
 export interface SettingsModalViewProps {
 	initialAi?: boolean;
 	initialDrive?: boolean;
@@ -118,6 +123,7 @@ export interface SettingsModalViewProps {
 	archiveControls?: ReactElement;
 	notification: string | null;
 	general: SettingsGeneralViewProps;
+	sound: SettingsSoundViewProps;
 	scope: SettingsScopeViewProps;
 	notes: SettingsNotesViewProps;
 	sources: SettingsSourcesViewProps;
@@ -129,7 +135,7 @@ export interface SettingsModalViewProps {
 }
 
 type SettingsAiGroupProps = Omit<SettingsAiViewProps, "autoApplyAiChanges" | "onAutoApplyAiChangesChange"> & SettingsModalCompositionSlots;
-type SettingsSection = "general" | "campaign" | "ai" | "storage" | "drive" | "backups";
+type SettingsSection = "general" | "sound" | "campaign" | "ai" | "storage" | "drive" | "backups";
 
 function LanguageFlag({ code }: { code: string }) {
 	if (code !== "uk" && code !== "en") return null;
@@ -284,12 +290,6 @@ function SettingsGeneralGroup({
 	onUseSearchDebounceChange,
 }: SettingsGeneralViewProps) {
 	const activeTheme = getThemeDefinition(currentTheme);
-	const [sounds, setSounds] = useState(getSoundPreferences);
-	function updateSounds(patch: Partial<typeof sounds>) {
-		const next = { ...sounds, ...patch };
-		setSoundPreferences(next);
-		setSounds(next);
-	}
 	return (
 		<div className="SettingsModal__group">
 			<div className="SettingsModal__sectionHeader">
@@ -346,6 +346,42 @@ function SettingsGeneralGroup({
 				</Select>
 			</div>
 
+			<CardNotesPicker showAllCardNotes={showAllCardNotes} onCardNotesChange={onCardNotesChange} />
+			<Switch
+				checked={autoCollapseSidebar}
+				onChange={onAutoCollapseSidebarChange}
+				label={lang.t("Automatically collapse the sidebar on wide screens")}
+				description={lang.t(
+					"Hover over the sidebar or use the expand button on touchscreens.",
+				)}
+			/>
+			<Switch
+				checked={useSearchDebounce}
+				onChange={onUseSearchDebounceChange}
+				label={lang.t("Use search debounce")}
+				description={lang.t(
+					"When disabled, search results update immediately while typing.",
+				)}
+			/>
+		</div>
+	);
+}
+
+function SettingsSoundGroup({
+	syncSoundEnabled,
+	onSyncSoundEnabledChange,
+}: SettingsSoundViewProps) {
+	const [sounds, setSounds] = useState(getSoundPreferences);
+	function updateSounds(patch: Partial<typeof sounds>) {
+		const next = { ...sounds, ...patch };
+		setSoundPreferences(next);
+		setSounds(next);
+	}
+	return (
+		<div className="SettingsModal__group">
+			<div className="SettingsModal__sectionHeader">
+				<h3>{lang.t("Sound")}</h3>
+			</div>
 			<Switch
 				data-sound="none"
 				checked={sounds.enabled}
@@ -367,22 +403,10 @@ function SettingsGeneralGroup({
 					}}
 				/>
 			</label>
-			<CardNotesPicker showAllCardNotes={showAllCardNotes} onCardNotesChange={onCardNotesChange} />
 			<Switch
-				checked={autoCollapseSidebar}
-				onChange={onAutoCollapseSidebarChange}
-				label={lang.t("Automatically collapse the sidebar on wide screens")}
-				description={lang.t(
-					"Hover over the sidebar or use the expand button on touchscreens.",
-				)}
-			/>
-			<Switch
-				checked={useSearchDebounce}
-				onChange={onUseSearchDebounceChange}
-				label={lang.t("Use search debounce")}
-				description={lang.t(
-					"When disabled, search results update immediately while typing.",
-				)}
+				checked={syncSoundEnabled}
+				onChange={onSyncSoundEnabledChange}
+				label={lang.t("Google Drive sync sound")}
 			/>
 		</div>
 	);
@@ -1314,6 +1338,7 @@ export default function SettingsModalView({
 	archiveControls,
 	notification,
 	general,
+	sound,
 	scope,
 	notes,
 	sources,
@@ -1335,6 +1360,7 @@ export default function SettingsModalView({
 	const helpLabel = lang.t(helpOpen ? "Hide AI settings help" : "Show AI settings help");
 	const sections: Array<{ id: SettingsSection; label: string }> = [
 		{ id: "general", label: "General" },
+		{ id: "sound", label: "Sound" },
 		{ id: "campaign", label: "Campaign" },
 		{ id: "ai", label: "AI assistant" },
 		{ id: "storage", label: "Storage & history" },
@@ -1383,6 +1409,9 @@ export default function SettingsModalView({
 				<SettingsGeneralGroup {...general} />
 				<SettingsDatabaseUpdateGroup {...databaseUpdate} />
 			</div>
+			<div hidden={activeSection !== "sound"}>
+				<SettingsSoundGroup {...sound} />
+			</div>
 			{activeSection === "drive" && driveControls?.("drive", setActiveSection)}
 			{activeSection === "backups" && (
 				<div className="SettingsModal__group SettingsModal__section">
@@ -1391,7 +1420,7 @@ export default function SettingsModalView({
 					{driveControls?.("backups", setActiveSection)}
 				</div>
 			)}
-			<div hidden={activeSection === "general" || activeSection === "drive" || activeSection === "backups"}>
+			<div hidden={activeSection === "general" || activeSection === "sound" || activeSection === "drive" || activeSection === "backups"}>
 			<SettingsScopedGroup
 				activeSection={activeSection}
 				scope={scope}

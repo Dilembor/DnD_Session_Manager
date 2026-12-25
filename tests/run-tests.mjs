@@ -55111,6 +55111,7 @@ await run(
 				autoApplyAiChanges: false,
 				autoCollapseSidebar: true,
 				useSearchDebounce: true,
+				syncSoundEnabled: true,
 			});
 
 			seedRawSettings({ theme: "dark-obsidian" });

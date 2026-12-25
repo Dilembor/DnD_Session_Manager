@@ -47,6 +47,7 @@ const UI_SETTING_KEYS = [
 	"autoCollapseSidebar",
 	"useSearchDebounce",
 	"animationMode",
+	"syncSoundEnabled",
 ] as const;
 
 export function isEditableAppTarget(target: EventTarget | null): boolean {

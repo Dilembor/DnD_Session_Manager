@@ -14,6 +14,7 @@ export interface SettingsModalUiPatch extends Record<string, unknown> {
 	autoCollapseSidebar?: boolean;
 	useSearchDebounce?: boolean;
 	animationMode?: "auto" | "enabled" | "disabled";
+	syncSoundEnabled?: boolean;
 }
 
 export interface SettingsModalRuntime {
@@ -34,6 +35,7 @@ export interface SettingsModalRuntime {
 	autoCollapseSidebar: boolean | undefined;
 	useSearchDebounce: boolean | undefined;
 	animationMode?: "auto" | "enabled" | "disabled";
+	syncSoundEnabled?: boolean;
 	setLanguage(language: string): void;
 	patchUiSettings(patch: SettingsModalUiPatch): void;
 	setCampaigns(campaigns: unknown[]): void;

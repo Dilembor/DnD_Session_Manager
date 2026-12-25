@@ -32,6 +32,7 @@ export interface UiSettingsInput extends Record<string, unknown> {
 	autoCollapseSidebar?: unknown;
 	useSearchDebounce?: unknown;
 	animationMode?: unknown;
+	syncSoundEnabled?: unknown;
 }
 
 export interface NormalizedUiSettingsPatch {
@@ -49,6 +50,7 @@ export interface NormalizedUiSettingsPatch {
 	autoCollapseSidebar?: boolean;
 	useSearchDebounce?: boolean;
 	animationMode?: "auto" | "enabled" | "disabled";
+	syncSoundEnabled?: boolean;
 }
 
 type UiSettingsField = keyof NormalizedUiSettingsPatch;
@@ -155,6 +157,7 @@ const UI_SETTINGS_FIELD_POLICIES: UiSettingsFieldPolicies = {
 	autoCollapseSidebar: (value) => value === true,
 	useSearchDebounce: normalizeEnabledByDefault,
 	animationMode: normalizeAnimationMode,
+	syncSoundEnabled: normalizeEnabledByDefault,
 };
 
 function hasOwnUiSetting(

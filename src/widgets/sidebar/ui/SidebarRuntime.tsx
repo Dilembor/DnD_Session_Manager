@@ -42,6 +42,7 @@ export interface SidebarRuntime extends Pick<
 		| "autoCollapseSidebar"
 		| "useSearchDebounce"
 		| "animationMode"
+		| "syncSoundEnabled"
 	> {
 	activeEncounterId: string | number | null;
 	activeSessionFileName: string | null;

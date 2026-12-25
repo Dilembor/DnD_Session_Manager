@@ -28,6 +28,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
 	autoApplyAiChanges: false,
 	autoCollapseSidebar: false,
 	useSearchDebounce: true,
+	syncSoundEnabled: true,
 });
 
 const jsonWriteQueues = new Map<string, Promise<unknown>>();

@@ -147,6 +147,7 @@ export function useSettingsModalController(
 	const autoApplyAiChanges = runtime.autoApplyAiChanges !== false;
 	const autoCollapseSidebar = runtime.autoCollapseSidebar === true;
 	const useSearchDebounce = runtime.useSearchDebounce !== false;
+	const syncSoundEnabled = runtime.syncSoundEnabled !== false;
 	const [aiBasePrompt, setAiBasePrompt] = useState(storedAiBasePrompt);
 	const [imagePromptBasePrompt, setImagePromptBasePrompt] = useState(
 		storedImagePromptBasePrompt,
@@ -531,6 +532,10 @@ export function useSettingsModalController(
 		runtime.patchUiSettings({ animationMode: mode });
 		patchSettings({ animationMode: mode });
 	};
+	const handleSyncSoundEnabledChange = (enabled: boolean) => {
+		runtime.patchUiSettings({ syncSoundEnabled: enabled });
+		patchSettings({ syncSoundEnabled: enabled });
+	};
 	const schedulePromptSave = useQueuedAutosave({
 		onSave: async (payload: ReturnType<typeof buildPromptSettingsPayload>, isLatest) => {
 			if (isLatest() && isMountedRef.current) setPromptStatus("saving");
@@ -884,6 +889,10 @@ export function useSettingsModalController(
 			onLanguageChange: handleLanguageChange,
 			onAutoCollapseSidebarChange: handleAutoCollapseSidebarChange,
 			onUseSearchDebounceChange: handleUseSearchDebounceChange,
+		},
+		sound: {
+			syncSoundEnabled,
+			onSyncSoundEnabledChange: handleSyncSoundEnabledChange,
 		},
 		scope: {
 			campaigns,

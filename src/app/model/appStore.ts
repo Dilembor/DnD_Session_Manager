@@ -62,6 +62,7 @@ function getInitialUiSettings(): UiSettingsState {
 		autoCollapseSidebar: false,
 		useSearchDebounce: true,
 		animationMode: "auto",
+		syncSoundEnabled: true,
 	};
 }
 

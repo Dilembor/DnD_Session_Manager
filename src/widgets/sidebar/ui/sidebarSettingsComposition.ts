@@ -33,6 +33,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 		autoCollapseSidebar,
 		useSearchDebounce,
 		animationMode,
+		syncSoundEnabled,
 	} = useSidebarRuntime();
 
 	return useMemo<SettingsModalRuntime>(
@@ -54,6 +55,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
+			syncSoundEnabled,
 			setLanguage,
 			patchUiSettings,
 			setCampaigns,
@@ -76,6 +78,7 @@ function useSidebarSettingsModalRuntime(): SettingsModalRuntime {
 			autoCollapseSidebar,
 			useSearchDebounce,
 			animationMode,
+			syncSoundEnabled,
 			setLanguage,
 			patchUiSettings,
 			setCampaigns,

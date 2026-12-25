@@ -661,6 +661,8 @@
 	"General settings": "Загальні налаштування",
 	"Interface animations": "Анімації інтерфейсу",
 	"Interface sounds": "Звуки інтерфейсу",
+	"Sound": "Звук",
+	"Google Drive sync sound": "Звук синхронізації з Google Диском",
 	"Click volume": "Гучність кліків",
 	"Automatic (adapts to power saving and OS)": "Автоматично (з урахуванням заряду та ОС)",
 	"Always enabled": "Завжди увімкнено",
