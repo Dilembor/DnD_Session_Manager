@@ -18,21 +18,21 @@
 }
 
 .EncounterBoard > .Panel__header {
-	display: flex;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
 	align-items: center;
-	justify-content: space-between;
 	gap: var(--space-3);
-	padding: 10px var(--space-3);
+	padding: 8px var(--space-3);
 	background: var(--panel);
-	min-height: 54px;
+	min-height: 48px;
 }
 
 .EncounterBoard .EncounterView__header {
 	display: flex;
 	align-items: center;
-	gap: var(--space-3);
-	flex: 0 1 auto;
-	max-width: 30%;
+	gap: var(--space-2);
+	justify-self: start;
+	max-width: 100%;
 	width: auto;
 	min-width: 0;
 	padding-right: 0;
@@ -61,8 +61,8 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 18px;
-	line-height: 24px;
+	font-size: 16px;
+	line-height: 22px;
 	font-weight: 600;
 }
 
@@ -82,12 +82,37 @@
 }
 
 .EncounterBoard .EncounterView__headerActions {
+	justify-self: end;
 	align-self: center;
 	position: relative;
 	top: auto;
 	right: auto;
 	flex-shrink: 0;
-	gap: var(--space-1-5);
+	gap: var(--space-1);
+}
+
+.EncounterBoard .EncounterView__headerActions > .Button,
+.EncounterBoard .EncounterView__headerActions .EncounterView__metricsTooltipTrigger .Button {
+	height: 30px;
+	min-height: 30px;
+	border-radius: var(--radius-md);
+}
+
+.EncounterBoard .EncounterView__headerActions .Button__ghost {
+	border-color: transparent;
+	background: transparent;
+}
+
+.EncounterBoard .EncounterView__headerActions .Button__ghost:hover:not(:disabled) {
+	background: var(--panel-2);
+	border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.EncounterBoard .EncounterView__headerActions .EncounterView__metricsTooltipTrigger .Button {
+	background: var(--panel-2);
+	border-color: color-mix(in srgb, var(--border) 70%, transparent);
+	padding: 0 10px;
+	font-variant-numeric: tabular-nums;
 }
 
 .EncounterBoard .EncounterView__headerActionsMenu {
@@ -154,6 +179,11 @@
 	font-size: 0.78125rem;
 	min-height: 28px;
 	padding: var(--space-1) var(--space-2);
+}
+
+.EncounterBoard .EncounterView__viewModeSwitch .Button__ghost:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--panel) 70%, transparent);
+	border-color: transparent;
 }
 
 .Switch.EncounterBoard__menuSwitch {
@@ -336,25 +366,73 @@
 }
 
 .EncounterBoard__tools {
-	flex: 1;
+	justify-self: center;
+	max-width: 100%;
 	min-width: 0;
 	flex-wrap: nowrap;
 }
 
 .EncounterBoard .EncounterHeader__backButton,
 .EncounterBoard__tools .EncounterBoard__turnControls button {
-	height: 32px;
-	min-height: 32px;
+	height: 30px;
+	min-height: 30px;
+	border-radius: var(--radius-md);
 	white-space: nowrap;
 }
 
 .EncounterBoard .EncounterHeader__backButton {
-	flex: 0 0 32px;
+	flex: 0 0 30px;
+	border-color: transparent;
+	background: transparent;
+}
+
+.EncounterBoard .EncounterHeader__backButton:hover:not(:disabled) {
+	background: var(--panel-2);
+	border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.EncounterBoard__tools .EncounterBoard__turnControls b {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	padding: 0 10px;
+	border-radius: var(--radius-md);
+	background: var(--panel-2);
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.EncounterBoard__tools .EncounterBoard__turnControls button:not(.EncounterBoard__active) {
+	background: transparent;
+	border-color: transparent;
+	color: var(--muted);
+}
+
+.EncounterBoard__tools .EncounterBoard__turnControls button:not(.EncounterBoard__active):hover:not(:disabled) {
+	background: var(--panel-2);
+	border-color: color-mix(in srgb, var(--border) 80%, transparent);
+	color: var(--text);
+}
+
+.EncounterBoard__tools .EncounterBoard__turnControls button.EncounterBoard__active {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--bg);
+	font-weight: 600;
+}
+
+.EncounterBoard__tools .EncounterBoard__turnControls button.EncounterBoard__active:hover:not(:disabled) {
+	filter: brightness(1.08);
 }
 
 @container encounter (max-width: 980px) {
 	.EncounterBoard > .Panel__header {
+		display: flex;
 		flex-wrap: wrap;
+		justify-content: space-between;
 		row-gap: var(--space-1);
 	}
 
@@ -366,7 +444,12 @@
 	.EncounterBoard__tools {
 		order: 1;
 		flex-basis: 100%;
+		justify-self: stretch;
 		overflow-x: auto;
+	}
+
+	.EncounterBoard__phasesRow {
+		justify-content: flex-start;
 	}
 }
 
@@ -386,6 +469,7 @@
 .EncounterBoard__phasesRow {
 	display: flex;
 	align-items: center;
+	justify-content: center;
 	gap: var(--space-2);
 	min-width: 0;
 	flex-wrap: nowrap;
@@ -400,20 +484,25 @@
 
 .EncounterBoard__divider {
 	width: 1px;
-	height: 20px;
-	background: var(--border);
+	height: 18px;
+	background: color-mix(in srgb, var(--border) 75%, transparent);
 	flex-shrink: 0;
 }
 
 .EncounterBoard__phaseStrip {
 	display: flex;
 	align-items: center;
-	gap: var(--space-1-25);
-	flex: 1 1 200px;
+	gap: 2px;
+	flex: 0 1 auto;
+	max-width: 100%;
 	min-width: 0;
+	min-height: 30px;
 	overflow-x: auto;
 	scrollbar-width: thin;
-	padding: 0;
+	padding: 2px;
+	border-radius: var(--radius-md);
+	background: var(--panel-2);
+	border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
 .EncounterBoard__phaseItem {
@@ -421,33 +510,41 @@
 	align-items: center;
 	gap: 0;
 	flex-shrink: 0;
+	height: 24px;
 	cursor: grab;
 	user-select: none;
 	touch-action: none;
-	border-radius: var(--radius-xs);
-	border: 1px solid var(--border);
-	background: var(--panel-2);
-	color: var(--text);
+	border-radius: calc(var(--radius-md) - 2px);
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--muted);
 	overflow: hidden;
-	transition: opacity var(--anim-duration-fast) var(--anim-ease-standard), background-color var(--anim-duration-fast) var(--anim-ease-standard), border-color var(--anim-duration-fast) var(--anim-ease-standard);
+	transition: opacity var(--anim-duration-fast) var(--anim-ease-standard), background-color var(--anim-duration-fast) var(--anim-ease-standard), border-color var(--anim-duration-fast) var(--anim-ease-standard), color var(--anim-duration-fast) var(--anim-ease-standard);
 }
 
 .EncounterBoard__phaseItem:hover {
-	border-color: var(--accent);
+	background: color-mix(in srgb, var(--panel) 70%, transparent);
+	border-color: transparent;
+	color: var(--text);
 }
 
 .EncounterBoard__phaseItem.is_active {
-	background: color-mix(in srgb, var(--accent) 17%, var(--panel));
-	border-color: var(--accent);
-	color: var(--accent);
+	background: var(--panel);
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+	color: var(--text-bright, var(--text));
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .EncounterBoard__line .EncounterBoard__phaseItem button {
+	display: inline-flex;
+	align-items: center;
 	border: 0;
 	border-radius: 0;
 	background: transparent;
 	color: inherit;
-	padding: var(--space-1-25) var(--space-2);
+	padding: 0 var(--space-2);
+	height: 100%;
 	font-size: 0.75rem;
 	line-height: 1.25;
 	white-space: nowrap;
@@ -470,8 +567,24 @@
 	border: 0;
 	border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 	border-radius: 0;
-	padding: var(--space-1-25) var(--space-1-5);
+	padding: 0 var(--space-1-5);
 	color: var(--muted);
+	opacity: 0.55;
+	transition: opacity var(--anim-duration-fast) var(--anim-ease-standard), color var(--anim-duration-fast) var(--anim-ease-standard), background-color var(--anim-duration-fast) var(--anim-ease-standard);
+}
+
+.EncounterBoard__phaseItem:hover .EncounterBoard__phaseLink,
+.EncounterBoard__phaseItem:hover .EncounterBoard__phaseEdit,
+.EncounterBoard__phaseItem.is_active .EncounterBoard__phaseLink,
+.EncounterBoard__phaseItem.is_active .EncounterBoard__phaseEdit,
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink:focus-visible,
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseEdit:focus-visible {
+	opacity: 1;
+}
+
+.EncounterBoard__phaseLinkTrigger {
+	display: inline-flex;
+	align-items: stretch;
 }
 
 .EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink {
@@ -575,9 +688,28 @@
 	color: var(--accent);
 }
 
-.EncounterBoard__phaseAdd {
+.EncounterBoard__line .EncounterBoard__phaseAdd {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	flex-shrink: 0;
-	min-width: 28px;
+	width: 24px;
+	height: 24px;
+	min-height: 24px;
+	min-width: 24px;
+	padding: 0;
+	line-height: 1;
+	font-size: 0.875rem;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--muted);
+	border-radius: calc(var(--radius-md) - 2px);
+}
+
+.EncounterBoard__line .EncounterBoard__phaseAdd:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--panel) 70%, transparent);
+	border-color: transparent;
+	color: var(--text);
 }
 
 .EncounterBoard__phaseUnassigned {
@@ -585,18 +717,6 @@
 	font-size: 0.75rem;
 	color: var(--muted);
 	white-space: nowrap;
-}
-
-.EncounterBoard__phaseDescription {
-	font-size: 0.75rem;
-	color: var(--muted);
-	padding: var(--space-1) var(--space-2);
-	border-radius: var(--radius-xs);
-	background: color-mix(in srgb, var(--accent) 8%, var(--panel-2));
-	border-left: 2px solid var(--accent);
-	white-space: pre-wrap;
-	max-height: 72px;
-	overflow: auto;
 }
 
 .EncounterBoard__tools label {
@@ -1625,10 +1745,18 @@ body:has(.EncounterBoard__editorModal) :is(.AiFloatingTriggerV2, .DiceCalculator
 	stroke-width: 2.5;
 }
 
-.EncounterBoard__linkSocket {
+.EncounterBoard__linkSocketAnchor {
 	position: absolute;
-	pointer-events: auto;
 	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+.EncounterBoard__linkSocketTrigger {
+	display: inline-flex;
+}
+
+.EncounterBoard__linkSocket {
+	pointer-events: auto;
 	width: 20px;
 	height: 20px;
 	padding: 0;

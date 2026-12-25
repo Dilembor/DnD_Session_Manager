@@ -9,7 +9,6 @@ import {
 	Select,
 	Switch,
 } from "../../../../shared/ui/index.js";
-import { RollDice } from "../../../../features/dice/index.js";
 import {
 	SYSTEM_PHASE_IDS,
 	activate,
@@ -24,21 +23,6 @@ import {
 import type { EncounterViewParticipant } from "../../model/contracts.ts";
 
 export type Patch = (values: Partial<Board>, delay?: number) => void;
-function Text({ text }: { text: string }) {
-	return (
-		<>
-			{text.split(/(\b(?:\d+)?d\d+(?:\s*[+-]\s*\d+)?\b)/gi).map((s, i) =>
-				i % 2 ? (
-					<RollDice key={i} formula={s.replace(/\s/g, "")}>
-						{s}
-					</RollDice>
-				) : (
-					s
-				),
-			)}
-		</>
-	);
-}
 function phaseName(p: Phase, skip: string | null) {
 	if (skip && p.id !== skip && (p.id === "p1" || p.id === "p2")) return lang.t("Players");
 	return SYSTEM_PHASE_IDS.has(p.id) ? lang.t(p.name) : p.name;
@@ -251,7 +235,6 @@ export function Phases({
 	}
 
 	const existing = edit && b.phases.some((p) => p.id === edit.p.id);
-	const current = b.phases.find((p) => p.id === b.active);
 	function insert(index: number) {
 		setEdit({ index, p: { name: "", id: crypto.randomUUID(), every: 1, start: 1 } });
 	}
@@ -365,36 +348,41 @@ export function Phases({
 								)}
 								{isCustom && (
 									<>
-										<button
-											type="button"
-											className={
-												"EncounterBoard__phaseLink" +
-												(p.tileIds?.length ? " has_links" : "") +
-												(linkingPhaseId === p.id ? " is_linking" : "")
-											}
-											data-phase-link-id={p.id}
-											disabled={!canLinkTiles}
-											aria-label={lang.t("Link phase to panel")}
-											title={lang.t("Drag to a panel to link with this phase")}
-											onPointerDown={(e) => onStartPhaseLink?.(e, p.id)}
+										<Tooltip
+											content={lang.t("Drag to a panel to link with this phase")}
+											disabled={!canLinkTiles || linkingPhaseId === p.id}
+											className="EncounterBoard__phaseLinkTrigger"
 										>
-											<svg
-												width="12"
-												height="12"
-												viewBox="0 0 12 12"
-												fill="none"
-												aria-hidden="true"
+											<button
+												type="button"
+												className={
+													"EncounterBoard__phaseLink" +
+													(p.tileIds?.length ? " has_links" : "") +
+													(linkingPhaseId === p.id ? " is_linking" : "")
+												}
+												data-phase-link-id={p.id}
+												disabled={!canLinkTiles}
+												aria-label={lang.t("Link phase to panel")}
+												onPointerDown={(e) => onStartPhaseLink?.(e, p.id)}
 											>
-												<circle cx="3" cy="9" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-												<circle cx="9" cy="3" r="1.75" fill="currentColor" />
-												<path
-													d="M4.3 7.7C5.4 6.6 5.6 5.4 7.7 4.3"
-													stroke="currentColor"
-													strokeWidth="1.4"
-													strokeLinecap="round"
-												/>
-											</svg>
-										</button>
+												<svg
+													width="12"
+													height="12"
+													viewBox="0 0 12 12"
+													fill="none"
+													aria-hidden="true"
+												>
+													<circle cx="3" cy="9" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+													<circle cx="9" cy="3" r="1.75" fill="currentColor" />
+													<path
+														d="M4.3 7.7C5.4 6.6 5.6 5.4 7.7 4.3"
+														stroke="currentColor"
+														strokeWidth="1.4"
+														strokeLinecap="round"
+													/>
+												</svg>
+											</button>
+										</Tooltip>
 										<button
 											className="EncounterBoard__phaseEdit"
 											aria-label={lang.t("Edit phase")}
@@ -425,11 +413,6 @@ export function Phases({
 					)}
 				</div>
 			</div>
-			{current?.description && (
-				<div className="EncounterBoard__phaseDescription">
-					<Text text={current.description} />
-				</div>
-			)}
 			{edit && (
 				<Modal
 					title={lang.t(existing ? "Edit phase" : "Custom phase")}
@@ -448,7 +431,6 @@ export function Phases({
 								{
 									...edit.p,
 									name: String(f.get("name")).trim(),
-									description: String(f.get("desc")),
 									start: Number(f.get("start")),
 									every: Number(f.get("every")),
 								},
@@ -465,15 +447,6 @@ export function Phases({
 								pattern=".*\S.*"
 								placeholder={lang.t("Volcano eruption")}
 								defaultValue={edit.p.name}
-							/>
-						</label>
-						<label>
-							{lang.t("Description")}
-							<Input
-								type="textarea"
-								name="desc"
-								placeholder={lang.t("DC 15 DEX · 6d6 fire")}
-								defaultValue={edit.p.description}
 							/>
 						</label>
 						<div className="EncounterBoard__fields">

@@ -57,7 +57,7 @@ const DB_IMPORT_STRATEGIES: Array<{
 	];
 
 export interface SidebarProps {
-	HistoryJournalButton: ComponentType<{ slug: null; disabled: boolean }>;
+	HistoryJournalButton: ComponentType<{ slug: null; disabled: boolean; className?: string }>;
 	campaigns: SidebarCampaign[];
 	activeCampaignId?: string | null;
 	isMobileOpen?: boolean;
@@ -600,7 +600,11 @@ export default function Sidebar({
 				<SidebarCampaignSection
 					historyActions={
 						<div className="Sidebar__historyActions" role="group" aria-label={lang.t("Application history")}>
-							<HistoryJournalButton slug={null} disabled={applicationHistory.isRestoring} />
+							<HistoryJournalButton
+								slug={null}
+								disabled={(!applicationHistory.canUndo && !applicationHistory.canRedo) || applicationHistory.isRestoring}
+								className="Sidebar__historyJournal"
+							/>
 							<Tooltip delay={1200} content={SIDEBAR_SHORTCUT_LABELS.undo}>
 								<Button
 									variant="ghost"

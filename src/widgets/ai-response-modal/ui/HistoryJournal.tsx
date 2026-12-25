@@ -9,10 +9,11 @@ import type { AiResponseModalComponent } from "../../../features/ai/ui/index.js"
 
 export function createHistoryJournalButton(cards: Omit<AiResponseModalCompositionSlots, "MonsterEditorModal">) {
 	const Modal = createAiResponseModalComponent({ ...cards, MonsterEditorModal: () => null });
-	return function HistoryJournalButton({ slug, disabled, onOpen }: {
+	return function HistoryJournalButton({ slug, disabled, onOpen, className }: {
 		slug: string | null;
 		disabled: boolean;
 		onOpen?: () => void;
+		className?: string;
 	}) {
 		const [open, setOpen] = useState(false);
 		return (
@@ -21,6 +22,7 @@ export function createHistoryJournalButton(cards: Omit<AiResponseModalCompositio
 					variant="ghost"
 					size={Button.SIZES.SMALL}
 					icon="history"
+					className={className}
 					title={lang.t("Change log")}
 					aria-label={lang.t("Change log")}
 					disabled={disabled || slug === ""}

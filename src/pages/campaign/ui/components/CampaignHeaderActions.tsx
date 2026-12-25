@@ -76,7 +76,7 @@ export default function CampaignHeaderActions({
 				</Button>
 			</Tooltip>
 			<div className="CampaignHeaderActions__history" role="group" aria-label={lang.t("Campaign history")}>
-			<HistoryJournalButton slug={slug} disabled={disabled} />
+			<HistoryJournalButton slug={slug} disabled={(!canUndo && !canRedo) || disabled} />
 			<UndoRedoButtons
 				canRedo={canRedo}
 				canUndo={canUndo}

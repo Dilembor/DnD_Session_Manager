@@ -74,7 +74,7 @@ export default function SessionHeaderActions({
 				<div className="SessionHeaderActions__history" role="group" aria-label={lang.t("Campaign history")}>
 				<HistoryJournalButton
 					slug={campaignSlug}
-					disabled={isSaving || isHistoryRestoring}
+					disabled={(!canUndo && !canRedo) || isSaving || isHistoryRestoring}
 					onOpen={isOpen ? onToggle : undefined}
 				/>
 				<UndoRedoButtons

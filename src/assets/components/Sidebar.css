@@ -508,6 +508,10 @@
         height: 15px;
     }
 
+    :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__historyActions > :is(.Sidebar__historyJournal, .Tooltip__trigger:has(.Sidebar__historyJournal)) {
+        display: none;
+    }
+
     :where(.App[data-compact-sidebar]) .Sidebar:not(.Sidebar__hovered) .Sidebar__sectionTitle {
         justify-content: center;
         border-bottom: 0;

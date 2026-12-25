@@ -1,5 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { lang } from "../../../../shared/lib/index.js";
+import { Tooltip } from "../../../../shared/ui/index.js";
 import { buildSmoothConnectorPath } from "../../model/phaseTileLinkGeometry.ts";
 import type {
 	PhaseTileLinksGeometry,
@@ -96,33 +97,42 @@ export function PhaseTileLinksOverlay({
 			{connections
 				.filter((c) => !c.dimmed)
 				.map((c) => (
-					<button
+					<div
 						key={`socket:${c.key}`}
-						type="button"
-						className={
-							"EncounterBoard__linkSocket" +
-							(c.dragging ? " is_dragging" : "") +
-							(c.detaching ? " is_detaching" : "")
-						}
+						className="EncounterBoard__linkSocketAnchor"
 						style={{ left: c.x2, top: c.y2 }}
-						aria-label={lang.t("Disconnect from phase {name}", { name: c.phaseName })}
-						title={lang.t("Click or drag away to unlink from {name}", { name: c.phaseName })}
-						onPointerDown={(e) => onSocketPointerDown(e, c.phaseId, c.tileId)}
-						onClick={(e) => {
-							if (e.detail === 0) onSocketKeyboardUnlink(c.phaseId, c.tileId);
-						}}
-						onPointerEnter={() =>
-							onSocketHoverChange({ phaseId: c.phaseId, tileId: c.tileId })
-						}
-						onPointerLeave={() => onSocketHoverChange(null)}
-						onFocus={() => onSocketFocusChange({ phaseId: c.phaseId, tileId: c.tileId })}
-						onBlur={() => onSocketFocusChange(null)}
 					>
-						<span className="EncounterBoard__linkSocketDot" aria-hidden="true" />
-						<span className="EncounterBoard__linkSocketClose" aria-hidden="true">
-							×
-						</span>
-					</button>
+						<Tooltip
+							content={lang.t("Click or drag away to unlink from {name}", { name: c.phaseName })}
+							disabled={Boolean(c.dragging)}
+							className="EncounterBoard__linkSocketTrigger"
+						>
+							<button
+								type="button"
+								className={
+									"EncounterBoard__linkSocket" +
+									(c.dragging ? " is_dragging" : "") +
+									(c.detaching ? " is_detaching" : "")
+								}
+								aria-label={lang.t("Disconnect from phase {name}", { name: c.phaseName })}
+								onPointerDown={(e) => onSocketPointerDown(e, c.phaseId, c.tileId)}
+								onClick={(e) => {
+									if (e.detail === 0) onSocketKeyboardUnlink(c.phaseId, c.tileId);
+								}}
+								onPointerEnter={() =>
+									onSocketHoverChange({ phaseId: c.phaseId, tileId: c.tileId })
+								}
+								onPointerLeave={() => onSocketHoverChange(null)}
+								onFocus={() => onSocketFocusChange({ phaseId: c.phaseId, tileId: c.tileId })}
+								onBlur={() => onSocketFocusChange(null)}
+							>
+								<span className="EncounterBoard__linkSocketDot" aria-hidden="true" />
+								<span className="EncounterBoard__linkSocketClose" aria-hidden="true">
+									×
+								</span>
+							</button>
+						</Tooltip>
+					</div>
 				))}
 		</div>
 	);
