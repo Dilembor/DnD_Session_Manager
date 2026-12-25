@@ -11,10 +11,12 @@ import {
 
 import {
 	Button,
+	Modal,
 	Panel,
 	SectionTabs,
 	usePointerDownOutsideDismissal,
 } from "../../../shared/ui/index.js";
+import { LoadEncounterTemplateModalContent } from "../../../features/encounter-editor/ui/index.js";
 import { useSimplifiedNotesEnabled } from "../../../features/notes/ui/index.js";
 import { EntityMoveDialog } from "../../../features/campaign-entity/ui/index.js";
 import SessionHeader from "./components/SessionHeader.tsx";
@@ -179,6 +181,10 @@ function SessionView() {
 		useSessionPageRuntime();
 	const view = useSessionView();
 	const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+	const [catalogSceneTarget, setCatalogSceneTarget] = useState<{
+		scene: SessionScene;
+		openInNewTab: boolean;
+	} | null>(null);
 	const [createdEntity, setCreatedEntity] = useState<{ type: "npc" | "locations"; id: string | number; campaign: string; session: string | null } | null>(null);
 	const [moveTarget, setMoveTarget] = useState<{ type: "npc" | "locations"; entity: SessionPageEntity } | null>(null);
 	const [isHeaderActionsOpen, setIsHeaderActionsOpen] = useState(false);
@@ -714,6 +720,12 @@ function SessionView() {
 								simplifiedNotesEnabled={simplifiedNotesEnabled}
 								onRemove={view.removeScene}
 								onOpenEncounter={view.handleOpenEncounter}
+								onCreateEncounterFromCatalog={(targetScene, event) =>
+									setCatalogSceneTarget({
+										scene: targetScene,
+										openInNewTab: shouldOpenInNewTabFromEvent(event),
+									})
+								}
 								onImageChange={(sceneId, imageUrl) =>
 									view.updateScene(sceneId, "imageUrl", imageUrl, true)
 								}
@@ -761,6 +773,29 @@ function SessionView() {
 						view.moveCampaignEntityToSession(type, entity)
 					}
 				/>
+				{catalogSceneTarget && (
+					<Modal
+						type="confirm"
+						className="EncounterCatalogModal__card EncounterCatalogModal__card_load"
+						title={lang.t("Create encounter from catalog")}
+						showFooter={false}
+						onConfirm={() => {}}
+						onCancel={() => setCatalogSceneTarget(null)}
+					>
+						<LoadEncounterTemplateModalContent
+							mode="create"
+							onCancel={() => setCatalogSceneTarget(null)}
+							onConfirm={async (selection) => {
+								await view.handleCreateEncounterFromCatalog(
+									catalogSceneTarget.scene,
+									selection,
+									catalogSceneTarget.openInNewTab,
+								);
+								setCatalogSceneTarget(null);
+							}}
+						/>
+					</Modal>
+				)}
 				{moveTarget && <EntityMoveDialog campaignSlug={view.campaignSlug} currentSession={session.fileName} entityName={String(moveTarget.entity.name || [moveTarget.entity.firstName, moveTarget.entity.lastName].filter(Boolean).join(" ") || lang.t("Untitled"))} onCancel={() => setMoveTarget(null)} onMove={(destination) => view.transferSessionEntity(moveTarget.type, moveTarget.entity.id, destination)} />}
 				<SessionFloatingActions
 					progress={view.progress}

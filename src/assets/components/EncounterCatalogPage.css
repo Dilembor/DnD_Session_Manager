@@ -1,0 +1,280 @@
+.EncounterCatalogPage {
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.EncounterCatalogPage__embedded {
+	border: none;
+	box-shadow: none;
+	background: transparent;
+	border-radius: 0;
+}
+
+.EncounterCatalogPage__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	flex-wrap: wrap;
+}
+
+.EncounterCatalogPage__titleGroup {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+}
+
+.EncounterCatalogPage__titleGroup h2 {
+	margin: 0;
+}
+
+.EncounterCatalogPage__count {
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+
+.EncounterCatalogPage__headerActions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+}
+
+.EncounterCatalogPage__headerActions .Button {
+	white-space: nowrap;
+	flex-shrink: 0;
+	width: auto;
+}
+
+.EncounterCatalogPage__body {
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	min-height: 0;
+}
+
+.EncounterCatalogPage__toolbar {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2-5);
+	flex-shrink: 0;
+}
+
+.EncounterCatalogPage__topBar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	flex-wrap: wrap;
+}
+
+.EncounterCatalogPage__searchGroup {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 1 1 280px;
+	max-width: 480px;
+}
+
+.EncounterCatalogPage__search {
+	flex: 1 1 auto;
+	width: 100%;
+	max-width: 480px;
+}
+
+.EncounterCatalogPage__countBadge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 24px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 999px;
+	font-size: 0.78rem;
+	font-weight: 600;
+	color: var(--muted);
+	background: color-mix(in srgb, var(--panel-2), transparent 15%);
+	border: 1px solid var(--border);
+}
+
+.EncounterCatalogPage__tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+}
+
+.EncounterCatalogPage__tagPill {
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--muted);
+	border-radius: 999px;
+	padding: 3px 12px;
+	font-size: 0.82rem;
+	cursor: pointer;
+	transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.EncounterCatalogPage__tagPill:hover {
+	color: var(--text-bright);
+	border-color: color-mix(in srgb, var(--accent), transparent 40%);
+}
+
+.EncounterCatalogPage__tagPill.is_active {
+	color: var(--accent);
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent), transparent 88%);
+}
+
+.EncounterCatalogPage__grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+	gap: var(--space-3);
+	align-content: start;
+}
+
+.EncounterCatalogPage__card {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--panel-2);
+	padding: var(--space-3-5, 14px) var(--space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	cursor: pointer;
+	transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.EncounterCatalogPage__card:hover {
+	border-color: color-mix(in srgb, var(--accent), transparent 35%);
+	transform: translateY(-1px);
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+
+.EncounterCatalogPage__cardHeader {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.EncounterCatalogPage__cardTitle {
+	margin: 0;
+	font-size: 1.02rem;
+	font-weight: 600;
+	color: var(--text-bright);
+}
+
+.EncounterCatalogPage__cardCount {
+	font-size: 0.76rem;
+	font-weight: 600;
+	color: var(--muted);
+	white-space: nowrap;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--bg);
+	border: 1px solid color-mix(in srgb, var(--border), transparent 20%);
+}
+
+.EncounterCatalogPage__cardDesc {
+	margin: 0;
+	font-size: 0.88rem;
+	color: var(--muted);
+	line-height: 1.45;
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.EncounterCatalogPage__cardMonsters {
+	font-size: 0.82rem;
+	color: var(--text);
+	opacity: 0.9;
+}
+
+.EncounterCatalogPage__cardFooter {
+	margin-top: auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-top: var(--space-2);
+	border-top: 1px solid color-mix(in srgb, var(--border), transparent 45%);
+}
+
+.EncounterCatalogPage__cardActions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.EncounterCatalogPage__tagChip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 0.74rem;
+	border: 1px solid color-mix(in srgb, var(--border), transparent 15%);
+	background: var(--bg);
+	color: var(--muted);
+}
+
+.EncounterCatalogPage__empty {
+	flex: 1 1 auto;
+	min-height: 280px;
+	padding: var(--space-8, 32px) var(--space-4);
+	border: 1px dashed color-mix(in srgb, var(--border), transparent 10%);
+	border-radius: var(--radius-lg, var(--radius-md));
+	background: color-mix(in srgb, var(--bg), transparent 35%);
+	text-align: center;
+	color: var(--muted);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	gap: var(--space-2-5);
+}
+
+.EncounterCatalogPage__emptyIcon {
+	width: 64px;
+	height: 64px;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent), transparent 88%);
+	border: 1px solid color-mix(in srgb, var(--accent), transparent 65%);
+	margin-bottom: var(--space-1);
+}
+
+.EncounterCatalogPage__emptyTitle {
+	font-size: 1.08rem;
+	font-weight: 600;
+	color: var(--text-bright);
+}
+
+.EncounterCatalogPage__emptyHint {
+	margin: 0;
+	max-width: 440px;
+	font-size: 0.9rem;
+	line-height: 1.5;
+	color: var(--muted);
+}
+
+.EncounterCatalogPage__emptyActions {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	margin-top: var(--space-2);
+}
+
+.EncounterCatalogPage__emptyActions .Button {
+	white-space: nowrap;
+	width: auto;
+}

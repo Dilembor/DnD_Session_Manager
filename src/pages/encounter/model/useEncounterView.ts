@@ -29,10 +29,13 @@ import {
 const api = { ...campaignApi, ...sessionApi, ...bestiaryApi };
 import { lang } from "../../../shared/lib/index.js";
 import {
+	applyEncounterTemplateToEncounter,
 	createLinkedEncounterMonster,
+	encounterTemplateApi,
 	ensureEncounterMonsterId,
 	getMonsterHpFormula,
 	isEncounterCharacterParticipant,
+	type EncounterTemplateRecord,
 } from "../../../entities/encounter/index.js";
 import {
 	isHistoryShortcutEvent,
@@ -114,7 +117,10 @@ export default function useEncounterView(): EncounterViewModel {
 		activeCampaign: campaign,
 		activeEncounterId,
 		activeSessionFileName,
+		catalogTemplateId,
+		inModal = false,
 		diceRolledResult,
+		navigateToCatalog,
 		navigateToSession,
 		requestCampaignReload,
 		requestConfirmation,
@@ -128,13 +134,28 @@ export default function useEncounterView(): EncounterViewModel {
 	} = useEncounterPageRuntime();
 	const sessionId = activeSessionFileName || "";
 	const encounterId = activeEncounterId ?? "";
-	const scratch = campaign.slug === "" && encounterId === "dm-screen";
+	const catalog = Boolean(catalogTemplateId);
+	const scratch = !catalog && campaign.slug === "" && encounterId === "dm-screen";
 	const draftKey = "dm.scratch";
 	const past = useRef<EncounterViewState[]>([]),
 		future = useRef<EncounterViewState[]>([]);
 	const handleBack = useCallback(
-		() => (scratch ? location.assign("/") : navigateToSession(campaign.slug, sessionId)),
-		[campaign.slug, navigateToSession, sessionId, scratch],
+		() => {
+			if (catalog) {
+				navigateToCatalog?.();
+				return;
+			}
+			if (scratch) {
+				if (inModal && navigateToCatalog) {
+					navigateToCatalog();
+					return;
+				}
+				location.assign("/");
+				return;
+			}
+			navigateToSession(campaign.slug, sessionId);
+		},
+		[campaign.slug, catalog, inModal, navigateToCatalog, navigateToSession, sessionId, scratch],
 	);
 	const [storedEncounter, setEncounter] = useState<EncounterViewState | null>(null);
 	const [showBestiary, setShowBestiary] = useState(false);
@@ -163,6 +184,11 @@ export default function useEncounterView(): EncounterViewModel {
 	const encounterLoadRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const reorderStartRef = useRef<EncounterViewState | null>(null);
 	const pendingTurnRef = useRef<{ before: EncounterViewState; after: EncounterViewState } | null>(null);
+	const catalogSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const catalogPendingRef = useRef<EncounterViewState | null>(null);
+	const catalogSaveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+	const catalogQueuedCountRef = useRef(0);
+	const [catalogIsSaving, setCatalogIsSaving] = useState(false);
 	const encounterMountedRef = useRef(true);
 	useEffect(() => {
 		encounterMountedRef.current = true;
@@ -196,9 +222,9 @@ export default function useEncounterView(): EncounterViewModel {
 		setNotification(lang.t("Encounter changes could not be saved."));
 	}, [showMessage]);
 	const {
-		flush: flushEncounterSave,
-		hasPendingSave,
-		isSaving,
+		flush: flushSessionEncounterSave,
+		hasPendingSave: hasPendingSessionSave,
+		isSaving: sessionIsSaving,
 		scheduleSave: saveSessionEncounter,
 	} = useEncounterPersistence({
 		campaignSlug: campaign.slug,
@@ -207,6 +233,73 @@ export default function useEncounterView(): EncounterViewModel {
 		onSaved: handleEncounterSaved,
 		onError: reportEncounterSaveError,
 	});
+	const flushCatalogSave = useCallback(
+		async ({ updateUi = true }: { updateUi?: boolean } = {}) => {
+			if (!catalogTemplateId) return;
+			if (catalogSaveTimeoutRef.current) {
+				clearTimeout(catalogSaveTimeoutRef.current);
+				catalogSaveTimeoutRef.current = null;
+			}
+			const pending = catalogPendingRef.current;
+			catalogPendingRef.current = null;
+			if (!pending) {
+				await catalogSaveQueueRef.current;
+				return;
+			}
+			catalogQueuedCountRef.current += 1;
+			if (updateUi) setCatalogIsSaving(true);
+			const job = catalogSaveQueueRef.current.then(async () => {
+				try {
+					await encounterTemplateApi.update(catalogTemplateId, {
+						name: pending.name,
+						description: typeof pending.description === "string" ? pending.description : "",
+						tags: Array.isArray(pending.tags) ? pending.tags : [],
+						monsters: (pending.monsters || []).map(compactBestiaryParticipant),
+						dmBoard: pending.dmBoard
+							? (pending.dmBoard as Record<string, unknown>)
+							: null,
+					});
+					if (catalogQueuedCountRef.current <= 1 && !catalogPendingRef.current && encounterMountedRef.current) {
+						setSaveFailed(false);
+					}
+				} catch (err) {
+					console.error("Failed to save encounter template", err);
+					if (encounterMountedRef.current) {
+						setSaveFailed(true);
+						setNotification(lang.t("Encounter changes could not be saved."));
+					} else {
+						showMessage({
+							title: lang.t("Error"),
+							message: lang.t("Encounter changes could not be saved after leaving. Reopen the encounter and enter them again."),
+						});
+					}
+				} finally {
+					catalogQueuedCountRef.current -= 1;
+					if (updateUi && catalogQueuedCountRef.current === 0 && !catalogPendingRef.current && encounterMountedRef.current) {
+						setCatalogIsSaving(false);
+					}
+				}
+			});
+			catalogSaveQueueRef.current = job.catch(() => null);
+			await job;
+		},
+		[catalogTemplateId, showMessage],
+	);
+	useEffect(() => {
+		if (!catalog) return;
+		return () => {
+			void flushCatalogSave({ updateUi: false });
+		};
+	}, [catalog, flushCatalogSave]);
+	const hasPendingSave = useCallback(
+		() =>
+			catalog
+				? Boolean(catalogSaveTimeoutRef.current || catalogPendingRef.current || catalogQueuedCountRef.current)
+				: hasPendingSessionSave(),
+		[catalog, hasPendingSessionSave],
+	);
+	const isSaving = catalog ? catalogIsSaving : sessionIsSaving;
+	const flushEncounterSave = flushSessionEncounterSave;
 
 	useEffect(() => {
 		encounterRef.current = encounter;
@@ -217,6 +310,7 @@ export default function useEncounterView(): EncounterViewModel {
 	}, [encounter, setActiveEncounter]);
 
 	useEffect(() => {
+		if (inModal) return;
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (document.querySelector(".Modal__overlay") || (e.key === "Escape" && document.querySelector(".EncounterBoard__focus"))) return;
 			executeEncounterNavigationAction(
@@ -230,10 +324,51 @@ export default function useEncounterView(): EncounterViewModel {
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [showBestiary, handleBack, closeBestiary]);
+	}, [showBestiary, handleBack, closeBestiary, inModal]);
 
 	const loadEncounter = useCallback(
 		async ({ retries = 3 } = {}) => {
+			if (catalog && catalogTemplateId) {
+				const requestId = ++encounterLoadRequestRef.current;
+				const isCurrentRequest = () => encounterLoadRequestRef.current === requestId;
+				try {
+					const template = await encounterTemplateApi.get(catalogTemplateId);
+					if (!isCurrentRequest()) return;
+					if (!template) {
+						showMessage({
+							title: lang.t("Error"),
+							message: lang.t("Encounter not found or data is still updating."),
+						});
+						handleBack();
+						return;
+					}
+					const loaded: EncounterViewState = {
+						id: template.id,
+						name: template.name,
+						description: template.description || "",
+						tags: Array.isArray(template.tags) ? template.tags : [],
+						monsters: (Array.isArray(template.monsters) ? template.monsters : []) as EncounterViewParticipant[],
+						...(template.dmBoard ? { dmBoard: template.dmBoard } : {}),
+					};
+					setEncounter(loaded);
+					setSelectedInstance((current) =>
+						getSelectedEncounterParticipant(
+							loaded,
+							current?.instanceId,
+							loaded.monsters[0]?.instanceId,
+						),
+					);
+				} catch (err) {
+					if (!isCurrentRequest()) return;
+					console.error("Failed to load encounter template", err);
+					showMessage({
+						title: lang.t("Error"),
+						message: lang.t("Encounter not found or data is still updating."),
+					});
+					handleBack();
+				}
+				return;
+			}
 			if (scratch) {
 				const blank = { id: "dm-screen", name: "DM Screen", monsters: [] };
 				try {
@@ -294,6 +429,8 @@ export default function useEncounterView(): EncounterViewModel {
 		},
 		[
 			campaign.slug,
+			catalog,
+			catalogTemplateId,
 			encounterId,
 			scratch,
 			handleBack,
@@ -315,6 +452,18 @@ export default function useEncounterView(): EncounterViewModel {
 	}, [loadEncounter]);
 
 	useEffect(() => {
+		if (catalog) {
+			if (
+				syncEvent?.version &&
+				!hasPendingSave() &&
+				(syncEvent.resource === "encounter-templates" ||
+					syncEvent.resource === "import" ||
+					syncEvent.resource === "ai")
+			) {
+				void loadEncounter();
+			}
+			return;
+		}
 		if (
 			shouldReloadEncounterFromSync(
 				syncEvent,
@@ -325,7 +474,7 @@ export default function useEncounterView(): EncounterViewModel {
 		) {
 			loadEncounter();
 		}
-	}, [campaign.slug, hasPendingSave, loadEncounter, sessionId, syncEvent]);
+	}, [campaign.slug, catalog, hasPendingSave, loadEncounter, sessionId, syncEvent]);
 
 	const beforeHistoryRestore = useCallback(async () => {
 		await flushEncounterSave({ throwOnError: true });
@@ -379,11 +528,44 @@ export default function useEncounterView(): EncounterViewModel {
 		syncVersion: syncEvent?.version,
 	});
 
+	const saveCatalogEncounter = useCallback(
+		(next: EncounterEditorState, delay = 0) => {
+			if (!catalogTemplateId) return;
+			const nextState = next as EncounterViewState;
+			const prev = encounterRef.current;
+			if (prev && prev !== nextState) {
+				past.current.push(cloneEncounterSnapshot(prev));
+				if (past.current.length > 40) past.current.shift();
+				future.current = [];
+			}
+			catalogPendingRef.current = nextState;
+			if (catalogSaveTimeoutRef.current) {
+				clearTimeout(catalogSaveTimeoutRef.current);
+				catalogSaveTimeoutRef.current = null;
+			}
+			setCatalogIsSaving(true);
+			if (delay > 0) {
+				catalogSaveTimeoutRef.current = setTimeout(() => void flushCatalogSave(), delay);
+				return;
+			}
+			void flushCatalogSave();
+		},
+		[catalogTemplateId, flushCatalogSave],
+	);
 	const restoreDraft = useCallback((undo: boolean) => {
 		const source = undo ? past.current : future.current;
 		const target = undo ? future.current : past.current;
 		const prev = source.at(-1);
 		if (!prev) return;
+		if (catalog) {
+			source.pop();
+			if (encounterRef.current) target.push(cloneEncounterSnapshot(encounterRef.current));
+			setEncounter(prev);
+			catalogPendingRef.current = prev;
+			setCatalogIsSaving(true);
+			void flushCatalogSave();
+			return;
+		}
 		try {
 			localStorage.setItem(draftKey, JSON.stringify(prev));
 		} catch {
@@ -394,16 +576,16 @@ export default function useEncounterView(): EncounterViewModel {
 		if (encounterRef.current) target.push(encounterRef.current);
 		setSaveFailed(false);
 		setEncounter(prev);
-	}, []);
-	const canUndo = scratch ? !!past.current.length : sessionUndo,
-		canRedo = scratch ? !!future.current.length : sessionRedo;
+	}, [catalog, flushCatalogSave]);
+	const canUndo = scratch || catalog ? !!past.current.length : sessionUndo,
+		canRedo = scratch || catalog ? !!future.current.length : sessionRedo;
 	const handleUndo = useCallback(
-		() => (scratch ? restoreDraft(true) : undoSession()),
-		[scratch, restoreDraft, undoSession],
+		() => (scratch || catalog ? restoreDraft(true) : undoSession()),
+		[scratch, catalog, restoreDraft, undoSession],
 	);
 	const handleRedo = useCallback(
-		() => (scratch ? restoreDraft(false) : redoSession()),
-		[scratch, restoreDraft, redoSession],
+		() => (scratch || catalog ? restoreDraft(false) : redoSession()),
+		[scratch, catalog, restoreDraft, redoSession],
 	);
 	const syncSelectedInstance = useCallback(
 		(nextEncounter: EncounterViewState | null, preferredId: string | null = null) => {
@@ -420,6 +602,7 @@ export default function useEncounterView(): EncounterViewModel {
 
 	const saveEncounterState = useCallback<typeof saveSessionEncounter>(
 		(next, delay) => {
+			if (catalog) return saveCatalogEncounter(next, delay);
 			if (!scratch) return saveSessionEncounter(next, delay);
 			try {
 				const old = JSON.parse(localStorage.getItem(draftKey) || "null") ?? {
@@ -438,7 +621,7 @@ export default function useEncounterView(): EncounterViewModel {
 				setSaveFailed(true);
 			}
 		},
-		[scratch, saveSessionEncounter],
+		[catalog, saveCatalogEncounter, scratch, saveSessionEncounter],
 	);
 	const applyEncounterUpdate = useCallback(
 		(
@@ -645,7 +828,7 @@ export default function useEncounterView(): EncounterViewModel {
 
 	useEffect(() => {
 		const handleHistoryShortcuts = (e: KeyboardEvent) => {
-			if (document.querySelector(".Modal__overlay")) return;
+			if (document.querySelectorAll(".Modal__overlay").length > (inModal ? 1 : 0)) return;
 			executeEncounterHistoryAction(
 				getEncounterHistoryAction(getEncounterKeyboardInput(e, showBestiary)),
 				{
@@ -658,7 +841,7 @@ export default function useEncounterView(): EncounterViewModel {
 
 		window.addEventListener("keydown", handleHistoryShortcuts);
 		return () => window.removeEventListener("keydown", handleHistoryShortcuts);
-	}, [handleUndo, handleRedo, showBestiary]);
+	}, [handleUndo, handleRedo, showBestiary, inModal]);
 
 	const handleAiUpdate = useCallback(
 		(updatedSession: EncounterViewSession | null) => {
@@ -1101,8 +1284,51 @@ export default function useEncounterView(): EncounterViewModel {
 		[saveEncounterState],
 	);
 
+	const updateCatalogMetadata = useCallback(
+		(patch: { name: string; description: string; tags: string[] }) => {
+			const current = encounterRef.current;
+			if (!current || !catalog) return;
+			applyEncounterUpdate({
+				...current,
+				name: patch.name,
+				description: patch.description,
+				tags: patch.tags,
+			});
+		},
+		[applyEncounterUpdate, catalog],
+	);
+
+	const applyCatalogTemplate = useCallback(
+		(
+			template: EncounterTemplateRecord,
+			options: { mode: "replace" | "hydrate"; updateName?: boolean },
+		) => {
+			const current = encounterRef.current;
+			if (!current) return;
+			const next = applyEncounterTemplateToEncounter(current, template, {
+				mode: options.mode,
+				updateName: options.updateName,
+				preservePlayers: true,
+			});
+			applyEncounterUpdate(next, {
+				preferredId: next.monsters[0]?.instanceId ?? null,
+			});
+			setNotification(
+				options.mode === "hydrate"
+					? lang.t("Monsters added from catalog.")
+					: lang.t("Encounter loaded from catalog."),
+			);
+		},
+		[applyEncounterUpdate],
+	);
+
 	return {
 		encounter,
+		isCatalogMode: catalog,
+		isStandaloneMode: scratch,
+		isInModal: Boolean(inModal),
+		updateCatalogMetadata,
+		applyCatalogTemplate,
 		canUndo,
 		canRedo,
 		isHistoryRestoring,

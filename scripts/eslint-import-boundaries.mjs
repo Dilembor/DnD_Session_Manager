@@ -35,6 +35,7 @@ export const FSD_SLICE_NAMES = Object.freeze({
 	pages: Object.freeze([
 		"campaign",
 		"encounter",
+		"encounter-catalog",
 		"session",
 	]),
 	widgets: Object.freeze([

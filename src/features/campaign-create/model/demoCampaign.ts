@@ -234,6 +234,14 @@ const BURNING_HANDS_SPELL: Record<string, unknown> = {
 	classes: ["Sorcerer", "Wizard"],
 };
 
+const COVER_RULE: Record<string, unknown> = {
+	name: "Cover",
+	ruleType: "C",
+	entries: [
+		"Cover provides a degree of protection to a target behind it. There are three degrees of cover, each of which provides a different benefit to a target: Half Cover (+2 bonus to AC and Dexterity saving throws), Three-Quarters Cover (+5 bonus to AC and Dexterity {@variantrule Saving Throw|XPHB|saving throws}), and Total Cover (can't be targeted directly). If behind more than one degree of cover, a target benefits only from the most protective degree.",
+	],
+};
+
 function buildGoblinShamanParticipant(
 	name: string,
 	instanceId: string,
@@ -345,6 +353,9 @@ export function buildDemoCampaignBundle({
 
 	const encounterId = createId();
 	const shamanInstanceId = instanceId(6);
+	const volleyPhaseId = createId();
+	const coverTileId = createId();
+	const noteTileId = createId();
 	const encounter = {
 		id: encounterId,
 		name: content.encounter.name,
@@ -365,13 +376,21 @@ export function buildDemoCampaignBundle({
 		dmBoard: {
 			cols: 4,
 			rows: 2,
-			custom: false,
+			custom: true,
 			dc: 11,
 			round: 1,
 			active: "p1",
 			phases: [
 				{ id: "p1", name: "Players I" },
 				{ id: "dm", name: "DM Phase" },
+				{
+					id: volleyPhaseId,
+					name: content.encounter.phase.name,
+					description: content.encounter.phase.description,
+					start: 1,
+					every: 2,
+					tileIds: [coverTileId, noteTileId],
+				},
 				{ id: "p2", name: "Players II" },
 			],
 			tiles: [
@@ -420,6 +439,27 @@ export function buildDemoCampaignBundle({
 					w: 1,
 					h: 1,
 					data: BURNING_HANDS_SPELL,
+				},
+				{
+					id: coverTileId,
+					kind: "variantrules",
+					name: content.encounter.ruleTileTitle,
+					x: 2,
+					y: 1,
+					w: 1,
+					h: 1,
+					data: COVER_RULE,
+				},
+				{
+					id: noteTileId,
+					kind: "notes",
+					name: content.encounter.noteTile.title,
+					title: content.encounter.noteTile.title,
+					text: content.encounter.noteTile.text,
+					x: 3,
+					y: 1,
+					w: 1,
+					h: 1,
 				},
 			],
 			hidden: [],

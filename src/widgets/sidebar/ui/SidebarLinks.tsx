@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import type { MouseEvent, ReactNode } from "react";
 
 import { lang } from "../../../shared/lib/index.js";
@@ -39,6 +39,8 @@ function SidebarLink({
 interface SidebarLinksProps {
 	onOpenGallery: () => void;
 	isGalleryActive: boolean;
+	onOpenDmScreen?: () => void;
+	isDmScreenActive?: boolean;
 	onOpenBestiary: () => void;
 	onOpenSpells: () => void;
 	onOpenRulesReference: () => void;
@@ -47,11 +49,19 @@ interface SidebarLinksProps {
 export default function SidebarLinks({
 	onOpenGallery,
 	isGalleryActive,
+	onOpenDmScreen,
+	isDmScreenActive = false,
 	onOpenBestiary,
 	onOpenSpells,
 	onOpenRulesReference,
 }: SidebarLinksProps) {
 	const navigate = useNavigate();
+	const { pathname } = useLocation();
+	const isDmScreenLinkActive =
+		isDmScreenActive ||
+		pathname === "/dm-screen" ||
+		pathname === "/encounters" ||
+		pathname.startsWith("/encounters/");
 	return (
 		<div className="Sidebar__links">
 			<h2 className="Sidebar__sectionTitle">
@@ -82,7 +92,14 @@ export default function SidebarLinks({
 				active={isGalleryActive}
 				onClick={onOpenGallery}
 			/>
-			<SidebarLink icon="swords" label={lang.t("DM Screen")} onClick={() => navigate("/dm-screen")} />
+			<SidebarLink
+				icon="swords"
+				label={lang.t("DM Screen")}
+				shortcut={SIDEBAR_SHORTCUT_LABELS.dmScreen}
+				href={onOpenDmScreen ? "#" : "/encounters"}
+				active={isDmScreenLinkActive}
+				onClick={() => (onOpenDmScreen ? onOpenDmScreen() : navigate("/encounters"))}
+			/>
 		</div>
 	);
 }

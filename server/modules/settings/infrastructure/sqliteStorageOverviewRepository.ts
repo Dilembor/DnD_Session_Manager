@@ -224,6 +224,9 @@ export function createSqliteStorageOverviewRepository(storage: SqliteStorage) {
 		for (const row of db.all<{ source: string; name: string }>(`SELECT source, name FROM favorites`)) {
 			appDataBytes += utf8Bytes(row.source) + utf8Bytes(row.name);
 		}
+		for (const row of db.all<{ data_json: string }>(`SELECT data_json FROM encounter_templates`)) {
+			appDataBytes += utf8Bytes(row.data_json);
+		}
 		for (const row of db.all<{ key: string; value_json: string }>(`SELECT key, value_json FROM schema_meta`)) {
 			appDataBytes += utf8Bytes(row.key) + utf8Bytes(row.value_json);
 		}

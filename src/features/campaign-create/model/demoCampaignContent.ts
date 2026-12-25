@@ -49,6 +49,15 @@ export interface DemoCampaignContent {
 		goblinBossName: string;
 		shamanName: string;
 		heroNames: [string, string];
+		phase: {
+			name: string;
+			description: string;
+		};
+		ruleTileTitle: string;
+		noteTile: {
+			title: string;
+			text: string;
+		};
 	};
 }
 
@@ -223,6 +232,16 @@ function buildEnglishContent(): DemoCampaignContent {
 			goblinBossName: "Goblin Boss",
 			shamanName: "Ashfang Shaman",
 			heroNames: [`${n.hero1}`, `${n.hero2}`],
+			phase: {
+				name: "Archers' Volley",
+				description:
+					"Goblin archers loose arrows from the undergrowth behind half cover (every 2 rounds, starting round 1).",
+			},
+			ruleTileTitle: "Cover",
+			noteTile: {
+				title: "Ambush Tactics",
+				text: `- Archers hide behind fallen logs and thick brush (Half Cover: +2 AC and DEX saves).\n- On each volley round, goblins target exposed heroes before using Nimble Escape to duck back.\n- If ${mention(n.boss)} falls, the remaining archers flee toward ${mention(n.cave)}.`,
+			},
 		},
 	};
 }
@@ -374,6 +393,16 @@ function buildUkrainianContent(): DemoCampaignContent {
 			goblinBossName: "Ватажок гоблінів",
 			shamanName: "Шаман Попелястого Ікла",
 			heroNames: [`${n.hero1}`, `${n.hero2}`],
+			phase: {
+				name: "Залп лучників",
+				description:
+					"Гобліни-лучники випускають стріли з хащів із-за напівукриття (кожні 2 раунди, починаючи з 1-го).",
+			},
+			ruleTileTitle: "Cover",
+			noteTile: {
+				title: "Тактика засідки",
+				text: `- Лучники ховаються за поваленими колодами та кущами (Напівукриття: +2 до КБ та ряткидків Спритності).\n- У раунд залпу гобліни ціляться у відкритих героїв, а потім відступають через Спритну втечу.\n- Якщо ${mention(n.boss)} падає, решта лучників тікає до ${mention(n.cave)}.`,
+			},
 		},
 	};
 }

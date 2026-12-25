@@ -6,6 +6,7 @@ import type { EncounterViewParticipant } from "../../model/contracts.ts";
 
 interface EncounterParticipantListProps {
 	monsters: EncounterViewParticipant[];
+	canAddPlayers?: boolean;
 	onOpenBestiary(): void;
 	onOpenCharacterPicker(): void;
 	onReorder(monsters: EncounterViewParticipant[]): void;
@@ -17,6 +18,7 @@ interface EncounterParticipantListProps {
 
 export default function EncounterParticipantList({
 	monsters,
+	canAddPlayers = true,
 	onOpenBestiary,
 	onOpenCharacterPicker,
 	onReorder,
@@ -30,7 +32,9 @@ export default function EncounterParticipantList({
 			<h2 className="EncounterParticipantList__title">{lang.t("Participants")}</h2>
 			<div className="EncounterParticipantList__actions">
 				<Button variant="create" onClick={onOpenBestiary} icon="plus" className="EncounterParticipantList__addButton">{lang.t("Add monster")}</Button>
-				<Button variant="ghost" onClick={onOpenCharacterPicker} icon="user" className="EncounterParticipantList__addButton">{lang.t("Add player")}</Button>
+				{canAddPlayers && (
+					<Button variant="ghost" onClick={onOpenCharacterPicker} icon="user" className="EncounterParticipantList__addButton">{lang.t("Add player")}</Button>
+				)}
 				{monsters.some((m) => m.participantType !== "character") && onRollAllInitiatives && (
 					<Button
 						variant="ghost"

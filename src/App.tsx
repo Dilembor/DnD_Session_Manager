@@ -10,6 +10,7 @@ import AiAssistantRuntimeHost from "./app/ui/AiAssistantRuntimeHost.tsx";
 import BestiaryBrowserRuntimeHost from "./app/ui/BestiaryBrowserRuntimeHost.tsx";
 import CampaignEntityCreationRuntimeHost from "./app/ui/CampaignEntityCreationRuntimeHost.tsx";
 import DiceCalculatorHost from "./app/ui/DiceCalculatorHost.tsx";
+import DmScreenCatalogModal from "./app/ui/DmScreenCatalogModal.tsx";
 import ImageGalleryRuntimeHost from "./app/ui/ImageGalleryRuntimeHost.tsx";
 import { ImageGallery } from "./features/images/index.js";
 import HistoryFocusRuntimeHost from "./app/ui/HistoryFocusRuntimeHost.tsx";
@@ -78,6 +79,7 @@ import { useAppModifierKey } from "./app/model/useAppModifierKey.ts";
 import { useDicePanelRequest } from "./app/model/useDicePanelRequest.ts";
 import { setCardNotesViewMode } from "./app/model/cardNotesSetting.ts";
 import { useGalleryModal } from "./app/model/useGalleryModal.ts";
+import { useDmScreenModal } from "./app/model/useDmScreenModal.ts";
 
 const HistoryJournalButton = createHistoryJournalButton({ CharacterCard, LocationCard, MonsterStatBlock });
 
@@ -93,6 +95,7 @@ export default function App() {
 	const location = useLocation();
 	const routerNavigate = useNavigate();
 	const { isOpen: isGalleryOpen, setOpen: setGalleryOpen } = useGalleryModal();
+	const { isOpen: isDmScreenOpen, setOpen: setDmScreenOpen } = useDmScreenModal();
 	const isCTRLPressed = useAppModifierKey();
 	const {
 		dispatch,
@@ -226,9 +229,14 @@ export default function App() {
 							activeCampaignId={activeCampaignSlug}
 							isMobileOpen={isMobileSidebarOpen}
 							isGalleryActive={isGalleryOpen}
+							isDmScreenActive={isDmScreenOpen}
 							onOpenGallery={() => {
 								setMobileSidebarOpen(false);
 								setGalleryOpen((isOpen) => !isOpen);
+							}}
+							onOpenDmScreen={() => {
+								setMobileSidebarOpen(false);
+								setDmScreenOpen((isOpen) => !isOpen);
 							}}
 							onClose={() => setMobileSidebarOpen(false)}
 							onSelectCampaign={(slug) => {
@@ -244,6 +252,7 @@ export default function App() {
 							<MainContent />
 						</CampaignCreationContext.Provider>
 						{isGalleryOpen && <ImageGallery isOpen onClose={() => setGalleryOpen(false)} />}
+						{isDmScreenOpen && <DmScreenCatalogModal onClose={() => setDmScreenOpen(false)} />}
 
 						{modalState.config && (
 							<Modal

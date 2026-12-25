@@ -14,6 +14,7 @@ interface SessionSceneCardProps {
 	fields: readonly SessionSceneField[];
 	onRemove: () => void;
 	onOpenEncounter: (event: MouseEvent<HTMLButtonElement>) => void;
+	onCreateEncounterFromCatalog?: (event: MouseEvent<HTMLButtonElement>) => void;
 	imageUrl?: string | null;
 	onImageChange: (imageUrl: string | null) => void;
 	campaignSlug?: string | null;
@@ -43,6 +44,7 @@ export default function SessionSceneCard(props: SessionSceneCardProps) {
 				number={props.number}
 				sceneTitle={sceneTitle}
 				onOpenEncounter={props.onOpenEncounter}
+				onCreateEncounterFromCatalog={props.onCreateEncounterFromCatalog}
 				onRemove={props.onRemove}
 				hasEncounter={props.hasEncounter}
 				encounterName={encounterLabel}

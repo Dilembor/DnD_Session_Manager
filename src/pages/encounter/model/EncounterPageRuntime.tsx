@@ -48,8 +48,11 @@ export interface EncounterPageRuntime {
 	activeCampaign: EncounterPageActiveCampaign;
 	activeEncounterId: string | number | null;
 	activeSessionFileName: string | null;
+	catalogTemplateId?: string | null;
+	inModal?: boolean;
 	currentLanguage: string;
 	diceRolledResult: EncounterPageDiceResult | null;
+	navigateToCatalog?: () => void;
 	navigateToSession(campaignSlug: string, sessionFileName: string): void;
 	refreshEntities(): void;
 	requestCampaignReload(): void;

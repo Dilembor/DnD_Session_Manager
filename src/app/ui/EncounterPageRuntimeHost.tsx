@@ -1,4 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 
 import {
 	EncounterPageRuntimeProvider,
@@ -20,11 +21,18 @@ import { navigateTo, useAppDispatch, useAppSelector } from "../model/index.js";
 export default function EncounterPageRuntimeHost({
 	children,
 	standalone = false,
+	catalogTemplateId = null,
+	inModal = false,
+	onBack,
 }: {
 	standalone?: boolean;
+	catalogTemplateId?: string | null;
+	inModal?: boolean;
+	onBack?: () => void;
 	children?: ReactNode;
 }) {
 	const dispatch = useAppDispatch();
+	const routerNavigate = useNavigate();
 	const activeCampaign = useAppSelector(
 		(state) => state.active.campaign,
 	) as EncounterPageRuntime["activeCampaign"];
@@ -50,6 +58,13 @@ export default function EncounterPageRuntimeHost({
 	>((campaignSlug, sessionFileName) => {
 		navigateTo(campaignSlug, sessionFileName);
 	}, []);
+	const navigateToCatalog = useCallback(() => {
+		if (onBack) {
+			onBack();
+			return;
+		}
+		routerNavigate("/encounters");
+	}, [onBack, routerNavigate]);
 	const refreshEntities = useCallback<EncounterPageRuntime["refreshEntities"]>(
 		() => {
 			dispatch(refreshEntitiesAction());
@@ -97,6 +112,7 @@ export default function EncounterPageRuntimeHost({
 			activeSessionFileName,
 			currentLanguage,
 			diceRolledResult,
+			navigateToCatalog,
 			navigateToSession,
 			refreshEntities,
 			requestCampaignReload,
@@ -108,15 +124,32 @@ export default function EncounterPageRuntimeHost({
 			showMessage,
 			syncEvent,
 			theme,
-			...(standalone ? { activeCampaign: { slug: "" }, activeSessionFileName: "dm-screen", activeEncounterId: "dm-screen" } : {}),
+			inModal: Boolean(inModal),
+			...(catalogTemplateId
+				? {
+						activeCampaign: { slug: "" },
+						activeSessionFileName: "encounter-catalog",
+						activeEncounterId: catalogTemplateId,
+						catalogTemplateId,
+					}
+				: standalone
+					? {
+							activeCampaign: { slug: "" },
+							activeSessionFileName: "dm-screen",
+							activeEncounterId: "dm-screen",
+						}
+					: {}),
 		}),
 		[
+			catalogTemplateId,
+			inModal,
 			standalone,
 			activeCampaign,
 			activeEncounterId,
 			activeSessionFileName,
 			currentLanguage,
 			diceRolledResult,
+			navigateToCatalog,
 			navigateToSession,
 			refreshEntities,
 			requestCampaignReload,

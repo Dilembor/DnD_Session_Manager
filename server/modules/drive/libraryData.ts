@@ -81,9 +81,13 @@ export function mergeLibrary(base: string, local: string, remote: string) {
 		if (same(here, there) || same(old, there)) return here;
 		if (same(old, here)) return there;
 		const values = [old, here, there];
-		if (values.every(Array.isArray) && ["campaigns", "images"].includes(field)) {
-			const key = (item: { relativePath?: string; bundle?: { meta?: { id?: string } } }) =>
-				field === "images" ? item.relativePath : item.bundle?.meta?.id;
+		if (values.every(Array.isArray) && ["campaigns", "images", "encounterTemplates"].includes(field)) {
+			const key = (item: { id?: string; relativePath?: string; bundle?: { meta?: { id?: string } } }) =>
+				field === "images"
+					? item.relativePath
+					: field === "encounterTemplates"
+						? item.id
+						: item.bundle?.meta?.id;
 			const maps = values.map((list) => new Map(list.map((item) => [key(item), item])));
 			if (maps.every((map, i) => !map.has(undefined) && map.size === values[i].length)) {
 				const keys = new Set(maps.flatMap((map) => [...map.keys()]));

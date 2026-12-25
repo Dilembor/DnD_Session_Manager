@@ -13,6 +13,11 @@ import type { CampaignEntityRecord, EntityTransferEndpoint } from "../../../enti
 import { sessionApi } from "../../../entities/session/index.js";
 import type { SessionRecord } from "../../../entities/session/index.js";
 import {
+	applyEncounterTemplateToEncounter,
+	type EncounterTemplateRecord,
+} from "../../../entities/encounter/index.js";
+import { compactBestiaryParticipant } from "../../../../shared/encounterBestiary.mjs";
+import {
 	useCampaignEntityScopeMovement,
 	type CampaignEntitySession,
 } from "../../../features/campaign-entity/index.js";
@@ -506,6 +511,65 @@ export default function useSessionView() {
 			openInNewTab: shouldOpenInNewTabFromEvent(event),
 		});
 
+	const handleCreateEncounterFromCatalog = useCallback(
+		async (
+			scene: EncounterScene,
+			selection: {
+				template: EncounterTemplateRecord;
+				customName?: string;
+			},
+			openInNewTab = false,
+		) => {
+			if (!session) return;
+			const flushedSession = await flushPendingSave({ throwOnError: true });
+			const fileName = flushedSession?.fileName || session.fileName || sessionId;
+			const desiredName = selection.customName?.trim() || selection.template.name;
+			const created = await sessionApi.createSceneEncounter(
+				campaignSlug,
+				fileName,
+				scene.id,
+				desiredName,
+			);
+			if (!created) {
+				throw new Error("Encounter creation returned an incomplete result");
+			}
+			const encounterId = created.encounter?.id;
+			if (encounterId == null) {
+				throw new Error("Encounter creation returned an incomplete result");
+			}
+			const applied = applyEncounterTemplateToEncounter(
+				{
+					...created.encounter,
+					name: String(created.encounter.name || desiredName),
+					monsters: Array.isArray(created.encounter.monsters)
+						? created.encounter.monsters
+						: [],
+				},
+				selection.template,
+				{
+					mode: "replace",
+					preservePlayers: true,
+					updateName: false,
+				},
+			);
+			const updated = await sessionApi.updateEncounter(
+				campaignSlug,
+				fileName,
+				encounterId,
+				{
+					...applied,
+					monsters: applied.monsters.map(compactBestiaryParticipant),
+				},
+			);
+			if (!updated) {
+				throw new Error("Encounter update returned an incomplete result");
+			}
+			setEncounterSession(updated.session);
+			navigateToEncounter(encounterId, { fileName, openInNewTab });
+		},
+		[campaignSlug, flushPendingSave, navigateToEncounter, session, sessionId, setEncounterSession],
+	);
+
 	const handleNoteTitleChange = (id: SessionResourceId, title: string) =>
 		changeSessionNote(id, { title });
 	const handleNoteChange = (id: SessionResourceId, text: string) =>
@@ -655,6 +719,7 @@ export default function useSessionView() {
 		updateScene,
 		toggleSceneCollapse,
 		handleOpenEncounter,
+		handleCreateEncounterFromCatalog,
 		removeScene,
 		handleNoteTitleChange,
 		handleNoteChange,

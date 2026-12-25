@@ -181,6 +181,20 @@ export function createImagesStorage(deps: {
 				}
 			}
 
+			for (const row of db.all<{ id: string; data_json: string }>(
+				`SELECT id, data_json FROM encounter_templates`,
+			)) {
+				const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
+				const updated = replaceSerializedImageUrls(parsed, moveResults);
+				if (updated) {
+					db.run(
+						`UPDATE encounter_templates SET data_json = ? WHERE id = ?`,
+						JSON.stringify(updated),
+						row.id,
+					);
+				}
+			}
+
 			for (const campaignSlug of touchedCampaigns) {
 				reindexCampaignFts(db, campaignSlug);
 			}

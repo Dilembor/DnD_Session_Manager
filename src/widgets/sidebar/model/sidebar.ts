@@ -96,6 +96,7 @@ export const SIDEBAR_SHORTCUT_LABELS = Object.freeze({
 	spells: "CTRL+S",
 	rulesReference: "CTRL+/",
 	gallery: "CTRL+G",
+	dmScreen: "CTRL+E",
 	diceCalculator: "CTRL+D",
 	playerQuestions: "CTRL+P",
 	settings: "CTRL+,",
@@ -113,6 +114,7 @@ export type SidebarShortcutAction =
 	| "spells"
 	| "rulesReference"
 	| "gallery"
+	| "dmScreen"
 	| "playerQuestions"
 	| "settings"
 	| "newCampaign"
@@ -188,6 +190,7 @@ export function getSidebarShortcutAction(
 			return "rulesReference";
 		}
 		if (code === "KeyG" || key === "g" || key === "п") return "gallery";
+		if (code === "KeyE" || key === "e" || key === "у") return "dmScreen";
 		if (code === "KeyP" || key === "p" || key === "з") return "playerQuestions";
 		if (code === "Comma" || key === "," || (code !== "KeyB" && key === "б")) {
 			return "settings";

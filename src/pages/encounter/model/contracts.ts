@@ -1,5 +1,6 @@
 import type { ChangeEvent, Dispatch, RefObject, SetStateAction } from "react";
 import type { CampaignEntityRecord } from "../../../entities/campaign/index.js";
+import type { EncounterTemplateRecord } from "../../../entities/encounter/index.js";
 import type { EncounterParticipant } from "../../../features/encounter-editor/index.js";
 import type { Board } from "./board.ts";
 
@@ -17,6 +18,8 @@ export interface EncounterViewParticipant extends EncounterParticipant {
 export interface EncounterViewState extends Record<string, unknown> {
 	id?: EncounterViewId;
 	name: string;
+	description?: string;
+	tags?: string[];
 	monsters: EncounterViewParticipant[];
 }
 
@@ -112,4 +115,12 @@ export interface EncounterViewModel {
 	handleRedo: () => void;
 	getMonsterImageOverride: (monster: { name?: unknown }) => string | null;
 	handleBack: () => void;
+	isCatalogMode: boolean;
+	isStandaloneMode: boolean;
+	isInModal?: boolean;
+	updateCatalogMetadata: (patch: { name: string; description: string; tags: string[] }) => void;
+	applyCatalogTemplate: (
+		template: EncounterTemplateRecord,
+		options: { mode: "replace" | "hydrate"; updateName?: boolean },
+	) => void;
 }

@@ -3,6 +3,7 @@ import {
 	normalizeBoardState,
 	orderGroupInitiativeParticipants,
 	participantPhase,
+	step,
 	type Board,
 } from "../../model/board.ts";
 import BoardView from "./BoardView.tsx";
@@ -16,6 +17,9 @@ import {
 } from "../../../../features/ai/index.js";
 import { lang } from "../../../../shared/lib/index.js";
 import { Button } from "../../../../shared/ui/index.js";
+import EncounterCatalogOverlays, {
+	EncounterCatalogActionsContext,
+} from "./EncounterCatalogOverlays.tsx";
 import type { EncounterViewParticipant } from "../../model/contracts.ts";
 import type { useEncounterPageController } from "../../model/useEncounterPageController.ts";
 import EncounterBestiaryAiModals from "./EncounterBestiaryAiModals.tsx";
@@ -53,6 +57,9 @@ function getDiffResourceState(resource: AiHistoryResource) {
 export default function EncounterPageContent({ controller }: Props) {
 	const [conditionTarget, setConditionTarget] = useState<string | null>(null);
 	const [turnFocus, setTurnFocus] = useState<{ instanceId: string } | null>(null);
+	const [showCatalogLoad, setShowCatalogLoad] = useState(false);
+	const [showCatalogSave, setShowCatalogSave] = useState(false);
+	const [showCatalogMeta, setShowCatalogMeta] = useState(false);
 	const {
 		aiDraft,
 		aiDraftDiffResources,
@@ -98,13 +105,6 @@ export default function EncounterPageContent({ controller }: Props) {
 		}
 	};
 
-	if (!renderContext) return null;
-	const { campaign, encounter } = renderContext;
-	const turnLabel =
-		encounter.currentTurnId == null
-			? lang.t("Turn tracking has not started")
-			: lang.t("Round {round} · Turn: {name}", {
-					round: String(encounter.round || 1),
 	useEffect(() => {
 		const hasValidParticipants = () =>
 			Boolean(
@@ -153,6 +153,13 @@ export default function EncounterPageContent({ controller }: Props) {
 		return () => window.removeEventListener("keydown", onKeyDown);
 	});
 
+	if (!renderContext) return null;
+	const { campaign, encounter } = renderContext;
+	const turnLabel =
+		encounter.currentTurnId == null
+			? lang.t("Turn tracking has not started")
+			: lang.t("Round {round} · Turn: {name}", {
+					round: String(encounter.round || 1),
 					name:
 						encounter.monsters.find(
 							(item) => String(item.instanceId) === String(encounter.currentTurnId),
@@ -161,6 +168,14 @@ export default function EncounterPageContent({ controller }: Props) {
 
 	return (
 		<>
+			<EncounterCatalogActionsContext.Provider
+				value={{
+					isCatalogMode: view.isCatalogMode,
+					onOpenCatalogLoad: !view.isCatalogMode ? () => setShowCatalogLoad(true) : undefined,
+					onOpenCatalogSave: !view.isCatalogMode ? () => setShowCatalogSave(true) : undefined,
+					onEditCatalogMeta: view.isCatalogMode ? () => setShowCatalogMeta(true) : undefined,
+				}}
+			>
 			<BoardView
 				key={String(encounter.id)}
 				controller={controller}
@@ -219,10 +234,12 @@ export default function EncounterPageContent({ controller }: Props) {
 								{encounter.currentTurnId == null ? lang.t("Start turns") : lang.t("Next turn")}
 							</Button>
 						</div>
+						<span title={turnLabel}>{turnLabel}</span>
 					</div>
 				}
 				participants={(board, patch, tracker) => (
 					<EncounterParticipantList
+						canAddPlayers={Boolean(campaign.slug)}
 						monsters={
 							board.custom
 								? orderGroupInitiativeParticipants(encounter.monsters, board.dc)
@@ -234,7 +251,6 @@ export default function EncounterPageContent({ controller }: Props) {
 
 						onRollAllInitiatives={board.custom ? undefined : view.rollAllInitiatives}
 						onSortByInitiative={board.custom ? undefined : view.sortByInitiative}
-						<span title={turnLabel}>{turnLabel}</span>
 						onReorder={view.handleReorderMonsters}
 						onDrop={view.handleMonstersDrop}
 						renderRow={(monster, isDragging) => (
@@ -287,6 +303,7 @@ export default function EncounterPageContent({ controller }: Props) {
 					/>
 				)}
 			/>
+			</EncounterCatalogActionsContext.Provider>
 			{conditionTarget !== null && (
 				<EncounterConditionPicker
 					onClose={() => setConditionTarget(null)}
@@ -406,6 +423,20 @@ export default function EncounterPageContent({ controller }: Props) {
 				onCancel={monsterFieldEditing.closeEditor}
 				onSave={monsterFieldEditing.save}
 				title={lang.t("Edit encounter creature")}
+			/>
+
+			<EncounterCatalogOverlays
+				encounter={encounter}
+				isCatalogMode={view.isCatalogMode}
+				showLoad={showCatalogLoad}
+				showSave={showCatalogSave}
+				showMeta={showCatalogMeta}
+				onCloseLoad={() => setShowCatalogLoad(false)}
+				onCloseSave={() => setShowCatalogSave(false)}
+				onCloseMeta={() => setShowCatalogMeta(false)}
+				onApplyTemplate={view.applyCatalogTemplate}
+				onSavedToCatalog={() => view.setNotification(lang.t("Encounter saved to catalog."))}
+				onSaveMeta={view.updateCatalogMetadata}
 			/>
 
 			<EncounterNotification message={view.notification} onClose={() => view.setNotification(null)} />

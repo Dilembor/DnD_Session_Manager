@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { EncounterCatalogActionsContext } from "./EncounterCatalogOverlays.tsx";
 import { GridSettings } from "./GridSettings.ts";
 import { MAX_BOARD_COLS, MAX_BOARD_ROWS } from "../../model/board.ts";
 import type { ReactNode, RefObject } from "react";
@@ -51,6 +52,12 @@ export default function EncounterHeaderActions({
 	onGridColumns,
 }: EncounterHeaderActionsProps) {
 	const layout = useContext(GridSettings);
+	const {
+		isCatalogMode = false,
+		onOpenCatalogLoad,
+		onOpenCatalogSave,
+		onEditCatalogMeta,
+	} = useContext(EncounterCatalogActionsContext);
 	return (
 		<div
 			ref={actionsRef as RefObject<HTMLDivElement>}
@@ -133,6 +140,45 @@ export default function EncounterHeaderActions({
 						onChange={view.handleFileChange}
 					/>
 					<div className="EncounterBoard__menuGroup">
+						{isCatalogMode && onEditCatalogMeta && (
+							<Button
+								variant="ghost"
+								size={Button.SIZES.SMALL}
+								icon="edit"
+								aria-label={lang.t("Encounter details")}
+								onClick={() => {
+									onToggleActions();
+									onEditCatalogMeta();
+								}}
+								title={lang.t("Encounter details")}
+							/>
+						)}
+						{!isCatalogMode && onOpenCatalogLoad && (
+							<Button
+								variant="ghost"
+								size={Button.SIZES.SMALL}
+								icon="archive"
+								aria-label={lang.t("Load from catalog")}
+								onClick={() => {
+									onToggleActions();
+									onOpenCatalogLoad();
+								}}
+								title={lang.t("Load from catalog")}
+							/>
+						)}
+						{!isCatalogMode && onOpenCatalogSave && (
+							<Button
+								variant="ghost"
+								size={Button.SIZES.SMALL}
+								icon="database"
+								aria-label={lang.t("Save to catalog")}
+								onClick={() => {
+									onToggleActions();
+									onOpenCatalogSave();
+								}}
+								title={lang.t("Save to catalog")}
+							/>
+						)}
 						<Button
 							variant="ghost"
 							size={Button.SIZES.SMALL}

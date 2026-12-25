@@ -831,7 +831,8 @@ async function sync(mode: Mode, options: SyncOptions = {}) {
 		!payloadInfo.campaigns.length &&
 		!local.images.size &&
 		!app.customBestiary?.length &&
-		!app.favorites?.length;
+		!app.favorites?.length &&
+		!app.encounterTemplates?.length;
 	const fingerprint = hash(
 		JSON.stringify([
 			account.id,
@@ -1135,7 +1136,6 @@ async function sync(mode: Mode, options: SyncOptions = {}) {
 						: push
 							? "Uploaded library"
 							: "Up to date";
-	return true;
 	try {
 		const appSettings = await storage?.readSettings?.();
 		const syncSoundEnabled = appSettings?.syncSoundEnabled !== false;
@@ -1143,6 +1143,7 @@ async function sync(mode: Mode, options: SyncOptions = {}) {
 	} catch (error) {
 		console.warn("Sync sound unavailable:", error);
 	}
+	return true;
 }
 async function saveLocalBackup(bytes: Buffer) {
 	if (safetyCopy) return safetyCopy(bytes);

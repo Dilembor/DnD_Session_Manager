@@ -10,6 +10,7 @@ export interface SceneCardHeaderProps {
 	number: number;
 	sceneTitle: string;
 	onOpenEncounter: (event: MouseEvent<HTMLButtonElement>) => void;
+	onCreateEncounterFromCatalog?: (event: MouseEvent<HTMLButtonElement>) => void;
 	onRemove: () => void;
 	hasEncounter: boolean;
 	encounterName: string;
@@ -19,6 +20,7 @@ export default function SceneCardHeader({
 	number,
 	sceneTitle,
 	onOpenEncounter,
+	onCreateEncounterFromCatalog,
 	onRemove,
 	hasEncounter,
 	encounterName,
@@ -31,6 +33,18 @@ export default function SceneCardHeader({
 				</div>
 			</div>
 			<div className="SessionSceneCard__headerActions">
+				{!hasEncounter && onCreateEncounterFromCatalog && (
+					<Button
+						variant="ghost"
+						icon="archive"
+						aria-label={lang.t("Create encounter from catalog")}
+						title={lang.t("Create encounter from catalog")}
+						onClick={(event) => {
+							event.stopPropagation();
+							onCreateEncounterFromCatalog(event);
+						}}
+					/>
+				)}
 				<Button
 					variant={hasEncounter ? "primary" : "ghost"}
 					onClick={(event) => {

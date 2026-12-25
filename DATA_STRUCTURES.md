@@ -32,12 +32,13 @@ The `ai_connections_initialized` marker in `schema_meta` prevents repeat seeding
 Standard campaign and application archives omit these machine-specific tables, credentials, weights and partial files. Restoring campaign data does not restore connections or create inference processes. Reconnect the providers and rescan directories on a new installation. A raw SQLite copy contains credentials and is distinct from a PRM export.
 
 Structured records live in `data/prm.sqlite` managed via Node's built-in `node:sqlite`:
-- `schema_meta`: schema version (currently `3`) and one-time legacy migration receipt (`json_to_sqlite_v1`, using two-phase `stage: "pending_backup"` crash recovery).
+- `schema_meta`: schema version (currently `4`) and one-time legacy migration receipt (`json_to_sqlite_v1`, using two-phase `stage: "pending_backup"` crash recovery).
 - `campaigns`: campaign rows (`slug`, `id`, `name`, `sort_order`, `completed`, `completed_at`, `created_at`, `data_json`).
 - `campaign_entities`: PCs, NPCs, and locations (`campaign_slug`, `type`, `slug`, `id`, `sort_order`, `display_name`, `data_json`, `ON DELETE CASCADE`).
 - `sessions`: session records (`campaign_slug`, `file_name`, `id`, `name`, `sort_order`, `created_at`, `data_json`, `ON DELETE CASCADE`).
 - `custom_monsters`: normalized custom Bestiary creatures (`id`, `name`, `name_normalized`, `data_json`).
 - `favorites`: Bestiary favorites (`source`, `name`).
+- `encounter_templates`: reusable encounter catalog templates (`id`, `name`, `sort_order`, `created_at`, `updated_at`, `data_json` containing `description`, `tags`, `monsters`, and optional `dmBoard`).
 - `settings`: application settings (`key`, `value_json`).
 - `ai_responses`, `ai_chats`, `ai_chats_meta`, `ai_plan_journals`: scoped AI response history, chat sessions, migration flags, and recovery journals.
 - `history_journals`, `history_pending`, `history_tombstones`: durable undo/redo stacks, pending operation records, and lifecycle snapshots.
@@ -164,4 +165,4 @@ Settings storage owns defaults, recovery, and normalization. Individual campaign
 
 These records are maintained in SQLite by storage and recovery code (`schema_meta`, `ai_responses`, `ai_chats`, `ai_plan_journals`, `history_journals`, `history_pending`, `history_tombstones`). Leave them out of generated campaign content. See the [history repository](server/modules/history/infrastructure/sqliteHistoryRepository.ts), [journal normalization](server/modules/history/application/historyStack.ts), and [Bestiary AI history migration](server/modules/ai/infrastructure/bestiaryAiHistoryMigration.ts).
 
-Downloaded `.prma.gz` backups are gzip UTF-8 JSON interchange files, separate from the live SQLite layout. Full and campaign archives use a versioned envelope containing campaign bundles and image records. Full archives can also include application settings, custom Bestiary, favorites, Bestiary AI history, and shared images. Partial archives record the source campaign, selected sections, a bundle, and images. Archive image entries contain `relativePath` and `base64`. Use the [backup commands](server/modules/backups/application/backupCommands.ts) for import and export.
+Downloaded `.prma.gz` backups are gzip UTF-8 JSON interchange files, separate from the live SQLite layout. Full and campaign archives use a versioned envelope containing campaign bundles and image records. Full archives can also include application settings, custom Bestiary, favorites, encounter catalog templates (`applicationData.encounterTemplates`), Bestiary AI history, and shared images. Partial archives record the source campaign, selected sections, a bundle, and images. Archive image entries contain `relativePath` and `base64`. Use the [backup commands](server/modules/backups/application/backupCommands.ts) for import and export.

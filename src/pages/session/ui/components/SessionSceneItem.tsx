@@ -19,6 +19,10 @@ interface SessionSceneItemProps {
 		scene: SessionScene,
 		event: MouseEvent<HTMLButtonElement>,
 	) => void;
+	onCreateEncounterFromCatalog?: (
+		scene: SessionScene,
+		event: MouseEvent<HTMLButtonElement>,
+	) => void;
 	onImageChange: (sceneId: SessionResourceId, imageUrl: string | null) => void;
 	onUpdateField: (
 		sceneId: SessionResourceId,
@@ -67,6 +71,7 @@ function SessionSceneItem({
 	simplifiedNotesEnabled,
 	onRemove,
 	onOpenEncounter,
+	onCreateEncounterFromCatalog,
 	onImageChange,
 	onUpdateField,
 	onNotesReorder,
@@ -106,6 +111,11 @@ function SessionSceneItem({
 				fields={SessionViewModel.sceneSchema}
 				onRemove={() => onRemove(scene.id)}
 				onOpenEncounter={(event) => onOpenEncounter(scene, event)}
+				onCreateEncounterFromCatalog={
+					onCreateEncounterFromCatalog
+						? (event) => onCreateEncounterFromCatalog(scene, event)
+						: undefined
+				}
 				imageUrl={scene.imageUrl}
 				onImageChange={(imageUrl) =>
 					onImageChange(scene.id, imageUrl)

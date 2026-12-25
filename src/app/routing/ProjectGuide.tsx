@@ -25,6 +25,7 @@ const NAVIGATION_HOTKEYS = [
 	"Ctrl+S — Spells",
 	"Ctrl+/ — Rules Reference",
 	"Ctrl+G — Gallery",
+	"Ctrl+E — DM Screen",
 	"Ctrl+D — Dice calculator",
 	"Ctrl+P — Player questions",
 	"Ctrl+, — Settings",
