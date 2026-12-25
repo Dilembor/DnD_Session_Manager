@@ -90,6 +90,7 @@ export default function EncounterHeaderActions({
 					⛶
 				</Button>
 			)}
+			<EncounterHistoryControls view={view} />
 			<Button
 				variant="ghost"
 				size={Button.SIZES.SMALL}
@@ -131,7 +132,6 @@ export default function EncounterHeaderActions({
 				)}
 				<div className="EncounterBoard__menuDivider" />
 				<div className="EncounterBoard__menuRow">
-					<EncounterHistoryControls view={view} />
 					<input
 						type="file"
 						ref={view.fileInputRef as RefObject<HTMLInputElement>}

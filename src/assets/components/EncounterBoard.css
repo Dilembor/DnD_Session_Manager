@@ -1384,7 +1384,8 @@ body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
 
 .EncounterBoard__focus .EncounterView__header,
 .EncounterBoard__focus .EncounterView__metricsTooltipTrigger,
-.EncounterBoard__focus .EncounterBoard__focusToggle {
+.EncounterBoard__focus .EncounterBoard__focusToggle,
+.EncounterBoard__focus .EncounterView__historyControls {
 	display: none !important;
 }
 
