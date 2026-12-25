@@ -49,12 +49,24 @@ export function Phases({
 	patch,
 	monsters,
 	begin,
+	canLinkTiles = false,
+	linkingPhaseId = null,
+	highlightedPhaseIds,
+	onStartPhaseLink,
+	onPhaseHoverChange,
+	onPhaseFocusVisibleChange,
 }: {
 	b: Board;
 	patch: Patch;
 	monsters: EncounterViewParticipant[];
 	skip: string | null;
 	begin: (board: Board) => void;
+	canLinkTiles?: boolean;
+	linkingPhaseId?: string | null;
+	highlightedPhaseIds?: ReadonlySet<string>;
+	onStartPhaseLink?: (event: React.PointerEvent<HTMLButtonElement>, phaseId: string) => void;
+	onPhaseHoverChange?: (phaseId: string | null) => void;
+	onPhaseFocusVisibleChange?: (phaseId: string | null) => void;
 }) {
 	const players = monsters.filter((m) => m.participantType === "character");
 	const unassigned = players.filter((m) => participantPhase(m, b.dc) == null);
@@ -120,7 +132,7 @@ export function Phases({
 	function startPhaseDrag(event: React.PointerEvent<HTMLDivElement>, phaseId: string) {
 		if (event.button !== 0 || visiblePhases.length < 2 || dragCleanupRef.current) return;
 		const target = event.target as HTMLElement | null;
-		if (target?.closest(".EncounterBoard__phaseEdit")) return;
+		if (target?.closest(".EncounterBoard__phaseEdit, .EncounterBoard__phaseLink")) return;
 		const strip = stripRef.current;
 		const item = event.currentTarget;
 		if (!strip) return;
@@ -308,6 +320,8 @@ export function Phases({
 								{phaseName(p, skip)}
 							</button>
 						);
+						const isCustom = !SYSTEM_PHASE_IDS.has(p.id);
+						const isTileHoverLinked = isCustom && Boolean(highlightedPhaseIds?.has(p.id));
 						return (
 							<div
 								key={p.id}
@@ -315,24 +329,81 @@ export function Phases({
 								className={
 									"EncounterBoard__phaseItem" +
 									(isActive ? " is_active" : "") +
-									(isPreview ? " is_dropPreview" : "")
+									(isPreview ? " is_dropPreview" : "") +
+									(isTileHoverLinked ? " is_tileHoverLinked" : "")
 								}
 								onPointerDown={(e) => startPhaseDrag(e, p.id)}
+								onPointerEnter={isCustom ? () => onPhaseHoverChange?.(p.id) : undefined}
+								onPointerLeave={isCustom ? () => onPhaseHoverChange?.(null) : undefined}
+								onFocus={
+									isCustom
+										? (e) => {
+												try {
+													if (e.target.matches(":focus-visible")) {
+														onPhaseFocusVisibleChange?.(p.id);
+													}
+												} catch {
+													// Ignore unsupported selector errors
+												}
+											}
+										: undefined
+								}
+								onBlur={
+									isCustom
+										? (e) => {
+												if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+													onPhaseFocusVisibleChange?.(null);
+												}
+											}
+										: undefined
+								}
 							>
 								{p.id === "p1" || p.id === "p2" ? (
 									<Tooltip content={roster(p.id)}>{control}</Tooltip>
 								) : (
 									control
 								)}
-								{!SYSTEM_PHASE_IDS.has(p.id) && (
-									<button
-										className="EncounterBoard__phaseEdit"
-										aria-label={lang.t("Edit phase")}
-										title={lang.t("Edit phase")}
-										onClick={() => setEdit({ p, index: realIndex })}
-									>
-										✎
-									</button>
+								{isCustom && (
+									<>
+										<button
+											type="button"
+											className={
+												"EncounterBoard__phaseLink" +
+												(p.tileIds?.length ? " has_links" : "") +
+												(linkingPhaseId === p.id ? " is_linking" : "")
+											}
+											data-phase-link-id={p.id}
+											disabled={!canLinkTiles}
+											aria-label={lang.t("Link phase to panel")}
+											title={lang.t("Drag to a panel to link with this phase")}
+											onPointerDown={(e) => onStartPhaseLink?.(e, p.id)}
+										>
+											<svg
+												width="12"
+												height="12"
+												viewBox="0 0 12 12"
+												fill="none"
+												aria-hidden="true"
+											>
+												<circle cx="3" cy="9" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+												<circle cx="9" cy="3" r="1.75" fill="currentColor" />
+												<path
+													d="M4.3 7.7C5.4 6.6 5.6 5.4 7.7 4.3"
+													stroke="currentColor"
+													strokeWidth="1.4"
+													strokeLinecap="round"
+												/>
+											</svg>
+										</button>
+										<button
+											className="EncounterBoard__phaseEdit"
+											aria-label={lang.t("Edit phase")}
+											title={lang.t("Edit phase")}
+											onClick={() => setEdit({ p, index: realIndex })}
+										>
+											✎
+										</button>
+									</>
 								)}
 							</div>
 						);

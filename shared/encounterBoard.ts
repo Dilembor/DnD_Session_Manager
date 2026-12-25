@@ -19,6 +19,7 @@ export type Phase = {
 	start?: number;
 	every?: number;
 	disabled?: boolean;
+	tileIds?: string[];
 };
 
 export const TILE_KINDS = [
@@ -165,6 +166,78 @@ export const fits = (b: Board, t: Tile, list = b.tiles) =>
 			t.y < o.y + o.h,
 	);
 
+function omitPhaseTileIds(phase: Phase): Phase {
+	const copy = { ...phase };
+	delete copy.tileIds;
+	return copy;
+}
+
+export function prunePhaseTileLinks(phases: Phase[], tiles: Tile[]): Phase[] {
+	const validIds = new Set(tiles.map((t) => t.id));
+	let changed = false;
+	const next = phases.map((p) => {
+		if (SYSTEM_PHASE_IDS.has(p.id) || !Array.isArray(p.tileIds)) {
+			if (p.tileIds !== undefined) {
+				changed = true;
+				return omitPhaseTileIds(p);
+			}
+			return p;
+		}
+		const seen = new Set<string>();
+		const nextIds: string[] = [];
+		for (const rawId of p.tileIds) {
+			if (typeof rawId !== "string" || !rawId.trim() || !validIds.has(rawId) || seen.has(rawId)) {
+				continue;
+			}
+			seen.add(rawId);
+			nextIds.push(rawId);
+		}
+		if (nextIds.length === 0) {
+			changed = true;
+			return omitPhaseTileIds(p);
+		}
+		if (
+			nextIds.length === p.tileIds.length &&
+			nextIds.every((id, index) => id === p.tileIds![index])
+		) {
+			return p;
+		}
+		changed = true;
+		return { ...p, tileIds: nextIds };
+	});
+	return changed ? next : phases;
+}
+
+export function linkPhaseTile(board: Board, phaseId: string, tileId: string): Board {
+	if (!phaseId || SYSTEM_PHASE_IDS.has(phaseId)) return board;
+	const phase = board.phases.find((p) => p.id === phaseId);
+	if (!phase) return board;
+	if (!board.tiles.some((t) => t.id === tileId)) return board;
+	if (phase.tileIds?.includes(tileId)) return board;
+	return {
+		...board,
+		phases: board.phases.map((p) =>
+			p.id === phaseId ? { ...p, tileIds: [...(p.tileIds ?? []), tileId] } : p,
+		),
+	};
+}
+
+export function unlinkPhaseTile(board: Board, phaseId: string, tileId: string): Board {
+	const phase = board.phases.find((p) => p.id === phaseId);
+	if (!phase || !phase.tileIds?.includes(tileId)) return board;
+	const nextIds = phase.tileIds.filter((id) => id !== tileId);
+	return {
+		...board,
+		phases: board.phases.map((p) => {
+			if (p.id !== phaseId) return p;
+			if (nextIds.length === 0) {
+				return omitPhaseTileIds(p);
+			}
+			return { ...p, tileIds: nextIds };
+		}),
+	};
+}
+
 export function place(b: Board, monsters: BoardMonsterLike[]) {
 	const unique = new Set(
 		monsters.filter((m) => m.participantType !== "character").map(species),
@@ -194,7 +267,8 @@ export function place(b: Board, monsters: BoardMonsterLike[]) {
 			}
 		}
 	}
-	return { ...b, tiles, hidden };
+	const phases = prunePhaseTileLinks(b.phases, tiles);
+	return phases === b.phases ? { ...b, tiles, hidden } : { ...b, tiles, hidden, phases };
 }
 
 export function normalizeBoardState(
@@ -206,7 +280,9 @@ export function normalizeBoardState(
 		...(raw ?? {}),
 		phases:
 			Array.isArray(raw?.phases) && raw.phases.length > 0
-				? raw.phases.map((p) => ({ ...p }))
+				? raw.phases.map((p) =>
+						Array.isArray(p.tileIds) ? { ...p, tileIds: [...p.tileIds] } : { ...p },
+					)
 				: initial.phases.map((p) => ({ ...p })),
 		tiles: Array.isArray(raw?.tiles)
 			? raw.tiles.map((t) => ({ ...t }))
@@ -508,9 +584,12 @@ export function mutateTile(board: Board, input: TileMutationInput): Board {
 		if (!tileId) throw new BoardValidationError("tileId is required to remove a tile.");
 		const target = board.tiles.find((t) => t.id === tileId);
 		if (!target) throw new BoardValidationError(`Tile "${tileId}" not found.`);
+		const nextTiles = board.tiles.filter((t) => t.id !== tileId);
+		const phases = prunePhaseTileLinks(board.phases, nextTiles);
 		return {
 			...board,
-			tiles: board.tiles.filter((t) => t.id !== tileId),
+			tiles: nextTiles,
+			...(phases !== board.phases ? { phases } : {}),
 			hidden:
 				target.kind === "live" && !board.hidden.includes(target.name)
 					? [...board.hidden, target.name]
@@ -1061,6 +1140,15 @@ export function importBoard(board: Board, ids: Map<string, string>, error: strin
 				(p.start !== undefined && (!Number.isSafeInteger(p.start) || p.start < 1)) ||
 				(p.every !== undefined && (!Number.isSafeInteger(p.every) || p.every < 0)) ||
 				(p.description !== undefined && typeof p.description !== "string") ||
+				(p.tileIds !== undefined &&
+					(SYSTEM_PHASE_IDS.has(p.id) ||
+						!Array.isArray(p.tileIds) ||
+						p.tileIds.some(
+							(id) =>
+								typeof id !== "string" ||
+								!id.trim() ||
+								!board.tiles.some((t) => t?.id === id),
+						))) ||
 				(SYSTEM_PHASE_IDS.has(p.id) &&
 					(p.disabled || p.every !== undefined || p.start !== undefined)),
 		) ||
@@ -1120,14 +1208,32 @@ export function importBoard(board: Board, ids: Map<string, string>, error: strin
 	) {
 		throw new BoardValidationError(error);
 	}
+	const remappedTileIds = new Map<string, string>();
+	const mappedTiles = board.tiles.map((t) => {
+		if (t.kind !== "live") return t;
+		const name = remapName(t.name);
+		const nextId = t.id === "live:" + t.name ? "live:" + name : t.id;
+		if (nextId !== t.id) remappedTileIds.set(t.id, nextId);
+		return { ...t, name, id: nextId };
+	});
+	const mappedPhases = board.phases.map((p) => {
+		if (!Array.isArray(p.tileIds)) return p;
+		const seen = new Set<string>();
+		const nextIds: string[] = [];
+		for (const id of p.tileIds) {
+			const mapped = remappedTileIds.get(id) ?? id;
+			if (!seen.has(mapped)) {
+				seen.add(mapped);
+				nextIds.push(mapped);
+			}
+		}
+		return { ...p, tileIds: nextIds };
+	});
 	return {
 		...initial,
 		...board,
-		tiles: board.tiles.map((t) => {
-			if (t.kind !== "live") return t;
-			const name = remapName(t.name);
-			return { ...t, name, id: t.id === "live:" + t.name ? "live:" + name : t.id };
-		}),
+		phases: mappedPhases,
+		tiles: mappedTiles,
 		hidden: board.hidden.map(remapName),
 		resources: trackers,
 		hiddenResources: remap(board.hiddenResources ?? {}),

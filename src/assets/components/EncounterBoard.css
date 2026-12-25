@@ -1,4 +1,5 @@
 .EncounterBoard {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
@@ -8,20 +9,27 @@
 	font-size: 0.8125rem;
 }
 
+.EncounterBoard.is_linking_phase,
+.EncounterBoard.is_disconnecting_phase_link {
+	cursor: grabbing;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
 .EncounterBoard > .Panel__header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--space-2);
-	padding: var(--space-1-5) var(--space-3);
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-6);
 	background: var(--panel);
-	min-height: 44px;
+	min-height: 60px;
 }
 
 .EncounterBoard .EncounterView__header {
 	display: flex;
 	align-items: center;
-	gap: var(--space-2);
+	gap: var(--space-3);
 	flex: 1 1 auto;
 	width: auto;
 	min-width: 0;
@@ -51,8 +59,21 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 1rem;
-	line-height: 1.3;
+	font-size: 28px;
+	line-height: 36px;
+	font-weight: 600;
+}
+
+@media (max-width: 767px) {
+	.EncounterBoard:not(.EncounterBoard__focus) > .Panel__header {
+		padding: var(--space-5);
+		min-height: 0;
+	}
+
+	.EncounterBoard .EncounterView__header .editable_title {
+		font-size: 1.3rem;
+		line-height: 1.25;
+	}
 }
 
 .EncounterBoard .EncounterView__metrics {
@@ -293,6 +314,28 @@
 		0 0 20px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
+.EncounterBoard__tile.is_phaseActiveLinked {
+	border-color: var(--accent);
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--accent) 85%, transparent),
+		0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent),
+		0 0 18px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.EncounterBoard__tile.is_phaseHoverLinked {
+	border-color: color-mix(in srgb, var(--accent) 85%, var(--border));
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent),
+		0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.EncounterBoard__tile.is_linkTarget {
+	border-color: var(--accent);
+	box-shadow:
+		inset 0 0 0 2px var(--accent),
+		0 0 0 3px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
 .EncounterBoard__empty {
 	color: var(--muted);
 	font: 300 3rem/1 var(--font-heading);
@@ -415,6 +458,13 @@
 	color: var(--accent);
 }
 
+.EncounterBoard__phaseItem.is_tileHoverLinked {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+	color: var(--accent);
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink,
 .EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseEdit {
 	border: 0;
 	border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
@@ -423,15 +473,48 @@
 	color: var(--muted);
 }
 
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: grab;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink.has_links {
+	color: var(--accent);
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink.is_linking {
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 18%, transparent);
+	cursor: grabbing;
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem.is_active .EncounterBoard__phaseLink,
 .EncounterBoard__line .EncounterBoard__phaseItem.is_active .EncounterBoard__phaseEdit {
 	border-left-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink:hover:not(:disabled),
 .EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseEdit:hover {
 	border: 0;
 	border-left: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 	color: var(--accent);
 	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink:active:not(:disabled) {
+	cursor: grabbing;
+	background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseLink:focus-visible,
+.EncounterBoard__line .EncounterBoard__phaseItem .EncounterBoard__phaseEdit:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
 }
 
 .EncounterBoard__phaseItem.is_dropPreview {
@@ -477,10 +560,18 @@
 	margin: 0;
 }
 
+.EncounterBoard__phaseGhost .EncounterBoard__phaseLink,
 .EncounterBoard__phaseGhost .EncounterBoard__phaseEdit {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	padding: var(--space-1-25) var(--space-1-5);
 	color: var(--muted);
 	border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.EncounterBoard__phaseGhost .EncounterBoard__phaseLink.has_links {
+	color: var(--accent);
 }
 
 .EncounterBoard__phaseAdd {
@@ -1278,6 +1369,7 @@ body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
 	position: absolute;
 	top: var(--space-1);
 	right: var(--space-1-5);
+	min-height: 0;
 	padding: 0;
 	border: 0;
 	z-index: 30;
@@ -1559,4 +1651,148 @@ body:has(.EncounterBoard__focus) .AiAssistantSidebarV2 {
 
 body:has(.EncounterBoard__editorModal) :is(.AiFloatingTriggerV2, .DiceCalculator__toggle) {
 	visibility: hidden;
+}
+
+.EncounterBoard__linksOverlay {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	z-index: 25;
+	overflow: hidden;
+}
+
+.EncounterBoard__linksSvg {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.EncounterBoard__linkPath {
+	fill: none;
+	stroke: var(--accent);
+	stroke-width: 2.5;
+	stroke-linecap: round;
+	filter: drop-shadow(0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent));
+}
+
+.EncounterBoard__linkPath.is_dimmed {
+	opacity: 0.35;
+	stroke-width: 2;
+}
+
+.EncounterBoard__linkPath.is_dragging {
+	stroke-width: 2.75;
+}
+
+.EncounterBoard__linkPath.is_detaching {
+	stroke: var(--danger);
+	stroke-dasharray: 6 4;
+	filter: drop-shadow(0 1px 4px color-mix(in srgb, var(--danger) 35%, transparent));
+}
+
+.EncounterBoard__linkOrigin,
+.EncounterBoard__linkTargetDot {
+	fill: var(--accent);
+}
+
+.EncounterBoard__linkOrigin.is_dimmed {
+	opacity: 0.4;
+}
+
+.EncounterBoard__linkOrigin.is_detaching {
+	fill: var(--danger);
+}
+
+.EncounterBoard__linkTargetDot.is_snapped {
+	fill: var(--panel);
+	stroke: var(--accent);
+	stroke-width: 2.5;
+}
+
+.EncounterBoard__linkSocket {
+	position: absolute;
+	pointer-events: auto;
+	transform: translate(-50%, -50%);
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border-radius: var(--radius-pill);
+	border: 2px solid var(--accent);
+	background: var(--panel);
+	color: var(--accent);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: grab;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+	box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow-ink) 28%, transparent);
+}
+
+.EncounterBoard__linkSocketDot {
+	width: 6px;
+	height: 6px;
+	border-radius: var(--radius-pill);
+	background: var(--accent);
+}
+
+.EncounterBoard__linkSocketClose {
+	display: none;
+	font-size: 0.875rem;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.EncounterBoard__linkSocket:hover,
+.EncounterBoard__linkSocket:focus-visible {
+	border-color: var(--danger);
+	background: var(--danger);
+	color: var(--text-on-danger);
+}
+
+.EncounterBoard__linkSocket:hover .EncounterBoard__linkSocketDot,
+.EncounterBoard__linkSocket:focus-visible .EncounterBoard__linkSocketDot,
+.EncounterBoard__linkSocket.is_detaching .EncounterBoard__linkSocketDot {
+	display: none;
+}
+
+.EncounterBoard__linkSocket:hover .EncounterBoard__linkSocketClose,
+.EncounterBoard__linkSocket:focus-visible .EncounterBoard__linkSocketClose,
+.EncounterBoard__linkSocket.is_detaching .EncounterBoard__linkSocketClose {
+	display: inline;
+}
+
+.EncounterBoard__linkSocket:active,
+.EncounterBoard__linkSocket.is_dragging {
+	cursor: grabbing;
+}
+
+.EncounterBoard__linkSocket.is_detaching {
+	border-color: var(--danger);
+	background: var(--danger);
+	color: var(--text-on-danger);
+}
+
+.EncounterBoard__linkSocket:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.EncounterBoard__linkSocket {
+		transition:
+			scale var(--anim-duration-fast) var(--anim-ease-standard),
+			background-color var(--anim-duration-fast) var(--anim-ease-standard),
+			border-color var(--anim-duration-fast) var(--anim-ease-standard),
+			color var(--anim-duration-fast) var(--anim-ease-standard);
+	}
+
+	.EncounterBoard__linkSocket:hover,
+	.EncounterBoard__linkSocket:focus-visible {
+		scale: 1.15;
+	}
 }

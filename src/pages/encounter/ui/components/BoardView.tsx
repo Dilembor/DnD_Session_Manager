@@ -41,14 +41,19 @@ import {
 	normalizeBoardState,
 	resizeBoard,
 	fits,
+	linkPhaseTile,
+	prunePhaseTileLinks,
 	species,
 	emptyPlayerPhase,
 	tileAtPointer,
 	planTileChange,
+	unlinkPhaseTile,
 	type Board,
 	type Tile,
 } from "../../model/board.ts";
+import { usePhaseTileLinks } from "../../model/usePhaseTileLinks.ts";
 import { Phases, InitiativeControl, Trackers, type Patch } from "./BoardControls.tsx";
+import { PhaseTileLinksOverlay } from "./PhaseTileLinksOverlay.tsx";
 import "../../../../assets/components/EncounterBoard.css";
 
 const EncounterNote = createNoteCardComponent({
@@ -119,11 +124,21 @@ export default function BoardView({
 	const [tab, setTab] = useState<ReferenceTabId>();
 
 	const [preview, setPreview] = useState<ReturnType<typeof planTileChange> | null>(null);
+	const boardRef = useRef<HTMLDivElement | null>(null);
 	const dragCleanup = useRef<(() => void) | null>(null);
 	useEffect(() => () => dragCleanup.current?.(), []);
 	const [notice, warn] = useState("");
 	const patch: Patch = (values, delay) => view.updateBoard({ ...b, ...values }, delay);
 	const single = b.single && !focus;
+	const phaseLinks = usePhaseTileLinks({
+		board: b,
+		boardRef,
+		enabled: b.custom && !single,
+		suspended: Boolean(preview),
+		onLinkTile: (phaseId, tileId) => patch({ phases: linkPhaseTile(b, phaseId, tileId).phases }),
+		onUnlinkTile: (phaseId, tileId) =>
+			patch({ phases: unlinkPhaseTile(b, phaseId, tileId).phases }),
+	});
 	useEffect(() => {
 		const esc = (e: KeyboardEvent) => {
 			if (
@@ -339,14 +354,22 @@ export default function BoardView({
 			patch={patch}
 			monsters={encounter.monsters}
 			begin={view.beginPhase}
+			canLinkTiles={b.custom && !single && b.tiles.length > 0}
+			linkingPhaseId={phaseLinks.linkingPhaseId}
+			highlightedPhaseIds={phaseLinks.highlightedPhaseIds}
+			onStartPhaseLink={phaseLinks.startLinkDrag}
+			onPhaseHoverChange={phaseLinks.setHoveredPhaseId}
+			onPhaseFocusVisibleChange={phaseLinks.setFocusedPhaseId}
 		/>
 	);
 	const initiative = <InitiativeControl b={b} patch={patch} average={average} />;
 	const tracker = (m: Monster) => <Trackers skip={skip} b={b} m={m} patch={patch} />;
 	const list = () => participants(b, patch, tracker);
 	function remove(t: Tile) {
+		const nextTiles = b.tiles.filter((v) => v.id !== t.id);
 		patch({
-			tiles: b.tiles.filter((v) => v.id !== t.id),
+			tiles: nextTiles,
+			phases: prunePhaseTileLinks(b.phases, nextTiles),
 			hidden: t.kind === "live" ? [...b.hidden, t.name] : b.hidden,
 		});
 	}
@@ -417,10 +440,14 @@ export default function BoardView({
 	return (
 		<>
 			<div
+				ref={boardRef}
+				onPointerLeave={phaseLinks.clearHover}
 				className={
 					"EncounterBoard" +
 					(focus ? " EncounterBoard__focus" : "") +
-					(b.custom ? " EncounterBoard__custom" : "")
+					(b.custom ? " EncounterBoard__custom" : "") +
+					(phaseLinks.linkingPhaseId ? " is_linking_phase" : "") +
+					(phaseLinks.isDisconnecting ? " is_disconnecting_phase_link" : "")
 				}
 			>
 				<GridSettings.Provider
@@ -515,14 +542,23 @@ export default function BoardView({
 										</button>
 									);
 								const t = tile;
+								const isPhaseActiveLinked = phaseLinks.activeLinkedTileIds.has(t.id);
+								const isPhaseHoverLinked = phaseLinks.hoverLinkedTileIds.has(t.id);
+								const isLinkTarget = phaseLinks.linkTargetTileId === t.id;
 								return (
 									<section
 										key={t.id}
+										data-tile-id={t.id}
 										className={
 											"EncounterBoard__tile" +
-											(t.y === 0 && t.x + t.w === b.cols ? " EncounterBoard__corner" : "")
+											(t.y === 0 && t.x + t.w === b.cols ? " EncounterBoard__corner" : "") +
+											(isPhaseActiveLinked ? " is_phaseActiveLinked" : "") +
+											(isPhaseHoverLinked ? " is_phaseHoverLinked" : "") +
+											(isLinkTarget ? " is_linkTarget" : "")
 										}
 										style={pos}
+										onPointerEnter={() => phaseLinks.setHoveredTileId(t.id)}
+										onPointerLeave={() => phaseLinks.setHoveredTileId(null)}
 									>
 										<div
 											className="EncounterBoard__line EncounterBoard__handle"
@@ -564,6 +600,15 @@ export default function BoardView({
 						</div>
 					)}
 				</div>
+				{b.custom && !single && (
+					<PhaseTileLinksOverlay
+						geometry={phaseLinks.geometry}
+						onSocketPointerDown={phaseLinks.startSocketInteraction}
+						onSocketKeyboardUnlink={phaseLinks.unlinkByKeyboard}
+						onSocketHoverChange={phaseLinks.setHoveredSocket}
+						onSocketFocusChange={phaseLinks.setFocusedSocket}
+					/>
+				)}
 			</div>
 			{notice && (
 				<div role="status" className="EncounterBoard__notice">

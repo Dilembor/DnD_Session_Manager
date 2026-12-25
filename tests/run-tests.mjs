@@ -84722,6 +84722,158 @@ await run("Encounter condition picker restricts tabs to conditions and diseases"
 	assert.match(pageContentSource, /`disease:\$/);
 });
 
+await run("Custom encounter phases link and unlink occupied tiles with persistence and pruning", async () => {
+	const {
+		initial,
+		normalizeBoardState,
+		upsertPhase,
+		mutateTile,
+		linkPhaseTile,
+		unlinkPhaseTile,
+		prunePhaseTileLinks,
+		importBoard,
+	} = await import("../shared/encounterBoard.ts");
+	const { buildSmoothConnectorPath, isDisconnectDetached } = await import(
+		"../src/pages/encounter/model/phaseTileLinkGeometry.ts"
+	);
+
+	let board = normalizeBoardState({ ...initial, tiles: [] }, []);
+	board = mutateTile(board, { action: "add", tileId: "t-tracker", kind: "tracker", x: 0, y: 0, w: 1, h: 2 });
+	board = mutateTile(board, { action: "add", tileId: "t-notes", kind: "notes", title: "Hazard", x: 1, y: 0, w: 1, h: 1 });
+	board = mutateTile(board, { action: "add", tileId: "t-spell", kind: "spells", name: "Fireball", x: 2, y: 0, w: 1, h: 1 });
+	board = upsertPhase(board, { action: "add", phaseId: "lava", name: "Lava Wave", start: 1, every: 1 });
+	board = upsertPhase(board, { action: "add", phaseId: "wind", name: "Gale", start: 1, every: 1 });
+
+	// System phases and unknown IDs are ignored.
+	assert.equal(linkPhaseTile(board, "p1", "t-notes"), board);
+	assert.equal(linkPhaseTile(board, "dm", "t-notes"), board);
+	assert.equal(linkPhaseTile(board, "lava", "missing-tile"), board);
+	assert.equal(linkPhaseTile(board, "missing-phase", "t-notes"), board);
+
+	// Link one phase to multiple tiles and multiple phases to the same tile.
+	board = linkPhaseTile(board, "lava", "t-notes");
+	board = linkPhaseTile(board, "lava", "t-spell");
+	board = linkPhaseTile(board, "wind", "t-notes");
+	assert.deepEqual(board.phases.find((p) => p.id === "lava")?.tileIds, ["t-notes", "t-spell"]);
+	assert.deepEqual(board.phases.find((p) => p.id === "wind")?.tileIds, ["t-notes"]);
+
+	// Deduplicates repeat links.
+	assert.equal(linkPhaseTile(board, "lava", "t-notes"), board);
+
+	// Unlinking removes only the requested tile and omits tileIds when empty.
+	board = unlinkPhaseTile(board, "lava", "t-notes");
+	assert.deepEqual(board.phases.find((p) => p.id === "lava")?.tileIds, ["t-spell"]);
+	board = unlinkPhaseTile(board, "wind", "t-notes");
+	assert.equal("tileIds" in board.phases.find((p) => p.id === "wind"), false);
+
+	// Removing a tile prunes references from custom phases.
+	board = linkPhaseTile(board, "lava", "t-notes");
+	board = mutateTile(board, { action: "remove", tileId: "t-spell" });
+	assert.deepEqual(board.phases.find((p) => p.id === "lava")?.tileIds, ["t-notes"]);
+
+	// normalizeBoardState / place prunes dangling tile IDs for vanished live tiles.
+	const withDangling = normalizeBoardState(
+		{
+			...board,
+			phases: board.phases.map((p) =>
+				p.id === "lava" ? { ...p, tileIds: ["t-notes", "live:gone", "t-notes"] } : p,
+			),
+		},
+		[],
+	);
+	assert.deepEqual(withDangling.phases.find((p) => p.id === "lava")?.tileIds, ["t-notes"]);
+
+	// prunePhaseTileLinks strips tileIds from system phases as well.
+	const cleaned = prunePhaseTileLinks(
+		[{ id: "p1", name: "Players I", tileIds: ["t-notes"] }],
+		board.tiles,
+	);
+	assert.equal("tileIds" in cleaned[0], false);
+
+	// importBoard preserves valid links and remaps local live tile IDs.
+	const localLiveId = "live:local:old-1";
+	const exportBoard = {
+		...board,
+		tiles: [
+			...board.tiles,
+			{ id: localLiveId, kind: "live", name: "local:old-1", x: 3, y: 0, w: 1, h: 1 },
+		],
+		phases: board.phases.map((p) =>
+			p.id === "lava" ? { ...p, tileIds: ["t-notes", localLiveId] } : p,
+		),
+	};
+	const imported = importBoard(exportBoard, new Map([["old-1", "new-9"]]), "Invalid board");
+	assert.deepEqual(imported.phases.find((p) => p.id === "lava")?.tileIds, [
+		"t-notes",
+		"live:local:new-9",
+	]);
+
+	// importBoard rejects invalid tileIds shapes, unknown tile IDs, and system phase links.
+	assert.throws(
+		() =>
+			importBoard(
+				{
+					...board,
+					phases: board.phases.map((p) => (p.id === "lava" ? { ...p, tileIds: "bad" } : p)),
+				},
+				new Map(),
+				"Invalid board",
+			),
+		/Invalid board/,
+	);
+	assert.throws(
+		() =>
+			importBoard(
+				{
+					...board,
+					phases: board.phases.map((p) => (p.id === "lava" ? { ...p, tileIds: [""] } : p)),
+				},
+				new Map(),
+				"Invalid board",
+			),
+		/Invalid board/,
+	);
+	assert.throws(
+		() =>
+			importBoard(
+				{
+					...board,
+					phases: board.phases.map((p) =>
+						p.id === "lava" ? { ...p, tileIds: ["missing-tile"] } : p,
+					),
+				},
+				new Map(),
+				"Invalid board",
+			),
+		/Invalid board/,
+	);
+	assert.throws(
+		() =>
+			importBoard(
+				{
+					...board,
+					phases: board.phases.map((p) =>
+						p.id === "p1" ? { ...p, tileIds: ["t-notes"] } : p,
+					),
+				},
+				new Map(),
+				"Invalid board",
+			),
+		/Invalid board/,
+	);
+
+	// Geometry helpers produce smooth cubic Bezier curves and accurate detach checks.
+	const downPath = buildSmoothConnectorPath(100, 40, 220, 180);
+	assert.match(downPath, /^M 100 40 C 100 [\d.]+, 220 [\d.]+, 220 180$/);
+	const upPath = buildSmoothConnectorPath(100, 180, 220, 40);
+	assert.match(upPath, /^M 100 180 C 100 [\d.]+, 220 [\d.]+, 220 40$/);
+	const rect = { left: 100, right: 300, top: 120, bottom: 260 };
+	assert.equal(isDisconnectDetached(208, 125, 200, 120, rect), false);
+	assert.equal(isDisconnectDetached(200, 90, 200, 120, rect), true);
+	assert.equal(isDisconnectDetached(200, 100, 200, 120, rect), true);
+	assert.equal(isDisconnectDetached(235, 130, 200, 120, rect), true);
+});
+
 storage.close();
 await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
 
