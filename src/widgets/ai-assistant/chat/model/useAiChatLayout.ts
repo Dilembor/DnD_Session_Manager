@@ -4,7 +4,8 @@ const STORAGE_KEY_COLLAPSED = "prm_ai_chat_collapsed";
 const STORAGE_KEY_MOBILE_OPEN = "prm_ai_chat_mobile_open";
 const DESKTOP_MEDIA_QUERY = "(min-width: 1401px)";
 const AI_CHAT_SIDEBAR_OFFSET_VAR = "--ai-chat-sidebar-offset";
-const activeSidebarOffsets = new Map<symbol, string>();
+const AI_CHAT_EDGE_TRIGGER_OFFSET_VAR = "--ai-chat-edge-trigger-offset";
+const activeSidebarOffsets = new Map<symbol, { sidebar: string; edgeTrigger: string }>();
 
 export interface AiChatLayoutState {
 	isDesktop: boolean;
@@ -54,19 +55,25 @@ export function useAiChatLayout(): AiChatLayoutState {
 	useEffect(() => {
 		if (typeof document === "undefined") return;
 		const ownerId = Symbol("ai-chat-sidebar-offset");
-		const offset = isDesktop ? (isCollapsed ? "44px" : "380px") : "0px";
-		activeSidebarOffsets.set(ownerId, offset);
-		document.documentElement.style.setProperty(AI_CHAT_SIDEBAR_OFFSET_VAR, offset);
+		const sidebar = isDesktop ? (isCollapsed ? "0px" : "380px") : "0px";
+		const edgeTrigger = isDesktop && isCollapsed ? "64px" : "0px";
+		activeSidebarOffsets.set(ownerId, { sidebar, edgeTrigger });
+		document.documentElement.style.setProperty(AI_CHAT_SIDEBAR_OFFSET_VAR, sidebar);
+		document.documentElement.style.setProperty(AI_CHAT_EDGE_TRIGGER_OFFSET_VAR, edgeTrigger);
 		return () => {
 			activeSidebarOffsets.delete(ownerId);
 			if (activeSidebarOffsets.size === 0) {
 				document.documentElement.style.removeProperty(AI_CHAT_SIDEBAR_OFFSET_VAR);
+				document.documentElement.style.removeProperty(AI_CHAT_EDGE_TRIGGER_OFFSET_VAR);
 			} else {
-				let fallbackOffset = "0px";
+				let fallbackSidebar = "0px";
+				let fallbackEdgeTrigger = "0px";
 				for (const value of activeSidebarOffsets.values()) {
-					fallbackOffset = value;
+					fallbackSidebar = value.sidebar;
+					fallbackEdgeTrigger = value.edgeTrigger;
 				}
-				document.documentElement.style.setProperty(AI_CHAT_SIDEBAR_OFFSET_VAR, fallbackOffset);
+				document.documentElement.style.setProperty(AI_CHAT_SIDEBAR_OFFSET_VAR, fallbackSidebar);
+				document.documentElement.style.setProperty(AI_CHAT_EDGE_TRIGGER_OFFSET_VAR, fallbackEdgeTrigger);
 			}
 		};
 	}, [isDesktop, isCollapsed]);
